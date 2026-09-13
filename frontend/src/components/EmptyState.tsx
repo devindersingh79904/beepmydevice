@@ -1,10 +1,4 @@
-/**
- * Shown when a list has nothing in it.
- *
- * Left-aligned, not centred: the canvas keeps everything on the same left
- * margin as the content it replaces, so an empty list does not read as a
- * different screen.
- */
+/** Empty-list state, left-aligned to match the content it replaces. */
 
 import React from 'react';
 import {StyleSheet, Text, View} from 'react-native';

@@ -11,15 +11,9 @@ from src.database import Base
 
 
 class AlertLog(Base):
-    """One alert send, retained for auditing and debugging.
+    """One alert send, retained for auditing.
 
-    ``target_devices`` stores device IDs as a plain text array rather than a
-    join table: rows are written once, and the one query that does look at an
-    individual target -- a device's alert history -- is served by the
-    PostgreSQL containment operator rather than a join.
-
-    The dialect ARRAY, not the generic one: only the dialect type implements
-    ``contains`` (``@>``), which that history query needs.
+    Uses the PostgreSQL ARRAY, not the generic one: only it implements ``contains`` (``@>``).
     """
 
     __tablename__ = "alert_logs"

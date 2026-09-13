@@ -1,9 +1,4 @@
-/**
- * Square initials tile standing in for a user's picture.
- *
- * Square, not a circle: the system has no corner radius, and a circular avatar
- * is the one shape that always looks borrowed from somewhere else.
- */
+/** Square initials tile standing in for a user's picture. */
 
 import React from 'react';
 import {StyleSheet, Text, View} from 'react-native';
@@ -11,7 +6,6 @@ import {StyleSheet, Text, View} from 'react-native';
 import {colors, radius, sizes, typography} from '@styles/theme';
 
 interface AvatarProps {
-  /** Full name or email; the initials are derived from it. */
   name: string;
   size?: 'default' | 'large';
 }

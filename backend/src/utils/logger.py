@@ -1,13 +1,4 @@
-"""Structured logging configured to the project's standard format.
-
-Every log line is emitted as::
-
-    [TIMESTAMP] [LEVEL] [CORRELATION_ID] [SERVICE] [MESSAGE]
-
-The correlation ID is carried in a :class:`contextvars.ContextVar` so it
-propagates automatically through async call stacks — service code never has to
-thread it through as an argument just to log it.
-"""
+"""Structured logging; the correlation ID rides a ContextVar, never an argument."""
 
 import logging
 import sys
@@ -56,11 +47,9 @@ def get_logger(service_name: str) -> logging.Logger:
 
     Args:
         service_name: Short name of the emitting component, e.g. ``auth_service``.
-            Appears in the ``[SERVICE]`` field of each line.
 
     Returns:
-        A configured logger. Repeated calls with the same name return the same
-        logger without adding duplicate handlers.
+        A configured logger; repeated calls do not add duplicate handlers.
     """
     logger = logging.getLogger(service_name)
     if logger.handlers:
@@ -83,16 +72,11 @@ def get_logger(service_name: str) -> logging.Logger:
         file_handler.addFilter(correlation_filter)
         logger.addHandler(file_handler)
 
-    # Handlers are attached here, not on the root logger.
     logger.propagate = False
     return logger
 
 
 def log_exception(logger: logging.Logger, message: str, **context: Any) -> None:
-    """Log an exception with its full stack trace and structured context.
-
-    Always prefer this over ``logger.error(str(exc))`` — it preserves the
-    traceback, which ``str(exc)`` discards.
-    """
+    """Log an exception with its full stack trace and structured context."""
     detail = " ".join(f"{key}={value}" for key, value in context.items())
     logger.error(f"{message} {detail}".strip(), exc_info=True)

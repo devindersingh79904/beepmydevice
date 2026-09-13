@@ -1,5 +1,3 @@
-/** Barrel export for the shared component library. */
-
 export {AlertModal} from './AlertModal';
 export {Avatar} from './Avatar';
 export {BatteryIndicator} from './BatteryIndicator';

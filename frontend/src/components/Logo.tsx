@@ -1,15 +1,4 @@
-/**
- * The BeepMyDevice brand mark, in its tile.
- *
- * A raster asset rather than drawn geometry: the mark is three concentric arcs
- * that fade through the accent ramp, which View borders cannot express without
- * a pile of rotated half-circles, and it is a fixed brand asset that should not
- * drift when someone edits a style. Exported at 1x/2x/3x from the design
- * canvas, so no density upscales.
- *
- * Both variants sit the mark on the light ground it was drawn against; the
- * splash puts that tile on the accent, and the auth screens outline it instead.
- */
+/** The brand mark in its tile. Raster: View borders cannot draw its arcs. */
 
 import React from 'react';
 import {Image, StyleSheet, View} from 'react-native';
@@ -20,10 +9,7 @@ import {borderWidth, colors, radius, sizes} from '@styles/theme';
 import MARK from '../../assets/images/logo.png';
 
 interface LogoProps {
-  /**
-   * `splash` is the large tile on the accent background; `auth` is the small
-   * outlined tile above the sign-in and sign-up forms.
-   */
+  /** `splash`: large tile on the accent; `auth`: small outlined tile. */
   variant?: 'splash' | 'auth';
 }
 
@@ -55,8 +41,7 @@ const styles = StyleSheet.create({
   tile: {
     alignItems: 'center',
     justifyContent: 'center',
-    // The mark was exported on this exact colour, so the tile and the artwork
-    // share one ground and no edge shows between them.
+    // The mark was exported on this exact colour, so no edge shows.
     backgroundColor: colors.background,
     borderRadius: radius.none,
   },

@@ -1,28 +1,7 @@
 /**
- * The privacy policy's content, independent of where it is framed.
- *
- * It is rendered in two places that look nothing alike — the standalone
- * `/privacy` page, and the Privacy tab inside Settings, which the canvas draws
- * as a card with the date on the heading row. Two copies of a legal document
- * is how a product ends up promising two different things, so the sections
- * live here once and each frame supplies its own heading.
- *
- * There is no content model behind the prose. A policy is edited by a person
- * about twice a year, and a JSON tree of headings and bullet arrays makes that
- * edit harder than an ordinary paragraph does. What is factored out are the
- * values that appear more than once or change independently of the wording —
- * dates, addresses, the push providers' own policies — which live in `LEGAL`.
- *
- * Two things this file does NOT do, on purpose:
- *
- * - It states no postal address. `LEGAL` has no `ADDRESS` field to render, and
- *   inventing one for a legal document is worse than leaving the contact
- *   section reachable by email and website alone.
- * - It claims no behaviour the product does not have. Where the design canvas
- *   states something this system does not do, the corrected sentence is here
- *   and the deviation is marked inline. The mobile app renders the same
- *   document from `frontend/src/screens/AppStack/PrivacyPolicyScreen.tsx`;
- *   the two must agree.
+ * The privacy policy's content, shared by `/privacy` and the Settings tab.
+ * Must agree with `frontend/src/screens/AppStack/PrivacyPolicyScreen.tsx`.
+ * States no postal address on purpose, and no behaviour the product lacks.
  */
 
 import type {ReactElement, ReactNode} from 'react';
@@ -35,14 +14,7 @@ interface SectionSpec {
   title: string;
 }
 
-/**
- * The contents list and the section headings come from one array.
- *
- * A table of contents maintained beside the sections it points at drifts, and
- * a dead anchor in a legal document is the kind of thing nobody notices for a
- * year. Numbering is positional for the same reason — inserting a section
- * renumbers the rest without an edit.
- */
+/** Drives both the contents list and the headings; numbering is positional. */
 export const POLICY_SECTIONS: SectionSpec[] = [
   {id: 'introduction', title: 'Introduction'},
   {id: 'information-we-collect', title: 'Information we collect'},
@@ -56,7 +28,6 @@ export const POLICY_SECTIONS: SectionSpec[] = [
   {id: 'contact', title: 'Contact us'},
 ];
 
-/** Where a section sits in `POLICY_SECTIONS`, one-based, for its heading. */
 function numberOf(id: string): number {
   return POLICY_SECTIONS.findIndex(section => section.id === id) + 1;
 }
@@ -75,7 +46,6 @@ function Section({id, children}: {id: string; children: ReactNode}): ReactElemen
   );
 }
 
-/** The date pair, as the standalone page sets them: two labelled cells. */
 export function PolicyDates(): ReactElement {
   return (
     <dl className="legal-dates">
@@ -95,7 +65,6 @@ export function PolicyDates(): ReactElement {
   );
 }
 
-/** Jump links. The standalone page carries these; the settings card does not. */
 export function PolicyContents(): ReactElement {
   return (
     <nav className="legal-toc" aria-label="Sections of this policy">
@@ -110,7 +79,6 @@ export function PolicyContents(): ReactElement {
   );
 }
 
-/** The document itself. */
 export function PolicySections(): ReactElement {
   const email = LEGAL.PRIVACY_EMAIL;
 

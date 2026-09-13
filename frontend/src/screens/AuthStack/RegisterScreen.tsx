@@ -1,9 +1,4 @@
-/**
- * Registration screen.
- *
- * Validates locally before submitting, then renders every field error the
- * server returns at once rather than one per attempt.
- */
+/** Registration. Validates locally; shows every server field error at once. */
 
 import React, {useState} from 'react';
 import {useNavigation} from '@react-navigation/native';
@@ -38,7 +33,6 @@ import {
 
 const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const STRENGTH_LABELS = ['', 'Weak', 'Medium', 'Strong'] as const;
-/** One bar per strength level: [0, 1, 2]. */
 const BAR_INDEXES = Array.from(
   {length: PASSWORD_STRENGTH_LEVELS},
   (_unused, index) => index,
@@ -85,18 +79,12 @@ export function RegisterScreen(): React.JSX.Element {
   const [password, setPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
   const [hasAgreed, setAgreed] = useState(false);
-  // Local, for the same reason as LoginScreen: the context's isLoading
-  // reports session restore, not this form's submission.
+  // Local: the context's isLoading reports session restore, not this submit.
   const [isSubmitting, setSubmitting] = useState(false);
 
   const emailValid = EMAIL_PATTERN.test(email.trim());
   const score = scorePassword(password);
   const matches = password === confirmation;
-  // Agreement is a submit condition like any other, so the button reports it
-  // the same way it reports a weak password. The canvas draws an error message
-  // for pressing without agreeing as well, but also draws the button disabled
-  // until the box is ticked -- and a disabled button cannot be pressed, so
-  // that message can never appear. The disabled state is the one that ships.
   const canSubmit =
     emailValid && score >= PASSWORD_STRENGTH_LEVELS - 1 && matches && hasAgreed;
 

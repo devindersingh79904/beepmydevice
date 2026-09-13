@@ -1,20 +1,4 @@
-/**
- * The full alert history.
- *
- * Two things in the canvas need saying plainly here.
- *
- * The status filter offers "Partial". The server has no such state: alert
- * authorization runs three checks — one network, sender is the admin, targets
- * reachable — and any failure aborts the whole request. There is no partial
- * delivery to filter for, so the options are the three states `AlertStatus`
- * actually has.
- *
- * The table has a "Sent by" column. `alert_logs` does record `sender_user_id`,
- * but `AlertLogResponse` does not expose it, and one network has exactly one
- * admin — so every row this endpoint can return was sent by the person reading
- * it. The column says "You" rather than pretending to a lookup that has no
- * endpoint behind it.
- */
+/** The full alert history. There is no "Partial" status: the server never partially delivers. */
 
 import {useMemo, useState} from 'react';
 import type {ReactElement} from 'react';
@@ -49,14 +33,7 @@ export function AlertsPage(): ReactElement {
   const [deviceId, setDeviceId] = useState<string>('all');
   const [detail, setDetail] = useState<AlertLog | null>(null);
 
-  /**
-   * Filtering is client-side, over the page already fetched.
-   *
-   * The endpoint accepts `page` and `limit` only — no filter parameters
-   * exist — so this narrows the current page rather than the whole history.
-   * The footer says which, so a page that filters down to three rows is not
-   * mistaken for a history that holds three.
-   */
+  // Client-side over the current page only; the endpoint takes no filters.
   const visible = useMemo(() => {
     const earliest = range === 'all' ? 0 : Date.now() - Number(range) * DAY_MS;
 
@@ -155,8 +132,7 @@ export function AlertsPage(): ReactElement {
                 {visible.map(alert => (
                   <tr key={alert.alert_id}>
                     <td>{timestamp(alert.created_at)}</td>
-                    {/* One network has one admin, and this endpoint only
-                        returns that admin's own alerts. */}
+                    {/* This endpoint only returns the admin's own alerts. */}
                     <td>You</td>
                     <td>{targetNames(alert, devices).join(', ')}</td>
                     <td>{targetKind(alert)}</td>

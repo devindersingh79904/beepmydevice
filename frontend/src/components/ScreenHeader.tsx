@@ -1,11 +1,4 @@
-/**
- * The 56pt bar at the top of every signed-in screen.
- *
- * Two shapes, matching the canvas: a back chevron plus a title (detail,
- * settings), or a leading element plus a trailing one (the dashboard's network
- * summary and avatar). The 2pt bottom rule is what separates a *section* from
- * the content below it -- row separators are 1pt.
- */
+/** Top bar of signed-in screens: back + title, or leading + trailing. */
 
 import React from 'react';
 import {Pressable, StyleSheet, Text, View} from 'react-native';
@@ -17,7 +10,7 @@ import {Icon} from './Icon';
 interface ScreenHeaderProps {
   title?: string;
   onBack?: () => void;
-  /** Rendered instead of the title, for the dashboard's network summary. */
+  /** Rendered instead of the title. */
   leading?: React.ReactNode;
   trailing?: React.ReactNode;
 }

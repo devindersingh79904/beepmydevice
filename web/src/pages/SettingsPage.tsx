@@ -1,15 +1,6 @@
 /**
- * Settings.
- *
- * The canvas puts six sections behind a 200px sub-nav. Three of them are fully
- * backed by the API — password, notifications, guests. Three are not: profile
- * editing, WiFi network renaming and account deletion have no endpoint in
- * Phase 1.
- *
- * Those three are drawn and disabled, with the reason stated, rather than
- * removed. The design is the specification; a screen that quietly drops half
- * of it looks finished when it is not, and the next person to open this file
- * has no way to tell the difference between "not built" and "not wanted".
+ * Settings. Profile editing, network renaming and account deletion have no
+ * endpoint in Phase 1, so they are drawn disabled with the reason stated.
  */
 
 import {useMemo, useState} from 'react';
@@ -100,9 +91,6 @@ function ProfileSection(): ReactElement {
       </Field>
 
       <p className="setting-note">
-        {/* Honest about where this came from: login returns user_id, token and
-            expires_at, and nothing else. This is the address typed at sign-in,
-            cached for display. */}
         This is the address you signed in with, kept locally. The API returns no
         profile, so it cannot be confirmed or changed here.
       </p>
@@ -217,8 +205,6 @@ function PasswordSection(): ReactElement {
       </Field>
 
       <p className="setting-note">
-        {/* Worth stating: it is the reason the current password is asked for
-            at all, and users otherwise read it as a pointless extra field. */}
         The current password is required so that a stolen session token alone
         cannot lock you out of your own account.
       </p>
@@ -282,9 +268,7 @@ function NotificationsSection(): ReactElement {
             checked={preferences?.[row.key] ?? false}
             onChange={value => void save({[row.key]: value})}
             label={row.name}
-            /* Disabled until they load: defaulting to "on" would show a state
-               the server may not agree with, and the user would believe they
-               had changed something that never arrived. */
+            /* Disabled until loaded, rather than showing a guessed state. */
             disabled={preferences === null}
           />
         </div>
@@ -363,9 +347,6 @@ function NetworkSection(): ReactElement {
       <h2 className="panel-title">WiFi networks</h2>
 
       <p className="setting-note">
-        {/* No endpoint returns the network. DeviceResponse carries no wifi_id,
-            no BSSID and no network name, so there is nothing to list here
-            without inventing it. */}
         The API does not expose the network record in Phase 1 — no endpoint
         returns its name or router MAC — so there is nothing to show or rename
         here yet.
@@ -389,14 +370,7 @@ function NetworkSection(): ReactElement {
 
 /* --- privacy ------------------------------------------------------------ */
 
-/**
- * The policy, inside Settings.
- *
- * The canvas draws it as a 760px card with the date on the heading row rather
- * than the two labelled cells the standalone page uses -- there is no room for
- * those beside a title. The sections themselves are the same component, so the
- * two renderings cannot say different things.
- */
+/** The policy inside Settings; shares its sections with the standalone page. */
 function PrivacySection(): ReactElement {
   return (
     <section className="panel settings-section legal legal-panel">
@@ -423,18 +397,14 @@ function AboutSection({onOpenPrivacy}: {onOpenPrivacy: () => void}): ReactElemen
       <div className="setting-row">
         <span>
           <span className="setting-name">Terms of service</span>
-          {/* Not `NOT_YET_AVAILABLE`: this one is not waiting on an endpoint,
-              it is waiting on somebody writing the document. */}
+          {/* Waiting on the document, not an endpoint. */}
           <span className="setting-note">Not written yet.</span>
         </span>
         <Button disabled>View</Button>
       </div>
       <div className="setting-row">
         <span className="setting-name">Privacy policy</span>
-        {/* The canvas keeps the reader inside Settings: "View" selects the
-            Privacy tab rather than leaving for /privacy. That route still
-            exists, and is what an app-store listing and the register form
-            link to -- it is the only way in for someone with no session. */}
+        {/* Stays inside Settings; /privacy is for signed-out readers. */}
         <Button onClick={onOpenPrivacy}>View</Button>
       </div>
 

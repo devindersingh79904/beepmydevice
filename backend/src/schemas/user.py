@@ -62,11 +62,7 @@ class ResetPasswordRequest(BaseModel):
 
 
 class NotificationPreferences(BaseModel):
-    """Notification settings, returned by GET and accepted by PUT /auth/preferences.
-
-    Every field is optional on the way in so a client can send just the toggle
-    the user flipped; omitted fields keep their stored value.
-    """
+    """Notification settings for GET and PUT /auth/preferences; omitted fields are kept."""
 
     model_config = {"from_attributes": True}
 

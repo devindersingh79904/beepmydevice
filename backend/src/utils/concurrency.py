@@ -1,20 +1,7 @@
 """Helpers for keeping blocking work off the event loop.
 
-Every route in this project is declared ``async def``, which means it runs
-directly on the single event loop thread. Any synchronous call that waits on
-I/O or burns CPU inside such a handler stalls *every* concurrent request, not
-just its own -- with 30-second heartbeats arriving from every registered
-device, that is the difference between a responsive API and a stalled one.
-
-Three things in this codebase block and must always be wrapped:
-
-* **SQLAlchemy sync sessions** -- every query in ``src.services``.
-* **bcrypt hashing** -- deliberately slow by design (BCRYPT_ROUNDS), and pure
-  CPU, so it blocks for tens of milliseconds per login.
-* **The Firebase and APNs SDKs** -- synchronous HTTP clients that wait on the
-  network for up to PUSH_TIMEOUT_SECONDS.
-
-Use ``run_blocking`` for these. Never call them bare from an ``async def``.
+SQLAlchemy sync sessions, bcrypt and the push SDKs all block; never call them bare
+from an ``async def`` -- wrap them in ``run_blocking``.
 """
 
 import asyncio
@@ -38,18 +25,8 @@ async def run_blocking(func: Callable[P, T], *args: P.args, **kwargs: P.kwargs) 
 
     Returns:
         Whatever ``func`` returns.
-
-    Example:
-        Instead of calling a blocking service method directly::
-
-            device = service.get_device(device_id)        # blocks the loop
-
-        offload it::
-
-            device = await run_blocking(service.get_device, device_id)
     """
-    # partial() rather than to_thread.run_sync(func, *args): the anyio API
-    # takes positional arguments only, and binding here keeps keyword support.
+    # anyio's run_sync takes positional arguments only; partial keeps keyword support.
     return await to_thread.run_sync(partial(func, *args, **kwargs))
 
 
@@ -58,10 +35,6 @@ async def gather_with_limit(
     max_concurrent: int,
 ) -> list[T]:
     """Run tasks concurrently with a ceiling on how many run at once.
-
-    Used when fanning out push notifications: alerting every device on a busy
-    network at once would open one connection per device to the push provider.
-    The limit keeps that bounded while still sending in parallel.
 
     Args:
         tasks: Zero-argument callables to run.
@@ -79,6 +52,4 @@ async def gather_with_limit(
         async with semaphore:
             return await run_blocking(task)
 
-    # gather preserves input order regardless of completion order, which is
-    # what lets the caller zip results back onto the devices they came from.
     return await asyncio.gather(*(run_one(task) for task in tasks))

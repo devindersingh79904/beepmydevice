@@ -1,11 +1,4 @@
-"""Tests for /devices/scan, /devices/discovered and DiscoveryService.
-
-The subject here is a table written entirely from a client request body, so
-most of these are about what a scan is *not* allowed to do. The scan itself
-cannot be tested from the server side at all -- it runs on a phone, because
-this API is a cloud relay and a scan executed here would enumerate the
-datacenter rather than anybody's home.
-"""
+"""Tests for /devices/scan, /devices/discovered and DiscoveryService."""
 
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -60,12 +53,7 @@ def _submit(
 
 
 class TestScanAuthorization:
-    """Who may write into somebody's dashboard.
-
-    This is the whole security surface of the feature. The rows are unverified
-    client claims, so the only thing standing between an arbitrary account and
-    an arbitrary network is the admin check.
-    """
+    """Who may write into somebody's dashboard: only the network's admin."""
 
     def test_records_a_scan_for_a_network_the_caller_administers(
         self, client: TestClient, auth_headers: dict[str, str]
@@ -77,10 +65,19 @@ class TestScanAuthorization:
         assert response.status_code == 200, response.text
         assert _content(response)["recorded"] == 1
 
+    def test_accepts_a_scan_from_the_other_band(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        register_device(client, auth_headers, install_id="android-id-1")
+        register_device(client, auth_headers, install_id="android-id-1", wifi_mac=OTHER_MAC)
+
+        response = _submit(client, auth_headers, [_observation("192.168.1.50")], OTHER_MAC)
+
+        assert response.status_code == 200, response.text
+
     def test_rejects_a_scan_for_a_network_owned_by_someone_else(
         self, client: TestClient, auth_headers: dict[str, str], db: Session
     ) -> None:
-        # The first account registers, and so owns VALID_MAC.
         register_device(client, auth_headers)
         intruder = register_user(client)
 
@@ -88,7 +85,6 @@ class TestScanAuthorization:
 
         assert response.status_code == 403
         assert _codes(response) == [ErrorCode.UNKNOWN_SCAN_NETWORK.value]
-        # Nothing was written on the way to being refused.
         assert db.execute(select(DiscoveredDevice)).scalars().all() == []
 
     def test_rejects_a_scan_for_a_network_nobody_registered(
@@ -98,18 +94,14 @@ class TestScanAuthorization:
 
         response = _submit(client, auth_headers, [_observation("10.0.0.4")], wifi_mac=OTHER_MAC)
 
-        # A scan must never *create* a network. If it could, naming a MAC would
-        # be enough to claim the router it belongs to.
+        # A scan must never create a network, or naming a MAC would claim the router.
         assert response.status_code == 403
         assert _codes(response) == [ErrorCode.UNKNOWN_SCAN_NETWORK.value]
 
     def test_a_scan_creates_no_network(
         self, client: TestClient, auth_headers: dict[str, str], db: Session
     ) -> None:
-        # Driven through the service rather than the endpoint: every request in
-        # this suite shares one transaction, so the rollback that accompanies a
-        # 403 would also undo the registration above and make the count prove
-        # nothing. In production each request commits on its own.
+        # Via the service: a 403's rollback would also undo the registration in this suite.
         register_device(client, auth_headers)
         user_id = db.execute(select(WiFiNetwork.user_id)).scalars().first()
         assert user_id is not None
@@ -135,9 +127,6 @@ class TestScanValidation:
 
         response = _submit(client, auth_headers, [_observation("not-an-address")])
 
-        # This value is shown to the admin and is half the row's identity, so a
-        # free-text field here would let a client write anything into a
-        # dashboard.
         assert response.status_code == 422
 
     def test_rejects_a_scan_larger_than_a_home_network(
@@ -175,8 +164,6 @@ class TestScanValidation:
             [_observation("192.168.1.9", device_name=None, device_type=None)],
         )
 
-        # A sweep result usually has no name, and inventing "Device-9" would be
-        # the client lying to the dashboard about what it knows.
         assert response.status_code == 200
 
 
@@ -199,8 +186,7 @@ class TestRescanning:
     ) -> None:
         register_device(client, auth_headers)
 
-        # mDNS and the sweep both find the router; the client is not required
-        # to have deduplicated them.
+        # mDNS and the sweep both find the router.
         response = _submit(
             client,
             auth_headers,
@@ -219,7 +205,6 @@ class TestRescanning:
         register_device(client, auth_headers)
         _submit(client, auth_headers, [_observation("192.168.1.50", device_name="Printer")])
 
-        # The sweep sees the same address but cannot name it.
         _submit(
             client,
             auth_headers,
@@ -243,8 +228,6 @@ class TestRescanning:
         stale.last_seen = datetime.now(timezone.utc) - timedelta(days=3)
         db.flush()
 
-        # Something unplugged days ago never appears in a scan again, so it has
-        # to be dropped by one rather than waiting to be re-reported.
         _submit(client, auth_headers, [_observation("192.168.1.78")])
 
         rows = _content(client.get("/devices/discovered", headers=auth_headers))
@@ -269,7 +252,6 @@ class TestReadingDiscovered:
 
         response = client.get("/devices/discovered", headers=headers)
 
-        # A brand-new account renders an empty state, not an error.
         assert response.status_code == 200
         assert _content(response) == []
 
@@ -312,8 +294,6 @@ class TestIgnoring:
 
         _submit(client, auth_headers, [_observation("192.168.1.50")])
 
-        # Ignoring is not curation: the table records what is on the network,
-        # and the thing is demonstrably still there.
         assert len(_content(client.get("/devices/discovered", headers=auth_headers))) == 1
 
     def test_cannot_ignore_another_networks_observation(
@@ -336,8 +316,7 @@ class TestIgnoring:
 
         response = client.delete(f"/devices/discovered/{uuid.uuid4()}", headers=auth_headers)
 
-        # Telling the two apart would let a caller probe which ids exist on
-        # networks they cannot see.
+        # Otherwise a caller could probe which ids exist on networks they cannot see.
         assert response.status_code == 403
         assert _codes(response) == [ErrorCode.UNKNOWN_SCAN_NETWORK.value]
 
@@ -358,8 +337,6 @@ class TestDiscoveredIsNotADevice:
             headers=auth_headers,
         )
 
-        # A smart TV has no app on it to ring. The two id spaces are separate
-        # tables and naming one where the other is expected finds nothing.
         assert response.status_code in (400, 404)
 
     def test_discovered_rows_do_not_appear_in_the_device_list(
@@ -370,6 +347,4 @@ class TestDiscoveredIsNotADevice:
 
         listed = _content(client.get("/devices/list", headers=auth_headers))
 
-        # /devices/list is what the alert screen reads. Mixing observations
-        # into it would put a Send alert button over a printer.
         assert len(listed) == 1

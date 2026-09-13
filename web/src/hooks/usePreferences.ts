@@ -1,10 +1,4 @@
-/**
- * Notification preferences.
- *
- * Read once per screen that needs them. They change rarely and are small, so
- * there is nothing to gain from a shared cache and something to lose: a stale
- * copy shown next to a toggle the user just moved.
- */
+/** Notification preferences, read once per screen that needs them. */
 
 import {useCallback, useEffect, useState} from 'react';
 
@@ -13,7 +7,7 @@ import type {NotificationPreferences} from '@/types/models';
 
 interface PreferencesState {
   preferences: NotificationPreferences | null;
-  /** Replace the local copy with what the server echoed back after a write. */
+  /** Replace the local copy with what the server echoed back. */
   setPreferences: (next: NotificationPreferences) => void;
 }
 
@@ -33,9 +27,7 @@ export function usePreferences(enabled: boolean = true): PreferencesState {
           setPreferences(value);
         }
       } catch {
-        // Left null. Every control bound to these renders disabled while they
-        // are unknown, which is better than defaulting to "on" and letting a
-        // user believe they have changed a setting that never loaded.
+        // Left null, so bound controls stay disabled.
       }
     })();
 

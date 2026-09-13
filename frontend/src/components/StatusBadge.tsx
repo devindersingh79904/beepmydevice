@@ -1,9 +1,4 @@
-/**
- * Online/offline/unknown indicator.
- *
- * Pairs the colour with a text label so status is never conveyed by colour
- * alone.
- */
+/** Status indicator; the text label means it never relies on colour alone. */
 
 import React from 'react';
 import {StyleSheet, Text, View} from 'react-native';

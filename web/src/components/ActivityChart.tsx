@@ -1,23 +1,11 @@
-/**
- * The seven-day alert chart.
- *
- * Hand-drawn rather than charted by a library. The design is seven flat
- * columns on a shared baseline: every charting library ships rounded caps, its
- * own type stack and a categorical palette this system does not have, so using
- * one would mean fighting it back to plain rectangles — 200 KB to draw a div.
- *
- * The bars carry no information the text does not: each column prints its
- * count above it and its weekday below, so the chart is readable at a glance
- * and still exact.
- */
+/** The seven-day alert chart, hand-drawn rather than pulled from a charting library. */
 
 import type {ReactElement} from 'react';
 
 import type {ActivityDay} from '@/services/alert.service';
 
 export function ActivityChart({days}: {days: ActivityDay[]}): ReactElement {
-  // Scale to the busiest day, with a floor of 1 so an all-zero week renders as
-  // seven baseline stubs rather than dividing by zero.
+  // Floor of 1 avoids dividing by zero on an empty week.
   const peak = Math.max(1, ...days.map(day => day.count));
 
   return (

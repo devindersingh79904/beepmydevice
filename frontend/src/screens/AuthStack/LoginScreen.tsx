@@ -1,9 +1,4 @@
-/**
- * Login screen.
- *
- * VAL_* errors highlight their field inline; everything else goes to the
- * banner.
- */
+/** Login. VAL_* errors highlight their field; the rest go to the banner. */
 
 import React, {useState} from 'react';
 import {useNavigation} from '@react-navigation/native';
@@ -37,9 +32,7 @@ export function LoginScreen(): React.JSX.Element {
   const [password, setPassword] = useState('');
   const [emailError, setEmailError] = useState<string | undefined>();
   const [passwordError, setPasswordError] = useState<string | undefined>();
-  // Local, not the auth context's isLoading: that flag means "restoring a
-  // persisted session", which is true on first mount and would leave this
-  // button disabled before the user has typed anything.
+  // Local: the context's isLoading means session restore, true on first mount.
   const [isSubmitting, setSubmitting] = useState(false);
 
   const onSubmit = async (): Promise<void> => {

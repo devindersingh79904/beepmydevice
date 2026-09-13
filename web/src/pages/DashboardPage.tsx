@@ -1,11 +1,4 @@
-/**
- * The dashboard: three summary tiles and the device table.
- *
- * Every number here is derived from data actually fetched. There is no
- * statistics endpoint, so nothing is estimated and nothing is invented — where
- * the canvas shows a figure the API cannot support, the tile says what it does
- * know instead.
- */
+/** The dashboard: summary tiles and the device table, derived only from fetched data. */
 
 import {useMemo, useState} from 'react';
 import type {ReactElement} from 'react';
@@ -48,14 +41,7 @@ export function DashboardPage(): ReactElement {
       <ErrorBanner errors={errors} />
 
       <section className="stat-grid">
-        {/*
-          The canvas calls this ACTIVE DEVICES / "Online now", which is not
-          what the number means and was the more misleading of the two. A phone
-          stops heartbeating within a minute of being put down, so "online"
-          counted almost nothing while every one of those devices could still
-          be beeped. What the tile is for is knowing whether the button will
-          work, so it counts that instead.
-        */}
+        {/* Counts alertable, not online: offline phones can still be beeped. */}
         <Stat
           label="Can be alerted"
           value={String(alertable)}
@@ -73,12 +59,7 @@ export function DashboardPage(): ReactElement {
           icon="bell"
           muted={today === 0}
         />
-        {/*
-          The canvas names the network here ("Home Network · Strong signal").
-          DeviceResponse carries no network name and no signal strength, so
-          this tile reports what is actually known: whether the live status
-          feed is connected.
-        */}
+        {/* The API exposes no network name or signal, so this shows the feed state. */}
         <Stat
           label="Status feed"
           value={live ? 'Live' : 'Reconnecting'}
@@ -144,8 +125,6 @@ export function DashboardPage(): ReactElement {
                         small
                         disabled={!isAlertable(device)}
                         onClick={() => setAlertTargets([device.device_id])}
-                        /* Disabled here is a courtesy, not the control: the
-                           server refuses an unreachable target regardless. */
                         title={
                           isAlertable(device)
                             ? undefined
@@ -196,17 +175,8 @@ const FILTERS: readonly {key: RegistrationFilter; label: string}[] = [
 ];
 
 /**
- * What else is on this network.
- *
- * Registered devices come from the device list; the rest are observations a
- * phone submitted after scanning. They are two different things and the table
- * says so rather than blending them: only the first can be alerted, and the
- * second has no push token at all.
- *
- * There is no Scan button here on purpose. A browser has no WiFi BSSID and
- * cannot open a socket to a local address, so it can neither scan nor prove
- * which network it is on — the scan runs in the mobile app, and this list is
- * as fresh as the last time somebody pressed it there.
+ * Registered devices plus what a phone discovered on this network, kept
+ * distinct. No Scan button: a browser cannot scan; the mobile app does.
  */
 function WifiPanel(): ReactElement {
   const {devices} = useDevices();
@@ -261,8 +231,7 @@ function WifiPanel(): ReactElement {
                       <DeviceCell device={device} />
                     </td>
                     <td>{deviceTypeLabel(device.device_type)}</td>
-                    {/* The registry stores no address: a device registers with
-                        a BSSID and a push token, never an IP. */}
+                    {/* Registered devices have no stored IP. */}
                     <td className="text-muted">—</td>
                     <td>
                       <span className="tag tag-accent">App installed</span>

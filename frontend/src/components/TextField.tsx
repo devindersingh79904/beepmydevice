@@ -1,14 +1,6 @@
 /**
- * Labelled text input.
- *
- * Owns the whole field: label, box, the reveal affordance on secure fields,
- * and the message slot underneath. Screens pass an `error` (which also reddens
- * -- accents -- the border) or a neutral `hint`, never both, so a field can
- * never show a validation failure and a "looks good" message at once.
- *
- * The reveal is an eye rather than a SHOW/HIDE label: it reads at a glance in
- * any language, and it does not change width when toggled, so the input does
- * not reflow under the user's cursor mid-edit.
+ * Labelled text input. An `error` takes precedence over a `hint`. The reveal is
+ * an icon, not a SHOW/HIDE label, so toggling it never reflows the input.
  */
 
 import React, {useState} from 'react';

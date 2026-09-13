@@ -1,10 +1,4 @@
-/**
- * "Guest" badge shown on devices that auto-registered without an account.
- *
- * Sits alongside StatusBadge rather than replacing it: guest-ness and
- * reachability are independent, so a guest can be online, offline or unknown
- * like any other device, and the card must show both facts.
- */
+/** "Guest" badge, shown beside StatusBadge: the two are independent. */
 
 import React from 'react';
 import {StyleSheet, Text} from 'react-native';
@@ -12,7 +6,7 @@ import {StyleSheet, Text} from 'react-native';
 import {borderWidth, colors, radius, spacing, typography} from '@styles/theme';
 
 interface GuestBadgeProps {
-  /** Renders nothing when false, so callers can pass `device.is_guest` directly. */
+  /** Renders nothing when false. */
   isGuest: boolean;
 }
 

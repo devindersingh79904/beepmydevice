@@ -1,5 +1,3 @@
-/** Access the authentication context. */
-
 import {useContext} from 'react';
 
 import {AuthContext} from '@context/AuthContext';
@@ -11,11 +9,6 @@ export interface UseAuthResult extends AuthState {
   logout: () => Promise<void>;
 }
 
-/**
- * Return auth state and actions.
- *
- * @throws If called outside an AuthProvider.
- */
 export function useAuth(): UseAuthResult {
   const context = useContext(AuthContext);
   if (context === undefined) {

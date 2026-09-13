@@ -31,7 +31,6 @@ import type {Device} from '@/types/device';
 
 type Navigation = NativeStackNavigationProp<AppStackParamList, 'Settings'>;
 
-/** One guest, with the action that removes it from the network. */
 function GuestRow({
   guest,
   onRemove,

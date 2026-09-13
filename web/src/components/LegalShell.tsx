@@ -1,16 +1,4 @@
-/**
- * The chrome a legal document gets when there is nobody signed in.
- *
- * `Layout` cannot serve here: it draws a sidebar of sections that need a
- * session, an identity block, a log-out button, and it sits inside
- * `DeviceProvider`. A reader who followed a link from an app-store listing has
- * none of that and wants none of it.
- *
- * So this is the whole of it — the mark, the product name, the document, and
- * the way back to sign in. A layout route rather than a wrapper inside the
- * page, so the same document component renders identically on both sides of
- * the gate.
- */
+/** The chrome for a legal document when nobody is signed in. */
 
 import {Link, Outlet} from 'react-router-dom';
 import type {ReactElement} from 'react';

@@ -9,10 +9,7 @@ from src.utils.constants import AlertStatus
 
 
 class SendAlertRequest(BaseModel):
-    """Body of POST /alerts/send.
-
-    An empty device_ids list means every device on the sender network.
-    """
+    """Body of POST /alerts/send; empty device_ids means every device on the network."""
 
     device_ids: list[uuid.UUID] = Field(default_factory=list)
 

@@ -1,9 +1,4 @@
-/**
- * Authentication provider.
- *
- * Restores any persisted session on mount so a returning user lands on the
- * dashboard rather than the login screen.
- */
+/** Authentication provider; restores any persisted session on mount. */
 
 import React, {
   createContext,
@@ -51,34 +46,33 @@ export function AuthProvider({children}: AuthProviderProps): React.JSX.Element {
   const [token, setToken] = useState<string | null>(null);
   const [isLoading, setLoading] = useState(true);
 
-  /** Drop local session state. Storage is cleared by the caller. */
+  /** Storage is cleared by the caller. */
   const forgetSession = useCallback((): void => {
     setUser(null);
     setToken(null);
     notificationService.stopListening();
   }, []);
 
-  // Restore a persisted session before the first render decides which stack to
-  // show, so a signed-in user never sees the login screen flash past.
   useEffect(() => {
     const restore = async (): Promise<void> => {
       const [storedToken, storedUser] = await Promise.all([
         authService.getStoredToken(),
         authService.getStoredUser(),
       ]);
-      setToken(storedToken);
-      setUser(storedUser);
+      // A token with no user is a guest's device token, which is not a session.
+      const isSignedIn = storedToken !== null && storedUser !== null;
+      setToken(isSignedIn ? storedToken : null);
+      setUser(isSignedIn ? storedUser : null);
       setLoading(false);
     };
     restore().catch(error => {
-      // Never leave the splash up: an unreadable session is a signed-out one.
+      // An unreadable session is a signed-out one.
       logger.error('Could not restore the session', error);
       setLoading(false);
     });
   }, []);
 
-  // The api-client tears down storage on any AUTH_* code; this mirrors that
-  // into React state so the navigator swaps stacks in the same beat.
+  // Mirrors the api-client's AUTH_002/AUTH_003 teardown into React state.
   useEffect(() => {
     setUnauthorizedHandler(() => {
       logger.warn('Session rejected by the server; signing out');
@@ -87,7 +81,6 @@ export function AuthProvider({children}: AuthProviderProps): React.JSX.Element {
     return () => setUnauthorizedHandler(null);
   }, [forgetSession]);
 
-  /** Run an auth call, routing any ApiError[] to the error context. */
   const attempt = useCallback(
     async (action: () => Promise<void>): Promise<void> => {
       try {
@@ -124,8 +117,6 @@ export function AuthProvider({children}: AuthProviderProps): React.JSX.Element {
   );
 
   const logout = useCallback(async (): Promise<void> => {
-    // Local state is cleared regardless of what the server said: the user
-    // asked to be signed out on this device.
     await authService.logout();
     forgetSession();
   }, [forgetSession]);

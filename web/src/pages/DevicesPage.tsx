@@ -1,13 +1,4 @@
-/**
- * Device management: filter, sort, alert, remove.
- *
- * Filtering and sorting happen in the browser. The list endpoint takes only
- * `page` and `limit` — no filter or sort parameters exist — and a home network
- * is a handful of devices, so the whole list is already in memory. Inventing
- * query parameters the API does not accept would fail silently: FastAPI ignores
- * unknown query strings, so the server would return an unfiltered page and the
- * UI would look like it worked.
- */
+/** Device management. Filtering and sorting are client-side; the endpoint takes neither. */
 
 import {useMemo, useState} from 'react';
 import type {ReactElement} from 'react';
@@ -35,7 +26,7 @@ type SortKey = 'name' | 'status' | 'battery';
 
 const COLUMNS = 6;
 
-/** Order for the status sort: reachable first, then off-network, then asleep. */
+/** Online first, then off-network, then asleep. */
 const STATUS_RANK: Record<Device['status'], number> = {ONLINE: 0, UNKNOWN: 1, OFFLINE: 2};
 
 export function DevicesPage(): ReactElement {
@@ -57,9 +48,7 @@ export function DevicesPage(): ReactElement {
       if (status === 'online' && device.status !== 'ONLINE') {
         return false;
       }
-      // "Offline" in the filter means "not reachable", which includes
-      // UNKNOWN -- a device that answered from another network is no more
-      // alertable than one that is asleep.
+      // The "Offline" filter means "not online", so it includes UNKNOWN.
       if (status === 'offline' && device.status === 'ONLINE') {
         return false;
       }
@@ -74,8 +63,7 @@ export function DevicesPage(): ReactElement {
         return STATUS_RANK[a.status] - STATUS_RANK[b.status];
       }
       if (sort === 'battery') {
-        // Devices with no reported battery sort last rather than as 0%, which
-        // would put an unknown level among the ones about to die.
+        // Unknown battery sorts last, not as 0%.
         return (b.battery_level ?? -1) - (a.battery_level ?? -1);
       }
       return deviceLabel(a).localeCompare(deviceLabel(b));

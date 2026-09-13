@@ -1,9 +1,4 @@
-"""Application-wide constants.
-
-Every magic number and string literal used for control flow lives here. Nothing
-in this module reads the environment — see ``src.config`` for anything that
-varies per deployment.
-"""
+"""Application-wide constants; per-deployment settings live in ``src.config``."""
 
 from enum import Enum
 from typing import Final
@@ -26,23 +21,15 @@ MAX_PASSWORD_LENGTH: Final[int] = 128
 AUTH_SCHEME: Final[str] = "Bearer"
 
 # ---------------------------------------------------------------------------
-# Guest devices
-#
-# A guest auto-registers with no account. It gets a device-scoped token that
-# authorises only its own heartbeat -- never listing, never alerting -- so a
-# guest can be present on the network without being able to act on it.
+# Guest devices: a device-scoped token authorises only the guest's own heartbeat.
 # ---------------------------------------------------------------------------
 GUEST_TOKEN_EXPIRE_DAYS: Final[int] = 30
-# A reset link is emailed, so it lives long enough to be read but not long
-# enough to sit useful in an inbox.
 PASSWORD_RESET_EXPIRE_MINUTES: Final[int] = 60
 PASSWORD_RESET_TOKEN_BYTES: Final[int] = 32
 GUEST_DEVICE_NAME_FALLBACK: Final[str] = "Unknown device"
 
 # ---------------------------------------------------------------------------
-# Device heartbeat
-#
-# A device is considered offline once it has missed roughly three heartbeats.
+# Device heartbeat: offline after roughly three missed heartbeats.
 # ---------------------------------------------------------------------------
 HEARTBEAT_INTERVAL_SECONDS: Final[int] = 30
 HEARTBEAT_GRACE_MULTIPLIER: Final[int] = 3
@@ -51,48 +38,39 @@ MIN_BATTERY_LEVEL: Final[int] = 0
 MAX_BATTERY_LEVEL: Final[int] = 100
 
 # ---------------------------------------------------------------------------
+# WiFi identity: placeholders a platform reports when it hides the real value.
+# Accepting one would put every such phone in one shared network.
+# ---------------------------------------------------------------------------
+PLACEHOLDER_MACS: Final[frozenset[str]] = frozenset(
+    {"00:00:00:00:00:00", "02:00:00:00:00:00", "FF:FF:FF:FF:FF:FF"}
+)
+PLACEHOLDER_SSIDS: Final[frozenset[str]] = frozenset({"<unknown ssid>"})
+
+# ---------------------------------------------------------------------------
 # Push notifications
 # ---------------------------------------------------------------------------
 PUSH_MAX_RETRIES: Final[int] = 3
 PUSH_RETRY_BACKOFF_SECONDS: Final[int] = 2
 PUSH_TIMEOUT_SECONDS: Final[int] = 10
-# Ceiling on simultaneous provider connections when fanning out one alert.
-# A busy network can hold dozens of devices; sending to all at once would open
-# one connection per device to Firebase or APNs.
 PUSH_MAX_CONCURRENT_SENDS: Final[int] = 10
 ALERT_NOTIFICATION_TITLE: Final[str] = "BeepMyDevice"
 ALERT_NOTIFICATION_BODY: Final[str] = "Someone is looking for this device!"
 
-# Android notification channels. These ids must match the ones the app creates
-# in MainApplication.kt exactly -- posting to an id the app never declared
-# leaves the notification on the low-importance fallback channel, which is the
-# difference between a phone that rings and a phone that shows a silent line in
-# the shade. They are a wire contract, so treat them like the error codes:
-# append, never rename.
-#
-# Two channels rather than one flag, because Android freezes a channel's
-# importance and audio attributes when it is created and ignores every later
-# change. The silent-override channel plays on the alarm stream, which the
-# ringer switch does not mute.
+# Must match the channel ids created in MainApplication.kt; an undeclared id falls back
+# to a silent channel. A wire contract: append, never rename.
 ANDROID_CHANNEL_ALERT: Final[str] = "beepmydevice.alerts.v1"
 ANDROID_CHANNEL_ALERT_SILENT_OVERRIDE: Final[str] = "beepmydevice.alerts.critical.v1"
 
-# Base name of res/raw/alert.wav, which is how both the channel and the pre-Oreo
-# notification payload name a bundled sound: no path, no extension.
+# Base name of res/raw/alert.wav: no path, no extension.
 ALERT_SOUND_RESOURCE: Final[str] = "alert"
 
-# Vibration pattern in milliseconds, alternating wait and buzz. Matches the
-# channels declared in AlertChannels.kt and ALERT_VIBRATION_PATTERN in the app,
-# so an alert feels the same however it arrives.
+# Wait/buzz in ms. Must match AlertChannels.kt and ALERT_VIBRATION_PATTERN in the app.
 ALERT_VIBRATION_PATTERN_MS: Final[list[int]] = [0, 500, 200, 500, 200, 500]
 
 # ---------------------------------------------------------------------------
 # WebSocket
 # ---------------------------------------------------------------------------
-# How long a freshly accepted socket may take to send its auth frame. The
-# handshake completes before the token arrives, so without a bound an
-# unauthenticated client can hold a connection open indefinitely by simply
-# never speaking -- and each one costs a socket and a slot in the registry.
+# Bound on the wait for the auth frame, so a silent client cannot hold a socket open.
 WS_AUTH_TIMEOUT_SECONDS: Final[int] = 10
 
 # ---------------------------------------------------------------------------
@@ -127,9 +105,7 @@ class DeviceType(str, Enum):
 class DeviceStatus(str, Enum):
     """Current reachability of a device.
 
-    ``UNKNOWN`` is set when a heartbeat arrives from a WiFi network other than
-    the one the device registered on — the device is reachable but can no
-    longer be treated as part of the alert group.
+    ``UNKNOWN``: heartbeat from a different WiFi; the device is out of the alert group.
     """
 
     ONLINE = "ONLINE"
@@ -146,12 +122,7 @@ class AlertStatus(str, Enum):
 
 
 class ErrorCode(str, Enum):
-    """Stable error vocabulary returned to clients.
-
-    The frontend branches on the prefix: ``AUTH_*`` redirects to login,
-    ``VAL_*`` highlights form fields, everything else shows a dismissible
-    banner. Codes are part of the API contract — never renumber them.
-    """
+    """Error vocabulary; a public contract the clients branch on -- append, never renumber."""
 
     # Authentication
     INVALID_CREDENTIALS = "AUTH_001"
@@ -164,8 +135,6 @@ class ErrorCode(str, Enum):
     DEVICE_OFFLINE = "DEVICE_002"
     INVALID_DEVICE_TYPE = "DEVICE_003"
     DEVICE_ALREADY_REGISTERED = "DEVICE_004"
-    # The submitted scan names a network this caller does not administer, or
-    # that no one has registered on. Appended, never renumbered.
     UNKNOWN_SCAN_NETWORK = "DEVICE_005"
 
     # Alert
@@ -187,8 +156,6 @@ class ErrorCode(str, Enum):
     INTERNAL_ERROR = "SYS_001"
 
 
-# User-facing text for each error code. Kept separate from the enum so wording
-# can change without touching the codes clients depend on.
 ERROR_MESSAGES: Final[dict[ErrorCode, str]] = {
     ErrorCode.INVALID_CREDENTIALS: "Invalid email or password",
     ErrorCode.TOKEN_EXPIRED: "Your session has expired, please log in again",
@@ -220,25 +187,15 @@ ERROR_MESSAGES: Final[dict[ErrorCode, str]] = {
 # ---------------------------------------------------------------------------
 # WiFi discovery
 # ---------------------------------------------------------------------------
-# Ceiling on how many observations one scan may submit. A /24 holds 254
-# addresses and a scan reporting more than that is not describing a home
-# network, so the request is refused rather than trusted -- this is a body
-# written by a client, and the only thing standing between it and the table.
+# Upper bound on a client-written scan body; more than a /24 is not a home network.
 MAX_DISCOVERED_PER_SCAN: Final[int] = 512
 
-# How long an observation stays interesting. A scan replaces what it saw, but
-# something unplugged a week ago is never seen again and would otherwise sit in
-# the dashboard forever, so anything older is dropped when a scan arrives.
+# Observations older than this are dropped when a scan arrives.
 DISCOVERY_RETENTION_HOURS: Final[int] = 24
 
 
 class DiscoverySource(str, Enum):
-    """How a device on the network came to be seen.
-
-    Worth recording because the two are not equally trustworthy. An MDNS name
-    is what the device says it is called; a SWEEP result means only that
-    something answered on that address, so its name is a guess or absent.
-    """
+    """How a device was seen: MDNS names are self-reported; SWEEP means only that it answered."""
 
     MDNS = "MDNS"
     SWEEP = "SWEEP"

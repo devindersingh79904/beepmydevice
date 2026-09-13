@@ -22,28 +22,16 @@ from src.utils.logger import get_logger
 
 logger = get_logger("auth_service")
 
-# bcrypt hashes at most 72 bytes and raises on anything longer, while
-# MAX_PASSWORD_LENGTH allows 128 characters. Truncating here matches the
-# historical bcrypt behaviour every other implementation relies on.
+# bcrypt raises on input over 72 bytes, while passwords may be 128 characters.
 BCRYPT_MAX_BYTES = 72
 
-# Revoked token IDs, held in process memory.
-#
-# A JWT is self-contained, so the only way to retire one before it expires is
-# to remember that it was retired. This set is per-process and is lost on
-# restart -- the same constraint WebSocketManager has, and it lifts the same
-# way, with a shared Redis store in Phase 2. Until then the API runs a single
-# worker, so a revoked token is genuinely rejected everywhere it could be used.
+# Revoked token IDs, per-process and lost on restart (Redis in Phase 2).
+# Correct only while the API runs a single worker.
 _revoked_token_ids: set[str] = set()
 
 
 class TokenExpiredError(PermissionError):
-    """A token was well-formed and correctly signed, but has expired.
-
-    Subclasses PermissionError so callers that only care that authentication
-    failed can still catch the base type, while the middleware can tell an
-    expired session (AUTH_002 -- log in again) from a bad one (AUTH_003).
-    """
+    """A validly signed token has expired (AUTH_002, vs AUTH_003 for a bad one)."""
 
 
 class TokenInvalidError(PermissionError):
@@ -53,9 +41,7 @@ class TokenInvalidError(PermissionError):
 def verify_user_token(token: str) -> uuid.UUID:
     """Decode a user JWT and return its subject.
 
-    Module-level because verifying a token touches no database: the WebSocket
-    handshake authenticates before any session exists, and should not have to
-    open one just to read a signature.
+    Module-level so the WebSocket handshake can verify without a DB session.
 
     Raises:
         PermissionError: If the token is expired, malformed, revoked, or is a
@@ -68,8 +54,7 @@ def verify_user_token(token: str) -> uuid.UUID:
     except JWTError as exc:
         raise TokenInvalidError("Invalid token") from exc
 
-    # A device token authorises one heartbeat and nothing else. Rejecting it
-    # here stops it being presented anywhere a user token is expected.
+    # A device token authorises only its own heartbeat.
     if claims.get("type") != "user":
         raise TokenInvalidError("Token is not a user token")
 
@@ -87,29 +72,14 @@ def verify_user_token(token: str) -> uuid.UUID:
 
 
 class AuthService:
-    """Owns account creation, credential checking and JWT lifecycle.
-
-    Deliberately knows nothing about devices, alerts or push notifications.
-    It only answers the question: who is this request from?
-    """
+    """Owns account creation, credential checking and JWT lifecycle."""
 
     def __init__(self, db: Session) -> None:
-        """Store the injected session.
-
-        Args:
-            db: Request-scoped database session.
-        """
+        """Store the injected request-scoped session."""
         self._db = db
 
     def register(self, email: str, password: str) -> uuid.UUID:
         """Create an account and return its ID.
-
-        Args:
-            email: Address to register, must not already exist.
-            password: Plain-text password; hashed before storage.
-
-        Returns:
-            The new user's ID.
 
         Raises:
             ValueError: If the email is already registered.
@@ -121,9 +91,7 @@ class AuthService:
         )
         self._db.add(user)
         try:
-            # Flush rather than commit: the request-scoped session in get_db
-            # owns the transaction boundary, so a later failure in the same
-            # request still rolls the account back.
+            # Flush, not commit: get_db owns the transaction boundary.
             self._db.flush()
         except IntegrityError as exc:
             self._db.rollback()
@@ -136,13 +104,6 @@ class AuthService:
     def login(self, email: str, password: str) -> str:
         """Verify credentials and return a signed JWT.
 
-        Args:
-            email: Registered email address.
-            password: Plain-text password checked against the stored hash.
-
-        Returns:
-            A signed JWT valid for ACCESS_TOKEN_EXPIRE_DAYS.
-
         Raises:
             PermissionError: If the credentials do not match.
         """
@@ -151,9 +112,7 @@ class AuthService:
             select(User).where(User.email == normalized_email)
         ).scalar_one_or_none()
 
-        # Verify against a dummy hash when the account is missing, so a
-        # non-existent email takes the same time as a wrong password and the
-        # endpoint cannot be used to enumerate registered addresses.
+        # Hash anyway for a missing account so timing cannot enumerate emails.
         password_hash = user.password_hash if user else self.hash_password("invalid")
         password_matches = self.verify_password(password, password_hash)
 
@@ -165,14 +124,7 @@ class AuthService:
         return self.create_token(user.user_id)
 
     def create_token(self, user_id: uuid.UUID) -> str:
-        """Sign a JWT identifying one user.
-
-        Args:
-            user_id: Subject of the token.
-
-        Returns:
-            The encoded JWT.
-        """
+        """Sign a JWT identifying one user."""
         issued_at = datetime.now(timezone.utc)
         expires_at = issued_at + timedelta(days=settings.ACCESS_TOKEN_EXPIRE_DAYS)
         claims = {
@@ -193,27 +145,17 @@ class AuthService:
     def verify_token(self, token: str) -> uuid.UUID:
         """Decode a JWT and return the user it identifies.
 
-        Args:
-            token: Bearer token from the Authorization header.
-
-        Returns:
-            The authenticated user's ID.
-
         Raises:
             PermissionError: If the token is expired, malformed or unsigned.
         """
         return verify_user_token(token)
 
     def logout(self, token: str) -> bool:
-        """Invalidate a token.
-
-        Returns:
-            True once the token can no longer authenticate a request.
-        """
+        """Invalidate a token; True once it can no longer authenticate."""
         try:
             claims = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
         except JWTError:
-            # Already unusable, so the caller's goal is satisfied either way.
+            # Already unusable.
             return True
 
         token_id = claims.get("jti")
@@ -232,15 +174,7 @@ class AuthService:
     ) -> bool:
         """Replace a user's password after checking the current one.
 
-        Args:
-            user_id: The signed-in user.
-            current_password: Checked against the stored hash. Requiring it is
-                what stops a stolen but unexpired token being used to lock the
-                real owner out of their account.
-            new_password: Replacement, already length-checked by the schema.
-
-        Returns:
-            True once the new password is stored.
+        Requiring the current password stops a stolen token locking the owner out.
 
         Raises:
             LookupError: If the user no longer exists.
@@ -263,10 +197,8 @@ class AuthService:
         """Issue a single-use reset token for an account.
 
         Returns:
-            The recipient address and the raw token, or None when no account
-            has that address. Callers must respond identically either way --
-            revealing which addresses are registered is exactly what the login
-            endpoint already refuses to do.
+            The recipient address and raw token, or None for an unknown address.
+            Callers must respond identically either way to avoid enumeration.
         """
         normalized_email = email.strip().lower()
         user = self._db.execute(
@@ -288,9 +220,6 @@ class AuthService:
     def reset_password(self, raw_token: str, new_password: str) -> bool:
         """Consume a reset token and set a new password.
 
-        Returns:
-            True once the password is replaced.
-
         Raises:
             PermissionError: If the token is unknown, already used or expired.
         """
@@ -309,7 +238,7 @@ class AuthService:
             raise PermissionError("This reset link has expired")
 
         user.password_hash = self.hash_password(new_password)
-        # Cleared immediately: a reset link works exactly once.
+        # A reset link works exactly once.
         user.password_reset_token_hash = None
         user.password_reset_expires_at = None
         self._db.flush()
@@ -318,12 +247,7 @@ class AuthService:
 
     @staticmethod
     def _hash_reset_token(raw_token: str) -> str:
-        """Hash a reset token for storage.
-
-        SHA-256 rather than bcrypt: the token is 32 random bytes, so there is
-        no weak input to slow an attacker down over, and the reset endpoint has
-        to look the row up *by* the hash.
-        """
+        """Hash a reset token with SHA-256 (random input, and looked up by hash)."""
         return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
 
     # -- notification preferences -------------------------------------------
@@ -347,11 +271,7 @@ class AuthService:
         vibration_enabled: bool | None = None,
         alert_on_silent: bool | None = None,
     ) -> User:
-        """Apply the preferences a client sent.
-
-        Only the fields actually supplied are written, so a client can send one
-        toggle without having to echo back the other two and risk clobbering a
-        change made on another device.
+        """Write only the preferences the client supplied.
 
         Raises:
             LookupError: If the user no longer exists.
@@ -387,6 +307,5 @@ class AuthService:
                 password_hash.encode("utf-8"),
             )
         except ValueError:
-            # A malformed stored hash must read as "wrong password", never as
-            # a crash that reveals the account exists.
+            # A malformed stored hash reads as a wrong password, not a crash.
             return False

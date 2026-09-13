@@ -224,23 +224,31 @@ first device on an unknown MAC would create an ownerless network that nobody
 could ever administer. A guest naming an unclaimed MAC gets **404** with
 `DEVICE_001`.
 
-Registering again with a push token already on this network **updates that
-device** rather than adding a second row — a reinstall must not leave the admin
-looking at the same phone twice. Ownership has to match, so a re-registration
-never converts an owned device into a guest or the reverse.
+Registering again **updates the existing row** rather than adding one. An
+owned device is matched on `install_id` across every network, and its row moves
+to the network it registers from. A guest is matched on the `device_token` it
+sends back as its Bearer token, and otherwise on `install_id` within this
+network only. Older clients fall back to a non-empty push token. Ownership has
+to match, so a re-registration never converts an owned device into a guest or
+the reverse.
 
-Errors: `VAL_002` malformed `wifi_mac` · `DEVICE_003` unsupported
-`device_type` · `AUTH_003` a token was supplied but is invalid (an expired
-session must not silently downgrade a device into a guest).
+A `wifi_mac` no network has claimed is added to the device's current network
+when the `network_name` (SSID) matches it — the router's other band or a mesh
+node. Otherwise an owned device gets a new network, and a guest gets 404.
 
-Errors: `DEVICE_003` unsupported type · `DEVICE_004` already registered ·
-`VAL_002` malformed MAC · `DEVICE_001` guest registering against an unclaimed
-network.
+Errors: `VAL_002` malformed or placeholder `wifi_mac` (`02:00:00:00:00:00` is
+what Android reports without location access) · `DEVICE_003` unsupported
+`device_type` · `AUTH_003` a user token was supplied but is invalid (an expired
+session must not silently downgrade a device into a guest) · `DEVICE_001` a
+guest naming a `wifi_mac` no network has claimed.
 
 ### GET /devices/list
 
-Query: `page`, `limit`, `sort`. Returns **every device on the caller's
-network**, guests included, each flagged with `is_guest`. Scoped by network
+Query: `page`, `limit`, `sort`. Returns **every device on the network the
+caller administers**, guests included, each flagged with `is_guest`. For a user
+with several networks that is the one their devices last heartbeated on; the
+whole-network alert and `GET /devices/discovered` resolve the same network. A
+user who administers none gets an empty list. Scoped by network
 rather than by owner — guest devices are precisely the ones an admin may need
 to find. Push tokens are never included.
 
@@ -259,8 +267,8 @@ Returns one device. Errors: `DEVICE_001` not found · `AUTH_004` not the owner.
 
 Called every 30 seconds. `battery_level` may be `null` on platforms without a
 battery. The `wifi_mac` is re-sent each time so the server can detect a device
-that has moved off its registered network — which sets status to `UNKNOWN`, not
-`ONLINE`.
+that has moved off its network — any MAC that is not the network's own or one of
+its aliases sets status to `UNKNOWN`, not `ONLINE`.
 
 Accepts **either** the owner's user token or the `device_token` issued at guest
 registration, since guests must keep reporting status without an account.

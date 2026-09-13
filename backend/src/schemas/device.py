@@ -11,28 +11,20 @@ from src.utils.constants import (
     DeviceStatus,
     DeviceType,
 )
-from src.utils.validators import MAC_ADDRESS_PATTERN
+from src.utils.validators import MAC_ADDRESS_PATTERN, is_placeholder_mac
 
 
 def _validate_mac(value: str) -> str:
-    """Reject a malformed MAC at the API edge.
-
-    The WiFi MAC is the trust boundary for alert authorization, so a bad value
-    is refused rather than normalised into something that might match a real
-    network by accident.
-    """
+    """Reject a malformed or placeholder MAC; it is the trust boundary."""
     if not MAC_ADDRESS_PATTERN.match(value):
         raise ValueError("must be a MAC address, e.g. 00:1A:2B:3C:4D:5E")
+    if is_placeholder_mac(value):
+        raise ValueError("is a placeholder, not a real BSSID; location access is needed")
     return value
 
 
 class DeviceRegisterRequest(BaseModel):
-    """Body of POST /devices/register.
-
-    Identical for owned and guest registrations. Which one happens is decided
-    by whether the request carries a user token, not by anything in the body --
-    a client cannot ask to be an owner.
-    """
+    """Body of POST /devices/register; owned vs guest is decided by the token, not the body."""
 
     device_name: str = Field(max_length=255)
     device_type: DeviceType
@@ -40,20 +32,14 @@ class DeviceRegisterRequest(BaseModel):
     push_token: str = Field(max_length=500)
     wifi_mac: str
     network_name: str | None = Field(default=None, max_length=255)
-    # Stable across reinstalls and token rotations, which the push token is
-    # not. Optional: a client older than this field still registers through
-    # the push-token path, it simply leaves a row behind when it reinstalls.
+    # Stable across reinstalls and token rotations, which the push token is not.
     install_id: str | None = Field(default=None, max_length=255)
 
     _check_mac = field_validator("wifi_mac")(_validate_mac)
 
 
 class HeartbeatRequest(BaseModel):
-    """Body of PUT /devices/{device_id}/heartbeat.
-
-    Sent every HEARTBEAT_INTERVAL_SECONDS. wifi_mac is re-sent each time so the
-    server can detect a device that has moved off the registered network.
-    """
+    """Body of PUT /devices/{device_id}/heartbeat; wifi_mac detects a device that left."""
 
     battery_level: int | None = Field(default=None, ge=MIN_BATTERY_LEVEL, le=MAX_BATTERY_LEVEL)
     wifi_mac: str
@@ -74,17 +60,13 @@ class DeviceResponse(BaseModel):
     status: DeviceStatus
     last_heartbeat: datetime | None
     created_at: datetime
-    # Derived from Device.user_id being null. The dashboard shows a "Guest"
-    # badge and disables the alert button when true.
     is_guest: bool
 
 
 class DeviceRegisterResponse(BaseModel):
     """Result of POST /devices/register.
 
-    ``device_token`` is returned only for a guest registration. It authorises
-    that one device's heartbeat and nothing else -- an owned device uses its
-    user's JWT instead and gets null here.
+    ``device_token`` is set only for a guest and authorises that device's heartbeat alone.
     """
 
     device_id: uuid.UUID

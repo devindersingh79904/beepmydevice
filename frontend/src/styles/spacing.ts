@@ -1,12 +1,4 @@
-/**
- * Spacing, radius and component sizes taken from the design canvas in
- * `frontend/docs/design/`.
- *
- * `no-magic-numbers` is an ESLint error, so every pixel value a component uses
- * is named here. Scales are named after their value (`s12` is 12pt) because
- * the canvas is not on a strict 4pt grid -- it uses 2, 6, 10, 14 and 18 as
- * well -- and a t-shirt scale would have to lie about which value it maps to.
- */
+/** Spacing, radius and sizes from the design canvas. `s12` is 12pt. */
 
 export const spacing = {
   s2: 2,
@@ -25,26 +17,19 @@ export const spacing = {
   s48: 48,
 } as const;
 
-/**
- * Corner radii.
- *
- * All zero. Modernist is a square-cornered system -- the flat corner is the
- * look, not an oversight. Rounding one control makes it look foreign.
- */
+/** Zero corner radius is part of the design contract. */
 export const radius = {
   none: 0,
 } as const;
 
-/** Border weights. 2pt separates *sections*; 1pt separates *rows* within one. */
+/** 2pt separates sections; 1pt separates rows. */
 export const borderWidth = {
   hairline: 1,
   rule: 2,
   accentBar: 4,
 } as const;
 
-/** Fixed component dimensions from the canvas. */
 export const sizes = {
-  /** Header bar on dashboard, detail, settings. */
   headerHeight: 56,
 
   splashLogo: 96,
@@ -55,13 +40,7 @@ export const sizes = {
   avatar: 40,
   avatarLarge: 44,
 
-  /**
-   * Text input height.
-   *
-   * The canvas draws inputs at 36pt. Raised to 44 here because 44pt is the
-   * minimum touch target on iOS and Android, and the canvas is a pointer-driven
-   * mock. This is the one dimension deliberately not copied.
-   */
+  /** The canvas says 36; 44pt is the minimum touch target. */
   inputHeight: 44,
   buttonPrimary: 48,
   buttonDialog: 44,
@@ -74,13 +53,11 @@ export const sizes = {
   iconXl: 36,
   iconEmpty: 48,
 
-  /** Square tile holding the device glyph on the detail screen. */
   deviceTile: 72,
 
   settingsRow: 52,
   settingsRowTall: 56,
 
-  /** The agree-to-policy box on the register screen. Square, like everything. */
   checkbox: 20,
 
   toggleWidth: 44,
@@ -91,7 +68,6 @@ export const sizes = {
 
   batteryBar: 8,
   dialogMaxWidth: 340,
-  /** Distance from the top of the screen to the error banner. */
   bannerTop: 110,
   toastBottom: 44,
 
@@ -101,7 +77,6 @@ export const sizes = {
   spinner: 22,
 } as const;
 
-/** Fractions expressed as percentage strings, for widths the canvas sets in %. */
 export const ratios = {
   dialogWidth: '82%',
   skeletonTitleWidth: '55%',

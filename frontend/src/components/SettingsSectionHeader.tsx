@@ -1,9 +1,4 @@
-/**
- * Full-bleed grey band that groups settings rows: ACCOUNT, DEVICES, ABOUT.
- *
- * Distinct from `SectionLabel`, which labels a block *inside* a padded screen;
- * this one is a band across a list.
- */
+/** Full-bleed band grouping settings rows (`SectionLabel` is for blocks). */
 
 import React from 'react';
 import {StyleSheet, Text} from 'react-native';

@@ -1,10 +1,4 @@
-/**
- * WebSocket client for live device status.
- *
- * Reconnects with exponential backoff, because a phone changing networks or
- * waking from sleep drops the socket routinely -- that is normal operation,
- * not an error worth showing the user.
- */
+/** Live device status socket. Drops are routine; reconnects with backoff. */
 
 import Config from 'react-native-config';
 
@@ -24,9 +18,7 @@ const BACKOFF_FACTOR = 2;
 let socket: WebSocket | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let attempt = 0;
-/** Held so a reconnect can re-authenticate without the caller re-supplying it. */
 let authToken: string | null = null;
-/** True while the caller wants a connection; false after an explicit disconnect. */
 let shouldConnect = false;
 
 const statusListeners = new Set<(update: DeviceStatusUpdate) => void>();
@@ -36,7 +28,6 @@ function notifyConnection(connected: boolean): void {
   connectionListeners.forEach(listener => listener(connected));
 }
 
-/** Delay before the next attempt, doubling each time up to the ceiling. */
 function backoffDelay(): number {
   const delay = WS_RECONNECT_BASE_DELAY_MS * BACKOFF_FACTOR ** attempt;
   return Math.min(delay, WS_RECONNECT_MAX_DELAY_MS);
@@ -65,8 +56,7 @@ function openSocket(token: string): void {
   socket = new WebSocket(`${Config.WS_BASE_URL}${API_ROUTES.WS_STATUS}`);
 
   socket.onopen = (): void => {
-    // The handshake cannot carry an Authorization header, so the token is the
-    // first frame. The server closes the socket if it does not arrive.
+    // No Authorization header on a WebSocket handshake: the JWT is the first frame.
     socket?.send(token);
     attempt = 0;
     logger.info('Status socket open');
@@ -83,8 +73,7 @@ function openSocket(token: string): void {
   };
 
   socket.onerror = (): void => {
-    // Errors are not surfaced: the socket dropping is routine, and onclose
-    // does the reconnecting.
+    // onclose does the reconnecting.
     logger.debug('Status socket error');
   };
 
@@ -95,12 +84,6 @@ function openSocket(token: string): void {
   };
 }
 
-/**
- * Open the status socket.
- *
- * The JWT is sent as the first frame after the handshake, since the WebSocket
- * API cannot attach an Authorization header.
- */
 export function connect(token: string): void {
   disconnect();
   shouldConnect = true;
@@ -109,7 +92,6 @@ export function connect(token: string): void {
   openSocket(token);
 }
 
-/** Close the socket and cancel any pending reconnect. */
 export function disconnect(): void {
   shouldConnect = false;
   authToken = null;
@@ -119,8 +101,7 @@ export function disconnect(): void {
     reconnectTimer = null;
   }
   if (socket !== null) {
-    // Cleared first so the close handler does not schedule a reconnect for a
-    // socket the caller deliberately closed.
+    // Cleared first so a deliberate close does not reconnect.
     socket.onclose = null;
     socket.close();
     socket = null;
@@ -128,7 +109,6 @@ export function disconnect(): void {
   }
 }
 
-/** Subscribe to status frames. Returns an unsubscribe function. */
 export function onStatusUpdate(
   callback: (update: DeviceStatusUpdate) => void,
 ): () => void {
@@ -136,7 +116,6 @@ export function onStatusUpdate(
   return () => statusListeners.delete(callback);
 }
 
-/** Subscribe to connection-state changes, for the dashboard indicator. */
 export function onConnectionChange(
   callback: (connected: boolean) => void,
 ): () => void {

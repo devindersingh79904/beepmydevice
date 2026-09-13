@@ -1,11 +1,4 @@
-/**
- * Alert confirmation dialog.
- *
- * Shows the target and its network before sending, so the sender can see what
- * is about to make noise and in which room. The network line is the visible
- * half of the trust boundary: the alert reaches this device because it shares
- * this WiFi, not because the sender owns it.
- */
+/** Alert confirmation; the network line shows the shared-WiFi trust check. */
 
 import React from 'react';
 import {StyleSheet, Text, View} from 'react-native';
@@ -23,9 +16,8 @@ interface AlertModalProps {
   isSending: boolean;
   onConfirm: () => void;
   onCancel: () => void;
-  /** Network the target is on, shown as confirmation of the shared-WiFi check. */
   networkName?: string;
-  /** Failure from the previous attempt; the dialog stays open so it can be retried. */
+  /** The dialog stays open on failure so the send can be retried. */
   errorMessage?: string;
 }
 

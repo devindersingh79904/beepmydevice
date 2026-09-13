@@ -1,10 +1,4 @@
-/**
- * Password reset request.
- *
- * Reports the same thing whether or not the address has an account. The server
- * deliberately does not say, and telling the user here would give away exactly
- * what the login screen refuses to.
- */
+/** Password reset request. Never reveals whether the address has an account. */
 
 import React, {useState} from 'react';
 import {useNavigation} from '@react-navigation/native';
@@ -52,8 +46,7 @@ export function ForgotPasswordScreen(): React.JSX.Element {
     try {
       await authService.forgotPassword(trimmed);
     } catch {
-      // Swallowed on purpose: a failure here would otherwise reveal whether
-      // the address exists, which is the one thing this endpoint hides.
+      // Swallowed: a failure would reveal whether the address exists.
     } finally {
       setSubmitting(false);
       setSent(true);

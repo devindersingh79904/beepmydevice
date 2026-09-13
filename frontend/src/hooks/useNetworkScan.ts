@@ -1,13 +1,6 @@
 /**
- * Scans this WiFi network and reports what it found to the server.
- *
- * The scan runs here rather than on the backend because it can only run here:
- * the API is a cloud relay, and a scan executed there enumerates the hosting
- * provider's network rather than the user's home.
- *
- * Never automatic. It takes seconds, saturates the WiFi radio, and opens a
- * connection to every address on the network -- none of which is a thing to do
- * behind the user's back on a timer.
+ * Scans this WiFi from the phone (the cloud API cannot see the home network)
+ * and reports what it found. Never automatic.
  */
 
 import {useCallback, useRef, useState} from 'react';
@@ -20,20 +13,12 @@ const logger = getLogger('use-network-scan');
 
 export interface UseNetworkScanResult {
   isScanning: boolean;
-  /**
-   * Run a scan and submit it.
-   *
-   * @returns How many devices were recorded, or null if the scan could not
-   *   run. Null is not zero: an empty network and a scan that never started
-   *   are different things and the caller has to be able to say so.
-   */
+  /** Devices recorded, or null if the scan could not run (not the same as 0). */
   scan: () => Promise<number | null>;
 }
 
 export function useNetworkScan(): UseNetworkScanResult {
   const [isScanning, setScanning] = useState(false);
-  // A second scan while the first is in flight would double the socket load
-  // for no new information, and the button is easy to press twice.
   const inFlight = useRef(false);
 
   const scan = useCallback(async (): Promise<number | null> => {
@@ -44,9 +29,7 @@ export function useNetworkScan(): UseNetworkScanResult {
     setScanning(true);
 
     try {
-      // Read before scanning, not after: the submission is refused unless the
-      // MAC names a network this account administers, so there is no point
-      // spending ten seconds on a scan that cannot be filed.
+      // Read first: the server refuses a scan without the admin's network MAC.
       const wifiMac = await deviceService.getWifiMacAddress();
       if (wifiMac === null) {
         logger.warn('No WiFi MAC available; cannot scan');

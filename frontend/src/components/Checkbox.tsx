@@ -1,13 +1,6 @@
 /**
- * Square checkbox from the canvas.
- *
- * Like `Toggle`, this is a custom control rather than a platform one: every
- * corner in this system is square, and both platforms draw a rounded tick box.
- *
- * The two states differ by fill *and* by the mark inside them, never by colour
- * alone — an unchecked box is an outline with nothing in it, a checked box is
- * solid accent with a tick. That distinction survives greyscale, and it is the
- * reason the tick is drawn rather than implied by the fill.
+ * Square checkbox; the platform ones are rounded. The tick is drawn so the
+ * states never differ by colour alone.
  */
 
 import React from 'react';
@@ -34,8 +27,7 @@ export function Checkbox({
       accessibilityLabel={accessibilityLabel}
       accessibilityState={{checked}}
       onPress={() => onChange(!checked)}
-      // The box is 20pt, below the 44pt touch minimum, so the hit area is
-      // grown outwards instead of the box being drawn bigger than the canvas.
+      // The 20pt box is below the 44pt touch minimum.
       hitSlop={sizes.checkbox}
       style={styles.box}>
       <View style={checked ? styles.filled : styles.empty}>

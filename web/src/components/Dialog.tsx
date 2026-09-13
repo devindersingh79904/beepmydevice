@@ -1,12 +1,4 @@
-/**
- * A modal.
- *
- * Escape closes it, a click on the backdrop closes it, focus moves into it on
- * open and returns to whatever opened it on close, and Tab is trapped inside
- * while it is up. None of that is decoration: a modal that leaves focus behind
- * it on the page is unusable with a keyboard, and it is the sort of thing
- * nobody notices until someone cannot use the product at all.
- */
+/** A modal: Escape and backdrop close it, focus is trapped inside and restored on close. */
 
 import {useCallback, useEffect, useRef} from 'react';
 import type {ReactElement, ReactNode} from 'react';
@@ -27,7 +19,7 @@ interface DialogProps {
   title: string;
   onClose: () => void;
   children: ReactNode;
-  /** The action row. Rendered flush right, per the system. */
+  /** The action row, flush right. */
   actions?: ReactNode;
 }
 
@@ -35,9 +27,7 @@ export function Dialog({title, onClose, children, actions}: DialogProps): ReactE
   const panelRef = useRef<HTMLDivElement>(null);
   const openerRef = useRef<HTMLElement | null>(null);
 
-  // Remember what had focus before the dialog opened, so it can be handed
-  // back. Captured in a ref during the first render pass, before the dialog
-  // itself takes focus.
+  // Captured on first render, before the dialog takes focus, to hand it back.
   if (openerRef.current === null && typeof document !== 'undefined') {
     openerRef.current = document.activeElement as HTMLElement | null;
   }
@@ -83,8 +73,6 @@ export function Dialog({title, onClose, children, actions}: DialogProps): ReactE
         return;
       }
 
-      // Wrap at both ends, so Tab cannot walk out of the dialog and onto the
-      // page behind it.
       if (event.shiftKey && document.activeElement === first) {
         event.preventDefault();
         last.focus();
@@ -99,9 +87,7 @@ export function Dialog({title, onClose, children, actions}: DialogProps): ReactE
   return (
     <div
       className="dialog-backdrop"
-      /* The backdrop closes on its own clicks only. Without the target check,
-         a click that starts inside the panel and drifts out on release would
-         close the dialog mid-selection. */
+      /* Own clicks only, so a drag out of the panel does not close it. */
       onMouseDown={event => {
         if (event.target === event.currentTarget) {
           onClose();

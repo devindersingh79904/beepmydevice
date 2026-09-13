@@ -1,11 +1,4 @@
-/**
- * The device list, kept live.
- *
- * One fetch, shared by every screen that needs devices, with WebSocket frames
- * applied to the rows already in memory rather than triggering a refetch. Four
- * screens read this list; four independent fetches of it would quadruple the
- * load for no benefit and let them disagree with each other on screen.
- */
+/** The device list: fetched once, shared by every screen, and patched by WebSocket frames. */
 
 import {createContext, useCallback, useContext, useEffect, useMemo, useState} from 'react';
 import type {ReactElement, ReactNode} from 'react';
@@ -46,10 +39,7 @@ export function DeviceProvider({children}: {children: ReactNode}): ReactElement 
     setLoading(true);
     setErrors([]);
     try {
-      // A home network is a handful of devices, so the whole list fits in one
-      // page and the dashboard can count online devices honestly. If a network
-      // ever outgrows one page, this becomes a real paginated read rather than
-      // a larger number.
+      // A home network fits in one page.
       const page = await deviceService.listDevices(1, MAX_PAGE_SIZE);
       logger.debug('Device list loaded', {
         count: page.items.length,
@@ -57,9 +47,7 @@ export function DeviceProvider({children}: {children: ReactNode}): ReactElement 
       });
       setDevices(page.items);
     } catch (error) {
-      // An AUTH_* failure has already cleared the session in the interceptor;
-      // showing its message here too would put an error banner on the sign-in
-      // screen the user is about to be sent to.
+      // AUTH_* already ended the session in the interceptor.
       const displayed = toDisplayErrors(error);
       setErrors(displayed.filter(item => !item.code.startsWith('AUTH_')));
     } finally {
@@ -78,15 +66,8 @@ export function DeviceProvider({children}: {children: ReactNode}): ReactElement 
   }, [session, refresh]);
 
   /**
-   * Apply one status frame in place.
-   *
-   * Only the fields the frame carries are touched. Replacing the row wholesale
-   * would blank `is_guest`, the name and the type, none of which the socket
-   * sends.
-   *
-   * A frame for a device not in the list is ignored rather than inserted: the
-   * frame has no name or type, so inserting it would render an empty row. A
-   * newly registered device arrives on the next refresh with its full record.
+   * Apply one status frame in place, touching only the fields it carries.
+   * Frames for unknown devices are ignored; they arrive on the next refresh.
    */
   const applyFrame = useCallback((frame: DeviceStatusFrame) => {
     logger.debug('Status frame', {
@@ -99,14 +80,10 @@ export function DeviceProvider({children}: {children: ReactNode}): ReactElement 
         device.device_id === frame.device_id
           ? {
               ...device,
-              // `?? device.x`, not a bare assignment: a null field on the frame
-              // means "unchanged", so overwriting with it blanks a value the
-              // socket never claimed had changed.
+              // A null field on the frame means "unchanged".
               status: frame.status ?? device.status,
               battery_level: frame.battery ?? device.battery_level,
-              // The frame is proof of a heartbeat, so the timestamp is the
-              // freshest "last seen" there is. Without this the table keeps
-              // ageing a device that is demonstrably talking to the server.
+              // A frame is proof of a heartbeat.
               last_heartbeat: frame.timestamp,
             }
           : device,
@@ -119,8 +96,6 @@ export function DeviceProvider({children}: {children: ReactNode}): ReactElement 
   const remove = useCallback(async (deviceId: string) => {
     await deviceService.removeDevice(deviceId);
     logger.info('Device removed', {device: deviceId});
-    // Drop it locally rather than refetching: the server has confirmed the
-    // delete, and a refetch would blank the table for a moment for one row.
     setDevices(current => current.filter(device => device.device_id !== deviceId));
   }, []);
 

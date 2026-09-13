@@ -8,8 +8,9 @@ from sqlalchemy.orm import Session
 
 from src.database import get_db
 from src.middleware.auth_middleware import (
+    Registrant,
     get_current_user_id,
-    get_optional_user_id,
+    get_registrant,
     require_device_access,
 )
 from src.models.device import Device
@@ -21,7 +22,7 @@ from src.schemas.device import (
     HeartbeatRequest,
 )
 from src.schemas.discovery import DiscoveredDeviceResponse, ScanSubmission
-from src.services.device_service import DeviceService, effective_status, owned_network_id
+from src.services.device_service import DeviceService, current_network_id, effective_status
 from src.services.discovery_service import DiscoveryService, UnknownScanNetworkError
 from src.utils.concurrency import run_blocking
 from src.utils.constants import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, MIN_PAGE_NUMBER, ErrorCode
@@ -34,24 +35,14 @@ router = APIRouter(prefix="/devices", tags=["Devices"])
 
 
 def _serialize(device: Device) -> dict[str, Any]:
-    """Render a device for the API, without its push token.
-
-    ``status`` is the derived one: the stored column only records what the last
-    heartbeat said, so a device that simply stopped speaking would otherwise be
-    reported as ONLINE indefinitely.
-    """
+    """Render a device for the API with its derived status and no push token."""
     payload = DeviceResponse.model_validate(device).model_dump(mode="json")
     payload["status"] = effective_status(device)
     return payload
 
 
 def _unknown_network(message: str) -> HTTPException:
-    """403 for a scan naming a network the caller does not administer.
-
-    403 rather than 404, and one code for both "no such network" and "not
-    yours": telling them apart would let a caller probe which router MACs are
-    registered by anyone at all.
-    """
+    """403 for both "no such network" and "not yours", so MACs cannot be probed."""
     return HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
         detail=single_error_response(
@@ -81,12 +72,7 @@ def _forbidden() -> HTTPException:
 
 
 def _require_network_admin(device: Device, user_id: uuid.UUID) -> None:
-    """Raise unless this user administers the network the device sits on.
-
-    Deliberately *not* an ownership check: a guest has no owner, and the admin
-    must still be able to see and remove it. Administering the network is the
-    permission that matters.
-    """
+    """Raise unless this user administers the device's network (guests have no owner)."""
     if device.wifi_network.user_id != user_id:
         logger.warning(f"User {user_id} touched device {device.device_id} on another network")
         raise _forbidden()
@@ -95,27 +81,20 @@ def _require_network_admin(device: Device, user_id: uuid.UUID) -> None:
 @router.post("/register", status_code=status.HTTP_201_CREATED)
 async def register_device(
     payload: DeviceRegisterRequest,
-    user_id: uuid.UUID | None = Depends(get_optional_user_id),
+    registrant: Registrant = Depends(get_registrant),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Register the calling device and attach it to its WiFi network.
+    """Register the calling device on its WiFi network.
 
-    This is the one endpoint that accepts an unauthenticated request. The
-    presence of a valid user token decides what gets created:
-
-    * **With a token** -- an owned device, belonging to that user.
-    * **Without one** -- a guest device, belonging to the network only. The
-      response carries a device token authorising just this device's
-      heartbeat, so a guest can stay visible without holding an account.
-
-    A guest appears in the admin's list immediately and can be alerted; no
-    approval step stands between opening the app and being findable, which is
-    the whole point of guest access.
+    Without a user token it is a guest and receives a heartbeat-only device token.
     """
     service = DeviceService(db)
     try:
         device_id, device_token = await run_blocking(
-            service.register_device, user_id, payload.model_dump(mode="json")
+            service.register_device,
+            registrant.user_id,
+            payload.model_dump(mode="json"),
+            registrant.guest_device_id,
         )
     except LookupError as exc:
         raise HTTPException(
@@ -134,7 +113,7 @@ async def register_device(
     return success_response(
         DeviceRegisterResponse(
             device_id=device_id,
-            is_guest=user_id is None,
+            is_guest=registrant.user_id is None,
             device_token=device_token,
         ).model_dump(mode="json"),
         message="Device registered",
@@ -149,18 +128,11 @@ async def list_devices(
     user_id: uuid.UUID = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """List the caller devices on their current network, paginated.
-
-    Returns every device on the network, guests included, each flagged with
-    ``is_guest``. Requires a user token: a guest device holds only a device
-    token and can never enumerate the network it joined.
-    """
+    """List every device, guests included, on the network the caller administers."""
     service = DeviceService(db)
     try:
         wifi_id = await run_blocking(service.get_current_wifi_id, user_id)
     except LookupError:
-        # A brand-new account with nothing registered yet is an empty list, not
-        # an error -- the dashboard renders its empty state from exactly this.
         return success_response(
             [],
             message="No devices found",
@@ -175,10 +147,7 @@ async def list_devices(
     )
 
 
-# The three discovery routes are declared *before* /{device_id} on purpose.
-# FastAPI matches in declaration order, so "/devices/discovered" registered
-# after the path-parameter route is swallowed by it and answered with a 422
-# about "discovered" not being a UUID.
+# Declared before /{device_id}, which would otherwise swallow "/devices/discovered".
 
 
 @router.post("/scan")
@@ -187,17 +156,7 @@ async def submit_scan(
     user_id: uuid.UUID = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Record what a client saw on its WiFi network.
-
-    The scan runs on the phone, not here. This API is a cloud relay -- a scan
-    executed in the datacenter enumerates the hosting provider's network, not
-    the user's home -- so a device that is actually on the network does the
-    looking and posts the result.
-
-    Everything in the body is a claim by that client. It is stored for display
-    only: a discovered device has no push token and can never be alerted. The
-    one thing verified is that the caller administers the network named.
-    """
+    """Record what a phone saw on its WiFi; the server cannot scan the home itself."""
     service = DiscoveryService(db)
     try:
         recorded = await run_blocking(
@@ -214,15 +173,8 @@ async def list_discovered(
     user_id: uuid.UUID = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """List what has been seen on the caller current network.
-
-    These are *not* devices. They are observations of things on the network
-    that have no app installed, which is what lets the dashboard distinguish
-    "you have one device" from "you have one device and nine other things".
-
-    Empty for a network nobody has scanned yet, which is not an error.
-    """
-    wifi_id = await run_blocking(owned_network_id, db, user_id)
+    """List what has been seen, but not registered, on the caller's network."""
+    wifi_id = await run_blocking(current_network_id, db, user_id)
     if wifi_id is None:
         return success_response([], message="No devices discovered")
 
@@ -244,11 +196,7 @@ async def ignore_discovered(
     user_id: uuid.UUID = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Drop one observation from the list.
-
-    It reappears if a later scan sees it again. That is deliberate: this is a
-    record of what is on the network, not a list the admin curates.
-    """
+    """Drop one observation. It reappears if a later scan sees it again."""
     service = DiscoveryService(db)
     try:
         await run_blocking(service.ignore, user_id, discovered_id)
@@ -282,12 +230,9 @@ async def heartbeat(
     _: None = Depends(require_device_access),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Record a heartbeat and broadcast any status change over WebSocket.
+    """Record a heartbeat and broadcast the status to the network's admin.
 
-    Accepts either the owner's user token or the device token issued at guest
-    registration, since guests must keep reporting status without an account.
-    Either way the credential must match *this* device -- one device may never
-    heartbeat on behalf of another.
+    Accepts the owner's user token or this device's own device token.
     """
     service = DeviceService(db)
     try:
@@ -298,9 +243,6 @@ async def heartbeat(
     except LookupError as exc:
         raise _not_found() from exc
 
-    # Aimed at the network's admin: their dashboard is the only one entitled to
-    # see this device, and an unaimed broadcast would leak it to every other
-    # home connected to this process.
     await manager.broadcast_device_update(
         device_id,
         device.status,
@@ -317,11 +259,7 @@ async def remove_device(
     user_id: uuid.UUID = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Unregister a device.
-
-    The network admin may remove any device on their network, guests included
-    -- that is the control that makes open auto-registration acceptable.
-    """
+    """Unregister a device. The network admin may remove any device on it, guests included."""
     service = DeviceService(db)
     try:
         device = await run_blocking(service.get_device, device_id)

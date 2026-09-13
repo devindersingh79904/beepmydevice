@@ -1,10 +1,4 @@
-"""PostgreSQL connection, session factory and declarative base.
-
-Sessions are handed out through :func:`get_db`, a FastAPI dependency. Route
-handlers never construct a session themselves — they declare it as a
-dependency, which keeps the request-scoped lifecycle (commit / rollback /
-close) in exactly one place and makes the session trivial to override in tests.
-"""
+"""PostgreSQL connection, session factory and declarative base."""
 
 from collections.abc import Generator
 from sqlalchemy import create_engine
@@ -21,8 +15,7 @@ engine = create_engine(
     max_overflow=settings.DB_MAX_OVERFLOW,
     pool_timeout=settings.DB_POOL_TIMEOUT,
     pool_recycle=settings.DB_POOL_RECYCLE,
-    # Verifies a pooled connection is still alive before handing it out, which
-    # avoids stale-connection errors after a database restart.
+    # Survives a database restart without stale-connection errors.
     pool_pre_ping=True,
     echo=settings.DB_ECHO,
 )
@@ -35,18 +28,7 @@ class Base(DeclarativeBase):
 
 
 def get_db() -> Generator[Session, None, None]:
-    """Yield a request-scoped database session.
-
-    Commits on success, rolls back on any exception, and always closes. Use as
-    a FastAPI dependency::
-
-        @router.get("/devices")
-        def list_devices(db: Session = Depends(get_db)) -> ...:
-            ...
-
-    Yields:
-        An open SQLAlchemy session.
-    """
+    """Yield a request-scoped session: commit on success, roll back on error."""
     db = SessionLocal()
     try:
         yield db

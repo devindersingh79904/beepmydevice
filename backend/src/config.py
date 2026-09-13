@@ -1,10 +1,4 @@
-"""Environment-driven configuration.
-
-All deployment-specific values are loaded here exactly once and exposed via the
-module-level ``settings`` singleton. Nothing else in the codebase should read
-``os.environ`` directly — inject ``settings`` (or the specific values you need)
-instead, so tests can substitute their own configuration.
-"""
+"""Environment-driven configuration; nothing else should read ``os.environ``."""
 
 from functools import lru_cache
 from pathlib import Path
@@ -54,8 +48,7 @@ class Settings(BaseSettings):
     APPLE_USE_SANDBOX: bool = True
 
     # --- Transactional email (password reset) ------------------------------
-    # Optional: with no host configured the reset link is logged instead of
-    # sent, which is what makes the flow testable without a mail account.
+    # Optional: with no host the reset link is logged instead of sent.
     SMTP_HOST: str = ""
     SMTP_PORT: int = 587
     SMTP_USERNAME: str = ""
@@ -64,7 +57,7 @@ class Settings(BaseSettings):
     SMTP_FROM_ADDRESS: str = "no-reply@beepmydevice.com"
     SMTP_TIMEOUT_SECONDS: int = 10
     SMTP_LINK_LIFETIME_HINT: str = "an hour"
-    # Base URL the reset link points at. The app deep-links this path.
+    # The app deep-links this path.
     PASSWORD_RESET_URL_BASE: str = "https://app.beepmydevice.com/reset-password"
 
     # --- Server ------------------------------------------------------------
@@ -94,17 +87,9 @@ class Settings(BaseSettings):
 
     @staticmethod
     def _configured(*values: str) -> bool:
-        """True only when every value is present and none is a placeholder.
+        """True only when every value is present and none is a .env.example placeholder.
 
-        `.env.example` ships values like ``your-project-id`` and
-        ``YOUR_KEY_HERE`` so the file reads as instructions. Copied to `.env`
-        and left alone, a plain truthiness check calls that configured, and the
-        setup verification then reports success while every push fails at the
-        provider with an opaque error.
-
-        Markers are matched anywhere in the value, not just at the start: the
-        private-key placeholder is a real-looking PEM envelope wrapped around
-        ``YOUR_KEY_HERE``, so a prefix check sails straight past it.
+        Markers match anywhere: the key placeholder is a PEM envelope around YOUR_KEY_HERE.
         """
         markers = ("your-", "your_", "yourkey", "xxxxx", "changeme", "placeholder", "<")
         return all(
@@ -134,11 +119,7 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
-    """Return the cached settings instance.
-
-    Cached so the .env file is parsed once per process. Tests can clear the
-    cache with ``get_settings.cache_clear()``.
-    """
+    """Return the cached settings; tests can call ``get_settings.cache_clear()``."""
     return Settings()  # type: ignore[call-arg]  # populated from the environment
 
 

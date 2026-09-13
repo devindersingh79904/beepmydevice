@@ -32,8 +32,7 @@ export function useDeviceAlertHistory(
       const {items} = await alertService.getDeviceAlertLogs(deviceId);
       setAlerts(items);
     } catch (error) {
-      // History is supporting detail, not the point of the screen: a failure
-      // here shows an empty list rather than taking over with a banner.
+      // Supporting detail: show an empty list, not a banner.
       logger.error('Could not load alert history', error);
     } finally {
       setLoading(false);

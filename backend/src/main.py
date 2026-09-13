@@ -1,9 +1,4 @@
-"""FastAPI application entry point.
-
-Run locally with::
-
-    uvicorn src.main:app --reload
-"""
+"""FastAPI application entry point (``uvicorn src.main:app --reload``)."""
 
 from contextlib import asynccontextmanager
 from collections.abc import AsyncGenerator
@@ -27,11 +22,7 @@ logger = get_logger("main")
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
-    """Start and stop background work around the server lifetime.
-
-    Startup initialises the push providers; shutdown closes WebSocket
-    connections cleanly so clients reconnect rather than hanging.
-    """
+    """Log server startup and shutdown."""
     logger.info(f"Starting BeepMyDevice API in {settings.ENVIRONMENT} mode")
     yield
     logger.info("Shutting down BeepMyDevice API")
@@ -44,23 +35,12 @@ app = FastAPI(
     lifespan=lifespan,
     docs_url="/docs" if not settings.is_production else None,
     redoc_url="/redoc" if not settings.is_production else None,
-    # Gated too, and easily missed: openapi_url has its own default, so setting
-    # only docs_url/redoc_url takes away the two viewers while leaving the
-    # machine-readable spec they read from served at /openapi.json. That
-    # publishes every route, parameter and schema to anyone who asks.
+    # Must be gated separately, or the spec stays public in production.
     openapi_url="/openapi.json" if not settings.is_production else None,
 )
 
-# Declared so Swagger renders an Authorize button and every protected endpoint
-# can actually be exercised from /docs.
-#
-# It has to be spelled out here because authentication is a plain dependency
-# reading the Authorization header off the Request (see middleware/
-# auth_middleware.py), not one of FastAPI's security classes -- so FastAPI has
-# nothing to infer a scheme from, and without this the spec carries no
-# securitySchemes at all. Every protected endpoint then 401s in the UI with no
-# field to paste a token into, which reads as a broken API rather than a
-# missing button.
+# Auth is a plain dependency, not a FastAPI security class, so Swagger's
+# Authorize button needs this scheme declared by hand.
 _BEARER_SCHEME = {
     "BearerAuth": {
         "type": "http",
@@ -75,11 +55,7 @@ _BEARER_SCHEME = {
 
 
 def custom_openapi() -> dict[str, Any]:
-    """Return the OpenAPI schema with the bearer scheme applied globally.
-
-    Cached on the app, which is what FastAPI's own generator does -- the schema
-    is rebuilt on every call otherwise, and /docs requests it on every load.
-    """
+    """Return the cached OpenAPI schema with the bearer scheme applied globally."""
     if app.openapi_schema is not None:
         return app.openapi_schema
 
@@ -90,14 +66,9 @@ def custom_openapi() -> dict[str, Any]:
         routes=app.routes,
     )
     schema.setdefault("components", {})["securitySchemes"] = _BEARER_SCHEME
-    # Applied at the document level rather than per-route: all but four
-    # endpoints require a token, so listing the exceptions is shorter and
-    # cannot drift as routes are added. The public ones override it below.
     schema["security"] = [{"BearerAuth": []}]
 
-    # The endpoints that genuinely take no credential. /devices/register is the
-    # interesting one: a token is optional there, and its presence is what
-    # decides whether an owned device or a guest is created.
+    # Token optional on /devices/register: its presence decides owned vs guest.
     public = {
         ("/auth/register", "post"),
         ("/auth/login", "post"),
@@ -117,8 +88,7 @@ def custom_openapi() -> dict[str, Any]:
 
 app.openapi = custom_openapi  # type: ignore[method-assign]
 
-# Order matters: logging is added last so it wraps everything and sees the
-# final status code, including responses short-circuited by CORS.
+# Logging is added last so it wraps CORS and sees the final status code.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
@@ -134,27 +104,18 @@ app.include_router(alerts.router)
 app.include_router(websocket.router)
 
 
-# Pydantic error types that mean "you left this out" rather than "this is the
-# wrong shape". Everything else is reported as a format problem.
 _MISSING_ERROR_TYPES = {"missing", "value_error.missing"}
-# Length violations on a password are a strength failure, not a format one.
+# On a password field these mean "too weak", not a format error.
 _LENGTH_ERROR_TYPES = {"string_too_short", "string_too_long"}
 
 
 def _validation_code(field: str | None, error_type: str) -> ErrorCode:
-    """Map one Pydantic failure onto the project's error vocabulary.
-
-    Email and password get their own codes because the client acts on them
-    differently -- VAL_003 and VAL_004 are part of the published contract, and
-    collapsing them into a generic VAL_002 would lose that.
-    """
+    """Map one Pydantic failure onto the project's error vocabulary."""
     if error_type in _MISSING_ERROR_TYPES:
         return ErrorCode.MISSING_REQUIRED_FIELD
     if field == "email":
         return ErrorCode.INVALID_EMAIL_FORMAT
-    # Any password field, not just one named exactly "password": the change and
-    # reset bodies call theirs new_password, and a length failure on those is
-    # still "too weak" to the client.
+    # Suffix match also covers new_password and current_password.
     if field is not None and field.endswith("password") and error_type in _LENGTH_ERROR_TYPES:
         return ErrorCode.PASSWORD_TOO_WEAK
     if field == "device_type":
@@ -166,15 +127,9 @@ def _validation_code(field: str | None, error_type: str) -> ErrorCode:
 async def validation_exception_handler(
     request: Request, exc: RequestValidationError
 ) -> JSONResponse:
-    """Convert Pydantic validation failures into the standard error envelope.
-
-    Reports every invalid field at once so the client can highlight all of them
-    in one pass instead of surfacing them one request at a time.
-    """
+    """Convert every Pydantic validation failure into the standard error envelope."""
     errors = []
     for failure in exc.errors():
-        # loc is ("body", "email"); the last element is the field the client
-        # knows by name.
         location = [part for part in failure.get("loc", ()) if part != "body"]
         field = ".".join(str(part) for part in location) or None
         code = _validation_code(field, str(failure.get("type", "")))
@@ -193,12 +148,7 @@ async def validation_exception_handler(
 async def http_exception_handler(
     request: Request, exc: HTTPException  # pylint: disable=unused-argument
 ) -> JSONResponse:
-    """Return the envelope routes already built, or wrap a plain detail in one.
-
-    Routes raise HTTPException with a ready-made envelope as the detail, so the
-    error contract is identical whether a failure came from a route, a
-    dependency, or FastAPI itself.
-    """
+    """Return the envelope routes already built, or wrap a plain detail in one."""
     if isinstance(exc.detail, dict) and "success" in exc.detail:
         return JSONResponse(status_code=exc.status_code, content=exc.detail)
 
@@ -217,12 +167,7 @@ async def http_exception_handler(
 async def unhandled_exception_handler(
     request: Request, exc: Exception  # pylint: disable=unused-argument
 ) -> JSONResponse:
-    """Catch-all that logs the traceback and returns a generic SYS_001 error.
-
-    Internal details never reach the client.
-    """
-    # exc is unused: log_exception reads the live traceback, and FastAPI fixes
-    # this handler's signature.
+    """Log the traceback and return a generic SYS_001; no details reach the client."""
     log_exception(
         logger,
         "Unhandled exception",

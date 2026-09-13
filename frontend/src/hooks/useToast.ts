@@ -1,11 +1,4 @@
-/**
- * Local toast queue for one screen.
- *
- * Purely presentational -- no service, no network -- so unlike the rest of
- * this directory it is implemented. One toast is visible at a time; a new one
- * replaces the current, because two stacked toasts obscure the content they
- * are commenting on.
- */
+/** Local toast for one screen; a new toast replaces the current one. */
 
 import {useCallback, useState} from 'react';
 

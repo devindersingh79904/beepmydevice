@@ -1,13 +1,6 @@
 /**
- * Alert behaviour: whether an alert stays audible on a silenced phone.
- *
- * A screen of its own, and a Save button rather than the live toggles used
- * elsewhere in Settings, because this one setting is not like the others. The
- * server reads it to choose which Android notification channel an alert is
- * posted to, and that choice is what decides whether a phone face-down on
- * silent makes any sound at all. Both facts are worth a sentence of
- * explanation and a deliberate confirmation, which a row that saves itself
- * the instant a finger brushes it does not give.
+ * Whether an alert sounds on a silenced phone. Uses an explicit Save, unlike
+ * other settings: the server picks the Android notification channel from it.
  */
 
 import React, {useEffect, useState} from 'react';
@@ -41,9 +34,7 @@ export function NotificationSettingsScreen(): React.JSX.Element {
   const [isDirty, setDirty] = useState(false);
   const [isSaving, setSaving] = useState(false);
 
-  // The stored value arrives after the first render, so the local copy has to
-  // adopt it -- but only while the user has not touched the box, or the load
-  // would undo an edit made in the meantime.
+  // Adopt the late-loading stored value, unless the user has already edited.
   useEffect(() => {
     if (!isDirty) {
       setAlertOnSilent(preferences.alert_on_silent);

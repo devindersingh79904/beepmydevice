@@ -1,15 +1,7 @@
 /**
- * Client-side logging in the project standard format:
+ * Client-side logging, in the format the backend and mobile app share:
  *
  *   [TIMESTAMP] [LEVEL] [CORRELATION_ID] [SERVICE] [MESSAGE] key=value …
- *
- * The same format the backend and the mobile app use, deliberately: one
- * correlation ID grepped across an API log and a browser console is what turns
- * "it failed at about two o'clock" into a single trace. That only works if all
- * three write the ID in the same place on the line.
- *
- * Every other module logs through here rather than calling `console` directly,
- * so the format, the level filter and the redaction rule all have one home.
  */
 
 /* eslint-disable no-console -- this module *is* the console boundary. */
@@ -18,13 +10,7 @@ import {LOG_LEVELS, LOG_REDACTED_KEYS, MIN_LOG_LEVEL} from './constants';
 import type {LogLevel} from './constants';
 import {getCorrelationId} from './correlation';
 
-/**
- * Whether a line at this level should be written.
- *
- * Below the configured floor nothing is formatted at all — the string
- * concatenation is skipped, not just the write — which matters for DEBUG lines
- * on a path that runs per WebSocket frame.
- */
+/** Checked before formatting, so DEBUG lines cost nothing when filtered out. */
 function enabled(level: LogLevel): boolean {
   return LOG_LEVELS.indexOf(level) >= LOG_LEVELS.indexOf(MIN_LOG_LEVEL);
 }
@@ -33,14 +19,7 @@ function formatLine(level: LogLevel, service: string, message: string): string {
   return `[${new Date().toISOString()}] [${level}] [${getCorrelationId()}] [${service}] ${message}`;
 }
 
-/**
- * Render structured context as `key=value` pairs.
- *
- * Anything whose key looks like a credential is replaced rather than printed.
- * A browser console is copied into bug reports and screen-shared, and a JWT
- * that reaches it is a JWT that leaves the machine — so the guard lives here,
- * where it cannot be forgotten at a call site.
- */
+/** Render context as `key=value` pairs, redacting anything that looks like a credential. */
 function formatContext(context?: Record<string, unknown>): string {
   if (context === undefined) {
     return '';
@@ -61,12 +40,7 @@ export interface Logger {
   error: (message: string, error?: unknown, context?: Record<string, unknown>) => void;
 }
 
-/**
- * A logger bound to one service name.
- *
- * @param service - Shown in the `[SERVICE]` field. Use the module's own name
- *   ('api-client', 'status-socket') so a line can be traced back to a file.
- */
+/** A logger bound to one service name; use the module's own name. */
 export function getLogger(service: string): Logger {
   return {
     debug: (message, context) => {
@@ -91,8 +65,7 @@ export function getLogger(service: string): Logger {
       if (!enabled('ERROR')) {
         return;
       }
-      // The error object goes as a second argument rather than interpolated,
-      // so the console keeps it inspectable and the stack survives.
+      // A separate argument keeps the error inspectable, with its stack.
       console.error(formatLine('ERROR', service, message) + formatContext(context), error ?? '');
     },
   };

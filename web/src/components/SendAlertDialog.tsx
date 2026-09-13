@@ -1,23 +1,6 @@
 /**
- * The send-alert modal.
- *
- * Three things in the canvas do not map straight onto the API, and each is
- * handled here rather than faked:
- *
- *   Sound / Vibration — these are the *recipient's* stored preferences, which
- *     the server consults before it pushes. They are saved to
- *     `PUT /auth/preferences`, not sent with the alert; a sender must not be
- *     able to override what a device's owner chose.
- *
- *   Custom message — `POST /alerts/send` accepts `device_ids` and nothing
- *     else. The field is drawn and disabled rather than dropped, because the
- *     design is the specification and a silently missing control reads as
- *     finished.
- *
- *   Partial delivery — the canvas has a "Partial" state. The server has no
- *     such thing: if the targets span two networks, or the sender does not
- *     administer the network, or nothing reachable is left, the whole request
- *     is refused and nothing is alerted. The result list below reflects that.
+ * The send-alert modal. Sound and Vibration save the recipient's preferences
+ * rather than riding with the alert; the custom message has no endpoint yet.
  */
 
 import {useMemo, useState} from 'react';
@@ -42,7 +25,6 @@ import {deviceLabel, deviceTypeLabel} from '@/utils/format';
 
 interface SendAlertDialogProps {
   devices: Device[];
-  /** Pre-selected target, when the dialog is opened from one device's row. */
   initialSelection?: string[];
   preferences: NotificationPreferences | null;
   onPreferencesChange: (next: NotificationPreferences) => void;
@@ -92,9 +74,7 @@ export function SendAlertDialog({
     setSending(true);
     errors.clear();
     try {
-      // An empty selection means "every device on the network" to the API.
-      // The button is worded to match, so nobody sends to everything while
-      // believing they sent to nothing.
+      // An empty selection means "every device"; the button is worded to match.
       setResult(await alertService.sendAlert([...selected]));
     } catch (error) {
       errors.capture(error);
@@ -104,14 +84,7 @@ export function SendAlertDialog({
   };
 
   if (result !== null) {
-    /**
-     * Titled by what actually happened, not by the request succeeding.
-     *
-     * The endpoint answers 200 with `success: true` even when every push
-     * failed -- delivery is per device, in `delivery_status`. "Alert sent"
-     * sat directly above a row reading FAILED (ALERT_004), which is the one
-     * place the dashboard must not be reassuring.
-     */
+    // Titled by delivery: the endpoint returns 200 even when every push failed.
     const reached = result.delivery_status.filter(
       item => item.status !== 'FAILED',
     ).length;
@@ -233,8 +206,7 @@ export function SendAlertDialog({
 
           <div className="hr" style={{margin: 'var(--space-4) 0 var(--space-3)'}} />
 
-          {/* Recipient preferences, saved immediately. Labelled as such so it
-              is clear these outlive this one alert. */}
+          {/* Recipient preferences, saved immediately. */}
           <div className="setting-row">
             <span>
               <span className="setting-name">Sound</span>

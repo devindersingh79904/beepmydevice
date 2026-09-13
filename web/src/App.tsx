@@ -1,9 +1,4 @@
-/**
- * Routing and the authentication gate.
- *
- * One decision lives here: signed in, or not. Everything behind the gate can
- * assume a session exists, so no screen has to guard for a null user.
- */
+/** Routing and the authentication gate; everything behind it can assume a session. */
 
 import {BrowserRouter, Navigate, Route, Routes} from 'react-router-dom';
 import type {ReactElement} from 'react';
@@ -24,9 +19,7 @@ import {ROUTES} from '@/utils/constants';
 function Gate(): ReactElement {
   const {session, restoring} = useAuth();
 
-  // Nothing renders until the stored session has been checked. Rendering the
-  // sign-in screen first and replacing it a tick later is a visible flash for
-  // every returning user, on every load.
+  // Avoids flashing the sign-in screen for returning users.
   if (restoring) {
     return <div className="auth-shell" aria-busy="true" />;
   }
@@ -35,13 +28,10 @@ function Gate(): ReactElement {
     return (
       <Routes>
         <Route path={ROUTES.LOGIN} element={<AuthPage />} />
-        {/* The policy is public. An app-store listing links to it from outside
-            the product, and someone deciding whether to sign up has to be able
-            to read it before there is an account to read it with. */}
+        {/* The policy is public. */}
         <Route element={<LegalShell />}>
           <Route path={ROUTES.PRIVACY} element={<PrivacyPage />} />
         </Route>
-        {/* Anything else, signed out, is the sign-in screen. */}
         <Route path="*" element={<Navigate to={ROUTES.LOGIN} replace />} />
       </Routes>
     );
@@ -56,10 +46,8 @@ function Gate(): ReactElement {
           <Route path={ROUTES.ACTIVITY} element={<ActivityPage />} />
           <Route path={ROUTES.ALERTS} element={<AlertsPage />} />
           <Route path={ROUTES.SETTINGS} element={<SettingsPage />} />
-          {/* Same document, this time in the dashboard chrome. */}
           <Route path={ROUTES.PRIVACY} element={<PrivacyPage />} />
         </Route>
-        {/* Signed in, /login is not a place to be. */}
         <Route path="*" element={<Navigate to={ROUTES.DASHBOARD} replace />} />
       </Routes>
     </DeviceProvider>

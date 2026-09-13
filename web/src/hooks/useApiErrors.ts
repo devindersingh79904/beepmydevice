@@ -1,16 +1,8 @@
 /**
- * Error state for a screen or a form.
- *
- * The display contract is fixed and shared with the mobile app:
- *
- *   `AUTH_*` — the session is over. Already handled in the axios interceptor;
- *              a screen never renders these.
- *   `VAL_*`  — highlight the named field and print the message under it.
- *   anything else — a banner that closes itself after five seconds.
- *
- * Every entry in the array is rendered, not just the first: a registration
- * form can fail on the email and the password at once, and showing one of them
- * makes the user fix half the problem and submit again.
+ * Error state for a screen or form, per the contract shared with mobile:
+ * `AUTH_*` ends the session (handled in the interceptor), field errors go
+ * under their input, everything else is a self-closing banner. Every entry is
+ * rendered, not just the first.
  */
 
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
@@ -21,32 +13,15 @@ import {toDisplayErrors} from '@/utils/api-client';
 import {BANNER_AUTO_DISMISS_MS} from '@/utils/constants';
 
 interface ApiErrorOptions {
-  /**
-   * Show `AUTH_*` errors instead of dropping them.
-   *
-   * Off by default, and on only for the sign-in screen. The distinction is
-   * where the user is standing:
-   *
-   *   Behind the gate, an `AUTH_*` means the session ended. The interceptor
-   *   has already cleared it and the app is navigating to sign-in, so a banner
-   *   would arrive on that screen and read as a failed sign-in attempt the
-   *   user never made.
-   *
-   *   *On* the sign-in screen, `AUTH_001` is the entire feedback — "Invalid
-   *   email or password". Dropping it leaves the form failing in silence,
-   *   which is exactly the dead end this flag exists to prevent.
-   */
+  /** Show `AUTH_*` errors instead of dropping them. Only the sign-in screen sets this. */
   showAuthErrors?: boolean;
 }
 
 interface ApiErrorState {
-  /** Everything that is not a field error — render these in a banner. */
   banner: ApiError[];
-  /** Field name to message, for errors that name a field. */
+  /** Field name to message. */
   fields: Record<string, string>;
-  /** Record a thrown value. */
   capture: (error: unknown) => void;
-  /** Clear everything, e.g. when a form is resubmitted. */
   clear: () => void;
 }
 
@@ -66,10 +41,7 @@ export function useApiErrors(options: ApiErrorOptions = {}): ApiErrorState {
       setErrors(
         showAuthErrors
           ? captured
-          : // Behind the gate an AUTH_* is dropped rather than displayed: the
-            // interceptor has already torn the session down and the user is on
-            // their way to sign-in, where a banner about it would read as a
-            // failed attempt they never made.
+          : // The user is already on their way to sign-in.
             captured.filter(item => !item.code.startsWith('AUTH_')),
       );
     },
@@ -81,16 +53,13 @@ export function useApiErrors(options: ApiErrorOptions = {}): ApiErrorState {
     const fieldErrors: Record<string, string> = {};
 
     for (const error of errors) {
-      // A field error is one that names a field. Most are VAL_*, but the API
-      // also attaches a field to some domain errors -- an unknown wifi_mac on
-      // registration, for one -- and those belong under the input too.
+      // Any error naming a field goes under it, VAL_* or not.
       if (error.field !== undefined && error.field !== '') {
         fieldErrors[error.field] = error.message;
       } else if (!isValidationError(error)) {
         bannerErrors.push(error);
       } else {
-        // A VAL_* with no field cannot be attached to an input, so it still
-        // has to be said somewhere.
+        // A VAL_* with no field still has to be shown somewhere.
         bannerErrors.push(error);
       }
     }
@@ -98,8 +67,7 @@ export function useApiErrors(options: ApiErrorOptions = {}): ApiErrorState {
     return {banner: bannerErrors, fields: fieldErrors};
   }, [errors]);
 
-  // The banner closes itself; field errors do not, because they stay relevant
-  // until the value they refer to is changed.
+  // Only the banner auto-closes; field errors stay until the value changes.
   useEffect(() => {
     window.clearTimeout(timerRef.current);
     if (banner.length === 0) {

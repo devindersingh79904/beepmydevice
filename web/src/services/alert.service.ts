@@ -1,11 +1,4 @@
-/**
- * Alerts.
- *
- * The dashboard can send an alert because `AlertService.send_alert` authorizes
- * on "the sender is this network's admin" — not on the sender being present on
- * the network. A browser on a laptop is therefore a legitimate sender, and the
- * WiFi MAC still carries the whole boundary for the *targets*.
- */
+/** Alerts. A browser can send because the server authorizes on the sender being the network admin. */
 
 import type {AlertLog, Device, SendAlertResult} from '@/types/models';
 import type {Paged} from '@/types/api';
@@ -19,20 +12,8 @@ import {
 import {getPaged, post} from '@/utils/api-client';
 
 /**
- * Send an alert.
- *
- * An empty `deviceIds` targets every device on the network, guests included —
- * that is the API's own convention, not a shortcut invented here.
- *
- * The body carries device IDs and nothing else. The canvas's Sound and
- * Vibration switches are not sent from here: they are the *recipient's*
- * preferences, stored per account and consulted server-side before the push
- * goes out, so they belong on `PUT /auth/preferences`. Sending them per-alert
- * would let a sender override what a device's owner chose.
- *
- * There is no partial delivery. If the targets span two networks, or the
- * sender does not administer the network, or nothing reachable is left, the
- * whole request is refused — no subset is alerted.
+ * Send an alert. An empty `deviceIds` targets every device on the network.
+ * Sound and vibration are the recipient's preferences, not sent per alert.
  */
 export async function sendAlert(deviceIds: string[] = []): Promise<SendAlertResult> {
   return post<SendAlertResult>(API_ROUTES.ALERT_SEND, {device_ids: deviceIds});
@@ -55,14 +36,7 @@ export async function listAlertsForDevice(
   return getPaged<AlertLog>(API_ROUTES.ALERT_LOGS_FOR_DEVICE(deviceId), {page, limit});
 }
 
-/**
- * Resolve the device IDs on an alert row to names.
- *
- * `alert_logs.target_devices` stores IDs as text and the API does not expand
- * them, so the join happens here against the device list already in memory. A
- * target that has since been removed keeps its ID rather than vanishing from
- * the row — the audit record should not quietly lose an entry.
- */
+/** Resolve an alert's target IDs to names; a removed target keeps its short ID. */
 export function targetNames(alert: AlertLog, devices: Device[]): string[] {
   const byId = new Map(devices.map(device => [device.device_id, device]));
   return alert.target_devices.map(id => {
@@ -74,26 +48,20 @@ export function targetNames(alert: AlertLog, devices: Device[]): string[] {
   });
 }
 
-/** How the canvas labels an alert's breadth. */
 export function targetKind(alert: AlertLog): 'Single' | 'Multiple' | 'All' {
   return alert.target_devices.length === 1 ? 'Single' : 'Multiple';
 }
 
 /** One column of the activity chart. */
 export interface ActivityDay {
-  /** Midnight local time for this day. */
+  /** Midnight local time. */
   date: Date;
-  /** Single-letter weekday, as the canvas labels the axis. */
+  /** Single-letter weekday. */
   label: string;
   count: number;
 }
 
-/**
- * Bucket alerts into the last N days, oldest column first.
- *
- * Days with no alerts are kept as zero-height columns: a chart that omits them
- * would compress the axis and make a quiet week look like a busy one.
- */
+/** Bucket alerts into the last N days, oldest first, keeping empty days. */
 export function bucketByDay(
   alerts: AlertLog[],
   days: number = ACTIVITY_WINDOW_DAYS,
@@ -141,14 +109,7 @@ export function sentToday(alerts: AlertLog[], now: number = Date.now()): number 
   return alerts.filter(alert => Date.parse(alert.created_at) >= midnight.getTime()).length;
 }
 
-/**
- * The share of alerts that were not FAILED, as a percentage.
- *
- * Measured over whatever rows were fetched, not over all history — the API has
- * no statistics endpoint, so the screen states the window it measured rather
- * than implying it counted everything. Returns null for an empty sample: "0%"
- * would read as total failure.
- */
+/** Percentage of fetched alerts not FAILED; null for an empty sample, where "0%" would mislead. */
 export function deliveryRate(alerts: AlertLog[]): number | null {
   if (alerts.length === 0) {
     return null;

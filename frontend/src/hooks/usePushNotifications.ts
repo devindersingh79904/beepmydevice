@@ -12,24 +12,13 @@ export interface UsePushNotificationsResult {
   hasPermission: boolean;
   isRequesting: boolean;
   /**
-   * False until the first permission request has settled, either way.
-   *
-   * `pushToken` is null both while the request is still in flight and after
-   * the user declines, so it cannot distinguish "no token yet" from "no token
-   * ever". Device registration must wait for this: the backend treats the
-   * push token as the identity of an app install, so registering once with an
-   * empty token and again with a real one leaves two rows for one phone --
-   * and the first of them can never be alerted.
+   * True once the first permission request settles, either way. Registration
+   * waits for it, or one phone registers twice (without and with a token).
    */
   isReady: boolean;
   requestPermission: () => Promise<void>;
 }
 
-/**
- * Request permission on mount and keep the backend token in sync.
- *
- * Re-registers the token with the backend whenever the platform rotates it.
- */
 export function usePushNotifications(): UsePushNotificationsResult {
   const [pushToken, setPushToken] = useState<string | null>(null);
   const [isRequesting, setRequesting] = useState(false);
@@ -45,8 +34,7 @@ export function usePushNotifications(): UsePushNotificationsResult {
         notificationService.startListening();
       }
     } finally {
-      // Settled either way -- a denied permission is an answer, and
-      // registration must not stall waiting for one that will never come.
+      // A denial is an answer too; registration must not stall on it.
       setRequesting(false);
       setReady(true);
     }
@@ -59,8 +47,7 @@ export function usePushNotifications(): UsePushNotificationsResult {
     return () => notificationService.stopListening();
   }, [requestPermission]);
 
-  // A rotated token is invisible: alerts simply stop arriving. The new value
-  // has to reach the backend the moment the platform issues it.
+  // A stale token fails silently: alerts just stop arriving.
   useEffect(() => {
     return notificationService.onTokenRefresh(token => {
       logger.info('Push token rotated; re-registering');

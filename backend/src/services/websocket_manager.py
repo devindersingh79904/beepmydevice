@@ -10,37 +10,26 @@ from src.utils.logger import get_logger
 
 logger = get_logger("websocket_manager")
 
-# Close code 1008 -- "policy violation" -- is the standard way to reject an
-# unauthenticated socket without pretending the connection simply dropped.
+# Close code 1008, "policy violation": rejects an unauthenticated socket.
 WS_POLICY_VIOLATION = 1008
 
 
 class WebSocketManager:
     """Tracks live dashboard connections and pushes status changes to them.
 
-    Held as a single process-wide instance. A multi-process deployment needs a
-    shared pub/sub backend such as Redis so a heartbeat handled by one worker
-    reaches dashboards connected to another. Deferred to Phase 2.
+    In process memory, so the API must run one worker until Redis pub/sub (Phase 2).
     """
 
     def __init__(self) -> None:
         """Initialise an empty connection registry."""
         self._connections: dict[str, WebSocket] = {}
-        # Which user each connection belongs to, so a broadcast can be aimed at
-        # the one network it concerns instead of every dashboard in the
-        # process. Without this, one home's device status would be pushed to
-        # every other home connected to the same server.
+        # Owner per connection, so one home's status never reaches another's dashboard.
         self._connection_users: dict[str, uuid.UUID] = {}
 
     async def connect(self, client_id: str, websocket: WebSocket, auth_token: str) -> bool:
-        """Authenticate and accept a connection.
+        """Authenticate and register a connection; True if accepted.
 
-        The token arrives in the first frame rather than a header, because the
-        browser WebSocket API cannot set custom headers. The route performs the
-        handshake and reads that frame, then hands the token here.
-
-        Returns:
-            True if the connection was accepted.
+        The token comes from the first frame: browsers cannot set WebSocket headers.
         """
         try:
             user_id = verify_user_token(auth_token)
@@ -61,19 +50,12 @@ class WebSocketManager:
         battery_level: int | None,
         audience: uuid.UUID | None = None,
     ) -> bool:
-        """Push one device's current status and battery to its dashboards.
-
-        The documented frame carries both fields together, so the heartbeat
-        path uses this rather than sending two frames the client would have to
-        reconcile.
+        """Push one device's status and battery to its dashboards.
 
         Args:
-            device_id: Device the frame describes.
             status: New status, or None to leave the client's value alone.
-            battery_level: New level 0-100, or None if the device reports none.
-            audience: User whose dashboards should receive it -- the admin of
-                the device's network. Omitting it broadcasts to every connected
-                client, which is only correct for process-wide notices.
+            audience: The network admin. None broadcasts to every client, which
+                is only correct for process-wide notices.
 
         Returns:
             True if at least one client received the frame.
@@ -105,8 +87,7 @@ class WebSocketManager:
                 await websocket.send_json(frame)
                 delivered += 1
             except Exception:  # pylint: disable=broad-exception-caught
-                # A send failure means the peer is gone. Reap it here rather
-                # than letting dead sockets accumulate for the process lifetime.
+                # Peer is gone; reap it so dead sockets do not accumulate.
                 logger.info(f"Dropping dead WebSocket {client_id}")
                 await self.disconnect(client_id)
         return delivered > 0

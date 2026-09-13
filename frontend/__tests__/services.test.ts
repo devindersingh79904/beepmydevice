@@ -1,8 +1,4 @@
-/**
- * Tests for the service layer.
- *
- * The axios instance is mocked; no test performs a real network call.
- */
+/** The axios instance is mocked; no test performs a real network call. */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type {AxiosAdapter, AxiosResponse} from 'axios';
@@ -32,7 +28,6 @@ jest.mock('../src/services/api', () => ({
   isApiErrorArray: jest.requireActual('../src/services/api').isApiErrorArray,
 }));
 
-/** Build a success envelope the way the backend does. */
 function envelope<T>(content: T): ApiResponse<T> {
   return {
     success: true,
@@ -44,7 +39,7 @@ function envelope<T>(content: T): ApiResponse<T> {
   };
 }
 
-/** An adapter that records the outgoing config and replies with `body`. */
+/** Records the outgoing config and replies with `body`. */
 function respondWith<T>(body: ApiResponse<T>): {
   adapter: AxiosAdapter;
   seen: {headers: Record<string, string>}[];
@@ -139,8 +134,7 @@ describe('api client', () => {
   });
 
   it('keeps the session when the server denies permission', async () => {
-    // AUTH_004 is a 403 from a valid token -- asking for a network another
-    // account administers. Logging out here signed the user out mid-use.
+    // AUTH_004 is a 403 from a valid token.
     await AsyncStorage.setItem(STORAGE_KEYS.AUTH_TOKEN, JSON.stringify('jwt-123'));
     const client = createApiClient();
     const failure: ApiResponse<null> = {
@@ -208,7 +202,6 @@ describe('device service', () => {
   });
 
   it('returns null from getBatteryLevel on platforms without a battery', async () => {
-    // -1 is what DeviceInfo reports when the platform has no battery.
     jest.spyOn(DeviceInfo, 'getBatteryLevel').mockResolvedValue(-1);
 
     await expect(getBatteryLevel()).resolves.toBeNull();
@@ -223,8 +216,7 @@ describe('device service', () => {
 });
 
 describe('alert service', () => {
-  // services/api is mocked for this block only; the api-client tests above go
-  // through the real interceptors via a stubbed axios adapter instead.
+  // services/api is mocked for this block only.
   const apiModule = require('../src/services/api') as {
     post: jest.Mock;
     getPaginated: jest.Mock;
@@ -309,8 +301,7 @@ describe('websocket service', () => {
     jest.advanceTimersByTime(WS_RECONNECT_BASE_DELAY_MS);
     expect(FakeSocket.instances).toHaveLength(2);
 
-    // The second wait is double the first, so advancing by the base delay
-    // alone must not be enough to open a third socket.
+    // The second wait is double the first.
     FakeSocket.instances[1].onclose?.();
     jest.advanceTimersByTime(WS_RECONNECT_BASE_DELAY_MS);
     expect(FakeSocket.instances).toHaveLength(2);

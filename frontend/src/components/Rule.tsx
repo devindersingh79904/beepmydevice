@@ -1,4 +1,4 @@
-/** The 2pt horizontal rule the canvas uses to separate blocks within a screen. */
+/** 2pt rule separating blocks within a screen. */
 
 import React from 'react';
 import {StyleSheet, View} from 'react-native';

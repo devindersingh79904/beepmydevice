@@ -1,9 +1,4 @@
-/**
- * Dashboard -- the main screen.
- *
- * Lists every device on the current WiFi with live status and battery, and
- * sends alerts. This is where the app spends almost all of its time.
- */
+/** Dashboard: every device on the current WiFi, with live status and alerts. */
 
 import React, {useState} from 'react';
 import {useNavigation} from '@react-navigation/native';
@@ -45,7 +40,6 @@ const SKELETON_KEYS = ['a', 'b', 'c'] as const;
 
 type Navigation = NativeStackNavigationProp<AppStackParamList, 'Dashboard'>;
 
-/** Network name and the online count, in the header's leading slot. */
 function NetworkSummary({
   networkName,
   online,
@@ -64,9 +58,7 @@ function NetworkSummary({
         <Text style={styles.networkName}>
           {networkName ?? 'Finding network…'}
         </Text>
-        {/* A dropped socket is routine -- a phone sleeping or changing network
-            does it constantly -- so this reports reconnecting as a status line
-            rather than raising it as an error the user must dismiss. */}
+        {/* A dropped socket is routine, so it is a status, not an error. */}
         <Text style={styles.deviceCount}>
           {isConnected
             ? `${online} of ${total} devices online`

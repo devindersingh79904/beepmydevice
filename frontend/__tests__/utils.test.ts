@@ -1,5 +1,3 @@
-/** Tests for the pure helpers and the storage wrapper. */
-
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import {colors} from '../src/styles/theme';
@@ -119,21 +117,13 @@ describe('getBatteryColor', () => {
 describe('alert eligibility', () => {
   it('excludes only devices that moved to another network', () => {
     expect(canReceiveAlert('ONLINE')).toBe(true);
-    // OFFLINE only means the phone stopped heartbeating, which every phone
-    // does within a minute of being put down. A push still reaches it, and a
-    // phone nobody is holding is the whole reason this product exists.
+    // OFFLINE: a push still reaches a phone that stopped heartbeating.
     expect(canReceiveAlert('OFFLINE')).toBe(true);
-    // UNKNOWN is the trust boundary: the device answered from a different
-    // WiFi MAC, so the proximity guarantee no longer covers it.
+    // UNKNOWN: it answered from a different WiFi MAC.
     expect(canReceiveAlert('UNKNOWN')).toBe(false);
   });
 
   it('an ONLINE guest is alertable, exactly like an owned device', () => {
-    // Guests are the point of the product: a visitor's phone on your network
-    // is precisely what you need to be able to beep. The rule that mentions
-    // guests is about the *sender* -- a guest holds no user token and is
-    // refused at the alert endpoint with ALERT_005 -- and says nothing about
-    // who may be a target.
     const guest = buildDevice({is_guest: true, status: 'ONLINE'});
 
     expect(canReceiveAlert(guest.status)).toBe(true);

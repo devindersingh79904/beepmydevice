@@ -3,15 +3,15 @@
 Running hand-off list. Update it as items land; it is the file to read first
 when picking the project back up.
 
-Last updated: 2026-09-05, after WiFi discovery landed.
+Last updated: 2026-09-13, after one router's several BSSIDs became one network.
 
 ---
 
 ## Status
 
 ```
-backend   129 tests · mypy clean · pylint 10.00/10 · black
-frontend  194 tests · coverage thresholds met · tsc clean · 0 lint errors
+backend   146 tests · mypy clean · pylint 10.00/10 · black
+frontend  201 tests · coverage thresholds met · tsc clean · 0 lint errors
 web        41 tests · tsc clean · 0 lint errors · production build clean
 CI         off by design; workflows stay staged in .github/workflows.disabled/
 ```
@@ -22,7 +22,14 @@ been installed on an S24 Ultra and alerted end to end from the dashboard.
 
 **Deploy order matters.** The app sends fields an older API silently drops, so
 the backend goes out before an APK does. Outstanding migrations:
-`c4d9e2b71a05` (alert-on-silent) and `d51a8c3e6b72` (discovered devices).
+`c4d9e2b71a05` (alert-on-silent), `d51a8c3e6b72` (discovered devices) and
+`e7a3f1c9d240` (`wifi_aliases`: a router's other BSSIDs).
+
+Networks already split by band before `e7a3f1c9d240` are not merged by it. If a
+database holds two networks for one router, delete the stray one (its device
+rows cascade). A BSSID becomes an alias only when a phone that already has a row
+on the kept network registers from it, so re-open the app on the kept band
+first; a phone with no row that registers from the stray BSSID recreates it.
 
 ---
 

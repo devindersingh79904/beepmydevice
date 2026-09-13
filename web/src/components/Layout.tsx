@@ -1,9 +1,4 @@
-/**
- * The dashboard chrome: sidebar, top bar, page.
- *
- * The sidebar is a sticky flex child, not a fixed element — see `layout.css`
- * for why that distinction is worth being deliberate about.
- */
+/** The dashboard chrome: sidebar, top bar, page. */
 
 import {NavLink, Outlet, useLocation} from 'react-router-dom';
 import type {ReactElement} from 'react';
@@ -20,7 +15,7 @@ interface NavEntry {
   to: string;
   label: string;
   icon: IconName;
-  /** Exact match, for the index route that would otherwise match everything. */
+  /** Exact match, for the index route. */
   end?: boolean;
 }
 
@@ -38,12 +33,11 @@ const TITLES: Record<string, string> = {
   [ROUTES.ACTIVITY]: 'Activity',
   [ROUTES.ALERTS]: 'Alerts',
   [ROUTES.SETTINGS]: 'Settings',
-  // Reached from Settings, not from the sidebar -- it is a document, not a
-  // section of the product.
+  // Reached from Settings, not the sidebar.
   [ROUTES.PRIVACY]: 'Privacy policy',
 };
 
-/** The mark inside the 36px sidebar tile, inset so the tile reads as a frame. */
+/** Inset inside the 36px sidebar tile. */
 const BRAND_TILE_MARK = 22;
 
 export function Layout(): ReactElement {
@@ -82,8 +76,6 @@ export function Layout(): ReactElement {
           <div className="identity">
             <span className="avatar">{initials(email)}</span>
             <span className="identity-text">
-              {/* The account has no display name -- the API does not return
-                  one -- so the address it signed in with is the identity. */}
               <span className="identity-email" title={email}>
                 {email}
               </span>
@@ -103,9 +95,6 @@ export function Layout(): ReactElement {
         <header className="topbar">
           <h1 className="topbar-title">{title}</h1>
           <div className="topbar-actions">
-            {/* Whether status is live is worth stating plainly: every number on
-                these screens is only as fresh as this socket, and a silent
-                disconnect would leave a stale dashboard looking current. */}
             <span className={live ? 'conn is-live' : 'conn'}>
               <span className="conn-dot" aria-hidden />
               {live ? 'Live' : 'Reconnecting…'}

@@ -1,9 +1,4 @@
-/**
- * Typed wrapper over AsyncStorage.
- *
- * Centralising access means keys are never typed as string literals at call
- * sites and a storage failure degrades gracefully instead of crashing a screen.
- */
+/** Typed AsyncStorage wrapper; failures are logged, never thrown. */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -14,20 +9,17 @@ const logger = getLogger('storage');
 
 type StorageKey = (typeof STORAGE_KEYS)[keyof typeof STORAGE_KEYS];
 
-/** Read and parse a JSON value, returning null when absent or unreadable. */
+/** Null when absent or unreadable. */
 export async function getItem<T>(key: StorageKey): Promise<T | null> {
   try {
     const raw = await AsyncStorage.getItem(key);
     return raw === null ? null : (JSON.parse(raw) as T);
   } catch (error) {
-    // Unreadable is treated as absent: a corrupt value must not stop the app
-    // from starting, and the caller's "not signed in" path is already correct.
     logger.error(`Could not read ${key}`, error);
     return null;
   }
 }
 
-/** Serialise and store a value. */
 export async function setItem<T>(key: StorageKey, value: T): Promise<void> {
   try {
     await AsyncStorage.setItem(key, JSON.stringify(value));
@@ -36,7 +28,6 @@ export async function setItem<T>(key: StorageKey, value: T): Promise<void> {
   }
 }
 
-/** Remove a single key. */
 export async function removeItem(key: StorageKey): Promise<void> {
   try {
     await AsyncStorage.removeItem(key);
@@ -45,11 +36,10 @@ export async function removeItem(key: StorageKey): Promise<void> {
   }
 }
 
-/** Clear every key this app owns. Called on logout. */
+/** Called on logout. */
 export async function clearAll(): Promise<void> {
   try {
-    // Only this app's namespaced keys, never AsyncStorage.clear(), which would
-    // also wipe whatever the libraries in the build have stored.
+    // Not AsyncStorage.clear(), which would also wipe libraries' keys.
     await AsyncStorage.multiRemove(Object.values(STORAGE_KEYS));
   } catch (error) {
     logger.error('Could not clear storage', error);

@@ -1,15 +1,4 @@
-/**
- * Things seen on the WiFi that have no app installed.
- *
- * Read-only from the browser, and that is not a limitation of this hook but of
- * the platform: a page has no WiFi BSSID and cannot open a socket to a local
- * address, so it can neither scan nor prove which network it is on. The scan
- * runs in the mobile app — the only client actually on the network — and this
- * list is as fresh as the last time someone pressed Scan there.
- *
- * Not in a context: only the dashboard reads it, and a shared cache for one
- * consumer is a cache that only ever has to be invalidated.
- */
+/** Devices the mobile app discovered on the WiFi. Read-only: a browser cannot scan. */
 
 import {useCallback, useEffect, useState} from 'react';
 
@@ -48,8 +37,7 @@ export function useDiscovered(): DiscoveredState {
   }, []);
 
   const ignore = useCallback(async (discoveredId: string): Promise<void> => {
-    // Removed locally first so the row goes on the click rather than after a
-    // round trip, then reconciled by the refresh below if the server disagreed.
+    // Optimistic; refetched if the server refuses.
     setDiscovered(current =>
       current.filter(item => item.discovered_id !== discoveredId),
     );

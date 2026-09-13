@@ -93,10 +93,18 @@ users --+--< wifi_networks --< devices
         +--< alert_logs
 ```
 
-Five tables, UUID primary keys throughout, all timestamps UTC.
+Six tables, UUID primary keys throughout, all timestamps UTC.
 
 `wifi_networks.mac_address` is unique, so one physical router maps to exactly
 one row and every device reporting that MAC lands in the same alert group.
+
+A router usually advertises more than one BSSID -- one per band, one per mesh
+node -- and each is a different MAC. `wifi_aliases` holds the others. A BSSID
+nobody has claimed becomes an alias when a device already on a network
+registers from it broadcasting the **same SSID**; the device's row stays put
+and the home stays one alert group. A different or missing SSID creates a new
+network as before. An alias is never taken from a network that already has
+that MAC.
 Devices carry a foreign key to both the user and the network -- the user for
 ownership, the network for the alert-group check. `alert_logs.target_devices` is
 a text array rather than a join table: rows are written once and never queried
@@ -174,12 +182,13 @@ control is that sending requires a user token a guest does not have.
 ### Heartbeat
 
 Every 30 seconds a device sends its battery level and its *current* WiFi MAC.
-The server compares that MAC against the one the device registered with:
+The server checks that MAC belongs to the device's network (its first MAC or
+any alias):
 
 | Condition | Resulting status |
 |---|---|
-| MAC matches | `ONLINE` |
-| MAC differs | `UNKNOWN` |
+| MAC is one of the network's | `ONLINE` |
+| Any other MAC | `UNKNOWN` |
 | No heartbeat for 90s (3 x interval) | `OFFLINE` |
 
 `UNKNOWN` is a distinct state on purpose. The device is reachable, but it has

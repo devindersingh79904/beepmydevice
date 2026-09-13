@@ -1,21 +1,9 @@
-/**
- * Presentation helpers.
- *
- * Formatting only — nothing here decides whether a device is reachable or
- * whether an alert may be sent. Those are the server's calls, and duplicating
- * them in a formatter is how two answers to one question get shipped.
- */
+/** Presentation helpers. Formatting only; no decisions about reachability. */
 
 import {BATTERY_LOW_THRESHOLD, DAY_MS, DEVICE_TYPE_LABEL, HOUR_MS, MINUTE_MS} from './constants';
 import type {Device, DeviceType} from '@/types/models';
 
-/**
- * "2 min ago", as the canvas writes it.
- *
- * Returns "Never" for a device that has not yet reported — distinct from
- * "a long time ago", and the difference matters when diagnosing a device that
- * registered but never started its heartbeat.
- */
+/** "2 min ago"; "Never" for a device that has not yet reported. */
 export function relativeTime(iso: string | null, now: number = Date.now()): string {
   if (iso === null) {
     return 'Never';
@@ -28,8 +16,7 @@ export function relativeTime(iso: string | null, now: number = Date.now()): stri
 
   const elapsed = now - then;
 
-  // A clock skew between the browser and the server can put a timestamp
-  // slightly in the future. "Just now" is truer than "in -3 minutes".
+  // Also covers clock skew putting a timestamp slightly in the future.
   if (elapsed < MINUTE_MS) {
     return 'Just now';
   }
@@ -73,7 +60,6 @@ export function timestamp(iso: string, now: number = Date.now()): string {
   return `${date}, ${time}`;
 }
 
-/** Calendar-day equality in the viewer's own timezone. */
 function isSameDay(a: Date, b: Date): boolean {
   return (
     a.getFullYear() === b.getFullYear() &&
@@ -91,14 +77,7 @@ export function shortDate(iso: string): string {
   return date.toLocaleDateString(undefined, {day: 'numeric', month: 'short', year: 'numeric'});
 }
 
-/**
- * "31 August 2026" — the month spelled out, and always in that order.
- *
- * `shortDate` follows the reader's locale, which is right for a table of
- * heartbeats and wrong for a document dated for legal effect: 04/09/2026 is
- * two different days on two sides of an ocean. The locale is pinned here and
- * the month is a word, so the date cannot be misread.
- */
+/** "31 August 2026". Locale pinned so a legal date cannot be misread. */
 export function longDate(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) {
@@ -107,23 +86,15 @@ export function longDate(iso: string): string {
   return date.toLocaleDateString('en-GB', {day: 'numeric', month: 'long', year: 'numeric'});
 }
 
-/** The device's platform, spelled the way people write it. */
 export function deviceTypeLabel(type: DeviceType): string {
   return DEVICE_TYPE_LABEL[type] ?? type;
 }
 
-/**
- * The name to show for a device.
- *
- * `device_name` is nullable in the schema, and a guest that registered without
- * one would otherwise render as an empty cell.
- */
 export function deviceLabel(device: Device): string {
   const name = device.device_name?.trim();
   return name !== undefined && name !== '' ? name : 'Unnamed device';
 }
 
-/** True when the battery should be called out in the accent. */
 export function isBatteryLow(level: number | null): boolean {
   return level !== null && level <= BATTERY_LOW_THRESHOLD;
 }

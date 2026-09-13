@@ -36,13 +36,10 @@ class MainApplication : Application(), ReactApplication {
   override fun onCreate() {
     super.onCreate()
     SoLoader.init(this, false)
-    // Before anything else that could post a notification. Firebase delivers
-    // to a channel by id and does not create one, so an alert arriving before
-    // this ran would land on the low-importance fallback channel and make no
-    // sound at all.
+    // Before any notification: Firebase does not create channels, and an alert
+    // on the fallback channel is silent.
     AlertChannels.register(this)
     if (BuildConfig.IS_NEW_ARCHITECTURE_ENABLED) {
-      // If you opted-in for the New Architecture, we load the native entry point for this app.
       load()
     }
     ReactNativeFlipper.initializeFlipper(this, reactNativeHost.reactInstanceManager)

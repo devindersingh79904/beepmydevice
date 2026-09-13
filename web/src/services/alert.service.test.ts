@@ -1,9 +1,4 @@
-/**
- * The Activity screen's arithmetic.
- *
- * These are the only numbers in the dashboard that are computed rather than
- * read from the API, so they are the only ones that can be wrong on their own.
- */
+/** The Activity screen's arithmetic. */
 
 import {describe, expect, it} from 'vitest';
 
@@ -47,8 +42,6 @@ function device(overrides: Partial<Device> = {}): Device {
 
 describe('bucketByDay', () => {
   it('keeps quiet days as zero columns', () => {
-    // A chart that dropped empty days would compress the axis and make a
-    // quiet week look like a busy one.
     const days = bucketByDay([alert()], 7, NOW);
 
     expect(days).toHaveLength(7);
@@ -73,8 +66,6 @@ describe('bucketByDay', () => {
 
 describe('deliveryRate', () => {
   it('is null for an empty sample, not zero', () => {
-    // "0%" reads as total failure, which is a different claim from
-    // "nothing has been sent".
     expect(deliveryRate([])).toBeNull();
   });
 
@@ -111,8 +102,6 @@ describe('mostAlerted', () => {
 
 describe('targetNames', () => {
   it('keeps a removed device in the row instead of dropping it', () => {
-    // The alert log is an audit record. A target that has since been deleted
-    // must still appear, or the history quietly loses entries.
     const names = targetNames(alert({target_devices: ['device-a', 'gone-1234-5678']}), [device()]);
 
     expect(names[0]).toBe('iPhone 15 Pro');

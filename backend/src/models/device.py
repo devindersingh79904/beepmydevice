@@ -19,29 +19,8 @@ if TYPE_CHECKING:
 class Device(Base):
     """A device that can be alerted.
 
-    ``push_token`` is the Firebase (Android) or APNs (iOS) token used to
-    deliver the beep. It is refreshed by the client whenever the platform
-    rotates it, so it must never be treated as a stable identifier.
-
-    ``install_id`` is that stable identifier: a value the platform keeps for
-    one app on one device across reinstalls and token rotations. It is what
-    lets a phone that reinstalls the app update its existing row instead of
-    appearing in the dashboard twice. Nullable, because a client older than
-    this column does not send one -- and because it is a claim by the client,
-    it never grants anything on its own: ownership and network membership are
-    still decided separately.
-
-    ``user_id`` is nullable, and that is what distinguishes the two kinds of
-    device:
-
-    * **Owned** -- registered by a signed-in user, who is the network admin and
-      may send alerts.
-    * **Guest** -- auto-registered with no account. Belongs to a ``wifi_id`` but
-      to no user. Receives alerts, and cannot send them because sending
-      requires a user token it does not have.
-
-    Guest-ness is derived from ``user_id`` rather than stored in its own
-    column, so the two can never disagree.
+    ``push_token`` rotates, so it is never an identifier; ``install_id`` is the stable one,
+    but as a client claim it grants nothing. A null ``user_id`` means a guest.
     """
 
     __tablename__ = "devices"
@@ -80,10 +59,7 @@ class Device(Base):
 
     @property
     def is_guest(self) -> bool:
-        """True when this device auto-registered without an account.
-
-        A guest may receive alerts but never send them.
-        """
+        """True when registered without an account; derived, never stored, so it cannot drift."""
         return self.user_id is None
 
     def __repr__(self) -> str:

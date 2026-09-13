@@ -11,20 +11,18 @@ import {getLogger} from '@utils/logger';
 
 const logger = getLogger('use-preferences');
 
-/** What a fresh account gets, and what the UI shows before the load returns. */
 const DEFAULTS: NotificationPreferences = {
   notifications_enabled: true,
   sound_enabled: true,
   vibration_enabled: true,
-  // Off, unlike the rest: overriding the phone's silent switch is something
-  // the user asks for, never something the app assumes.
+  // Overriding the silent switch is opt-in.
   alert_on_silent: false,
 };
 
 export interface UsePreferencesResult {
   preferences: NotificationPreferences;
   isLoading: boolean;
-  /** Flip one toggle. Applied immediately, reverted if the server refuses. */
+  /** Optimistic; reverted if the server refuses. */
   setPreference: (
     key: keyof NotificationPreferences,
     value: boolean,
@@ -49,8 +47,6 @@ export function usePreferences(): UsePreferencesResult {
       key: keyof NotificationPreferences,
       value: boolean,
     ): Promise<void> => {
-      // Applied first so the switch moves under the user's finger rather than
-      // after a round trip, then rolled back if the server disagrees.
       const previous = preferences;
       setPreferences({...preferences, [key]: value});
 

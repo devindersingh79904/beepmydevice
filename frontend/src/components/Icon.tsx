@@ -1,11 +1,4 @@
-/**
- * The app's only icon entry point.
- *
- * Screens name an icon from `IconName`; they never import an icon set. That
- * keeps the glyph vocabulary closed -- adding an icon is a deliberate edit
- * here -- and lets the one icon that is not in Feather ("vibrate") come from
- * another set without leaking that detail into a screen.
- */
+/** The app's only icon entry point; screens never import an icon set. */
 
 import React from 'react';
 import Feather from 'react-native-vector-icons/Feather';
@@ -13,7 +6,6 @@ import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityI
 
 import {colors, sizes} from '@styles/theme';
 
-/** Every glyph the design canvas uses. */
 export type IconName =
   | 'wifi'
   | 'smartphone'
@@ -36,9 +28,7 @@ export type IconName =
 
 interface IconProps {
   name: IconName;
-  /** Defaults to the 18pt row icon. */
   size?: number;
-  /** Defaults to the primary ink colour. */
   color?: string;
 }
 

@@ -1,34 +1,18 @@
-/**
- * Client-side logging in the project standard format:
- *
- *   [TIMESTAMP] [LEVEL] [CORRELATION_ID] [SERVICE] [MESSAGE]
- *
- * Matching the backend format means a session can be traced across both sides
- * by grepping one correlation ID.
- */
+/** `[TIMESTAMP] [LEVEL] [CORRELATION_ID] [SERVICE] [MESSAGE]`, as on the backend. */
 
-/* eslint-disable no-console -- this module *is* the console boundary; every
-   other file logs through it rather than calling console directly. */
+/* eslint-disable no-console -- this module is the console boundary. */
 
 import {v4 as uuidv4} from 'uuid';
 
 export type LogLevel = 'DEBUG' | 'INFO' | 'WARNING' | 'ERROR' | 'CRITICAL';
 
-/**
- * One correlation ID per app session, not per request.
- *
- * The backend binds whatever arrives in X-Correlation-ID to its own context,
- * so a single value here ties every line the user's session produced on both
- * sides together.
- */
+/** One correlation ID per app session, not per request. */
 let correlationId: string | null = null;
 
-/** Bind the session correlation ID that every subsequent log line carries. */
 export function setCorrelationId(newCorrelationId: string): void {
   correlationId = newCorrelationId;
 }
 
-/** Return the current session correlation ID, generating one if unset. */
 export function getCorrelationId(): string {
   if (correlationId === null) {
     correlationId = uuidv4();
@@ -61,11 +45,6 @@ export interface Logger {
   error: (message: string, error?: unknown) => void;
 }
 
-/**
- * Return a logger bound to one service name.
- *
- * @param serviceName - Component name shown in the `[SERVICE]` field.
- */
 export function getLogger(serviceName: string): Logger {
   return {
     debug: (message, context) =>
@@ -81,8 +60,7 @@ export function getLogger(serviceName: string): Logger {
         formatLine('WARNING', serviceName, message) + formatContext(context),
       ),
     error: (message, error): void => {
-      // The error object goes as a second argument rather than interpolated:
-      // React Native's console keeps the stack trace that way.
+      // A separate argument keeps the stack trace in React Native's console.
       console.error(formatLine('ERROR', serviceName, message), error ?? '');
     },
   };

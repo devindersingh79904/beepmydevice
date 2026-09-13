@@ -1,11 +1,4 @@
-"""Transactional email, used only by the password reset flow.
-
-Degrades the same way the push providers do: with no SMTP credentials
-configured, the message is logged rather than sent, so a developer can copy the
-reset link out of the console and the flow is exercisable end to end without a
-mail account. What it never does is fail silently -- a send that could not
-happen is always logged at WARNING.
-"""
+"""Password reset email; with no SMTP configured the link is logged at WARNING instead."""
 
 import smtplib
 from email.message import EmailMessage
@@ -36,8 +29,6 @@ def send_password_reset(recipient: str, reset_url: str) -> bool:
     )
 
     if not settings.smtp_enabled:
-        # Not an error: this is the expected state in development, and the link
-        # has to reach someone for the flow to be testable.
         logger.warning(f"SMTP is not configured; password reset link for {recipient}: {reset_url}")
         return False
 
@@ -57,8 +48,7 @@ def send_password_reset(recipient: str, reset_url: str) -> bool:
                 server.login(settings.SMTP_USERNAME, settings.SMTP_PASSWORD)
             server.send_message(message)
     except Exception:  # pylint: disable=broad-exception-caught
-        # Any SMTP failure degrades to "not sent" rather than surfacing as a
-        # 500: the caller must respond identically either way.
+        # Degrade to "not sent", never a 500: the caller must respond identically either way.
         log_exception(logger, "Could not send the password reset email", recipient=recipient)
         return False
 

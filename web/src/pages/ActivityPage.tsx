@@ -1,12 +1,4 @@
-/**
- * Activity: the shape of alerting over the last week.
- *
- * There is no statistics endpoint. Every figure here is computed in the
- * browser from a bounded sample of real alert rows, and the screen says so
- * rather than implying it counted all of history — a delivery rate that
- * silently covers "the last hundred alerts" while looking like an all-time
- * figure is worse than no figure.
- */
+/** Activity over the last week, computed from a bounded sample the screen states. */
 
 import {useMemo} from 'react';
 import type {ReactElement} from 'react';
@@ -52,8 +44,6 @@ export function ActivityPage(): ReactElement {
         />
         <Stat
           label="Delivery rate"
-          /* Null rather than 0% for an empty sample: "0%" reads as total
-             failure, which is a very different thing from "nothing sent". */
           value={rate === null ? '—' : `${rate}%`}
           note={
             alerts.length === 0

@@ -1,9 +1,4 @@
-/**
- * Sign in, create an account, or ask for a reset link.
- *
- * One card with three modes rather than three routes: the canvas draws a
- * single auth surface, and the three flows share every field but one.
- */
+/** Sign in, create an account, or ask for a reset link: one card, three modes. */
 
 import {useState} from 'react';
 import type {FormEvent, ReactElement} from 'react';
@@ -52,9 +47,7 @@ export function AuthPage(): ReactElement {
   const [sent, setSent] = useState(false);
   const [mismatch, setMismatch] = useState(false);
   const [hasAgreed, setAgreed] = useState(false);
-  // AUTH_* is shown here and nowhere else. On this screen "Invalid email or
-  // password" is the whole feedback; everywhere behind the gate it means the
-  // session ended and the user is already being sent back here.
+  // The only screen that shows AUTH_* errors; elsewhere they end the session.
   const errors = useApiErrors({showAuthErrors: true});
 
   const copy = COPY[mode];
@@ -64,9 +57,7 @@ export function AuthPage(): ReactElement {
     setSent(false);
     setMismatch(false);
     setConfirm('');
-    // Agreement was given to submit *this* form. Leaving it ticked behind a
-    // mode switch means the box is already checked when the user comes back,
-    // which is consent nobody gave on the form they are now looking at.
+    // Consent is per submission; never carry it across a mode switch.
     setAgreed(false);
     errors.clear();
   };
@@ -76,8 +67,7 @@ export function AuthPage(): ReactElement {
     errors.clear();
     setMismatch(false);
 
-    // Checked here because the server never sees the confirmation field --
-    // it is a typing aid, not part of the contract.
+    // The server never sees the confirmation field.
     if (mode === 'register' && password !== confirm) {
       setMismatch(true);
       return;
@@ -91,9 +81,7 @@ export function AuthPage(): ReactElement {
         await signUp(email, password);
       } else {
         await authService.forgotPassword(email);
-        // The endpoint answers identically for an address it does not know, so
-        // this message must not confirm the address exists either. Saying
-        // "if that address has an account" is the whole point.
+        // The message must not confirm whether the address exists.
         setSent(true);
       }
     } catch (error) {
@@ -194,10 +182,6 @@ export function AuthPage(): ReactElement {
             type="submit"
             variant="primary"
             className="btn-block"
-            /* The canvas draws an error message for submitting without
-               agreeing *and* draws the button disabled until the box is
-               ticked. A disabled button cannot be pressed, so that message can
-               never appear; the disabled state is the one that ships. */
             disabled={busy || (mode === 'register' && !hasAgreed)}
           >
             {busy ? 'Working…' : copy.submit}
@@ -228,11 +212,6 @@ export function AuthPage(): ReactElement {
           )}
         </div>
 
-        {/* Inside the card, under the swap line, per the canvas. It is here at
-            all so the policy is reachable from the one screen a stranger can
-            get to -- an app-store listing links to /privacy directly, but a
-            person who arrived at the product itself should not have to guess
-            the URL. */}
         <p className="auth-terms">
           By continuing you agree to our{' '}
           <Link to={ROUTES.PRIVACY} className="consent-link">

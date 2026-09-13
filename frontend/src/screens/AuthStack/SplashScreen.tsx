@@ -1,9 +1,4 @@
-/**
- * Splash screen.
- *
- * Shown while the persisted session is restored, so the app never flashes the
- * login screen at a user who is already signed in.
- */
+/** Splash, shown while the persisted session is restored. */
 
 import React from 'react';
 import {ActivityIndicator, StyleSheet, Text, View} from 'react-native';

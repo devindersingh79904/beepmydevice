@@ -1,10 +1,6 @@
 /**
- * Stack shown while signed out: splash, login, register.
- *
- * The privacy policy is here as well as on the app stack. The register form
- * asks the user to agree to it, and somebody being asked to agree to a
- * document has to be able to read it -- at which point they have no account,
- * so the copy behind the gate is unreachable.
+ * Stack shown while signed out. Includes the privacy policy so it can be read
+ * before agreeing to it at sign-up.
  */
 
 import React from 'react';

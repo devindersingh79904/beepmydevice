@@ -1,13 +1,3 @@
-/**
- * Tests for the WiFi scanner.
- *
- * The two things worth pinning down are the ones that would be silently wrong
- * in production and pass a naive test: that a probe actually gives up (fetch
- * ignores a `timeout` option, so an unbounded probe waits on the platform's
- * own TCP timeout), and that the sweep never fabricates a name for something
- * it could not identify.
- */
-
 import {
   getSubnetPrefix,
   identifyType,
@@ -21,15 +11,7 @@ import {
   SWEEP_TIMEOUT_MS,
 } from '../src/utils/constants';
 
-/**
- * Long enough for every probe in a sweep to have timed out.
- *
- * The sweep runs SWEEP_CONCURRENCY at a time, so a subnet of entirely dead
- * addresses takes that many rounds of SWEEP_TIMEOUT_MS. Real time here would
- * be about ten seconds, past Jest's default, which is why these run on fake
- * timers rather than a raised timeout: waiting out a deliberate delay is not
- * the same as testing it.
- */
+/** Long enough for every probe in a sweep to time out (run on fake timers). */
 const WHOLE_SWEEP_MS =
   SWEEP_TIMEOUT_MS * Math.ceil(SWEEP_LAST_HOST / SWEEP_CONCURRENCY) +
   SWEEP_TIMEOUT_MS;
@@ -48,8 +30,6 @@ describe('identifyType', () => {
   });
 
   it('returns null rather than guessing when the name says nothing', () => {
-    // A wrong badge is worse than no badge: the user reads it as a fact about
-    // their network.
     expect(identifyType('BRW9C305B')).toBeNull();
     expect(identifyType(null)).toBeNull();
   });
@@ -98,8 +78,6 @@ describe('sweepSubnet', () => {
   });
 
   it('counts any reply, not only a successful one', async () => {
-    // A router answering 401 is still a router. The question is whether
-    // something is at the address, not whether it will serve us a page.
     global.fetch = jest.fn(async (url: string) => {
       if (url === 'http://192.168.1.1/') {
         return {ok: false, status: 401} as Response;
@@ -121,8 +99,6 @@ describe('sweepSubnet', () => {
 
     const [found] = await sweepSubnet();
 
-    // "Device-7" would be the client lying to the dashboard about what it
-    // knows. The server stores the null and the UI renders "unnamed".
     expect(found.device_name).toBeNull();
     expect(found.device_type).toBeNull();
     expect(found.discovered_via).toBe('SWEEP');
@@ -145,9 +121,7 @@ describe('sweepSubnet', () => {
   });
 
   it('aborts a probe that never answers', async () => {
-    // The reason this matters: fetch has no `timeout` option and ignores one
-    // silently, so without the AbortController a single dead address holds the
-    // scan for the platform's TCP timeout -- over a minute, 254 times over.
+    // fetch ignores a `timeout` option; only the AbortController ends a probe.
     jest.useFakeTimers();
     let aborted = false;
     global.fetch = jest.fn(
@@ -180,8 +154,7 @@ describe('scanNetwork', () => {
   const originalFetch = global.fetch;
 
   beforeEach(() => {
-    // mDNS has no "done" -- responders answer whenever they like, so the scan
-    // ends on a timer. Advancing it is the only way to reach the result.
+    // mDNS ends on a timer, so it must be advanced to get a result.
     jest.useFakeTimers();
   });
 
@@ -212,7 +185,6 @@ describe('scanNetwork', () => {
     await jest.advanceTimersByTimeAsync(MDNS_TIMEOUT_MS + WHOLE_SWEEP_MS);
     const found = await scanning;
 
-    // Both find the same address. Only one of them knows what it is called.
     expect(found).toHaveLength(1);
     expect(found[0].device_name).toBe('Living Room TV');
     expect(found[0].discovered_via).toBe('MDNS');

@@ -12,7 +12,7 @@ product differentiator and the security model.
 **Phase 1 is all but complete.** The backend serves nineteen HTTP endpoints plus
 the status WebSocket; the frontend has every screen from the design canvas
 wired to real services, contexts and hooks, with both native projects generated
-and configured. Backend: 129 tests, `mypy` clean, `pylint` 10.00. Frontend: 194
+and configured. Backend: 146 tests, `mypy` clean, `pylint` 10.00. Frontend: 201
 tests, coverage thresholds met, `tsc` and `eslint` clean. Web: 41 tests.
 
 Two things remain, both tracked in [`PENDING.md`](PENDING.md): **iOS**, which
@@ -98,9 +98,13 @@ domain exceptions (`LookupError`, `PermissionError`, `ValueError`) that routes
 translate into error codes — that is what keeps the domain reusable and
 testable without an HTTP client. On the frontend, a screen never imports axios.
 
-Five tables, UUID PKs: `users` → `wifi_networks` → `devices`, plus `alert_logs`
-and `discovered_devices`. `wifi_networks.mac_address` is unique, so one router
-maps to one alert group.
+Six tables, UUID PKs: `users` → `wifi_networks` → `devices`, plus `alert_logs`,
+`discovered_devices` and `wifi_aliases`. `wifi_networks.mac_address` is unique,
+so one router maps to one alert group; the router's other BSSIDs (second band,
+mesh nodes) are `wifi_aliases` of it, adopted when a device already on the
+network registers from one with the same SSID. The device list, the
+whole-network alert and discovery all resolve the caller's network through
+`current_network_id`, so they never disagree.
 
 **A `discovered_device` is not a `Device`.** It is something a phone reported
 seeing on the network — a TV, a printer, a router — with no push token, no
@@ -128,10 +132,11 @@ sweep finds only what answers on a port. Neither sees a phone or a laptop.
 **The WiFi MAC is the trust boundary.** `AlertService.send_alert` runs three
 checks in order — all targets share one `wifi_id`, the sender is that network's
 admin, no target has left the network. Any failure aborts the whole request;
-there is no partial delivery. A heartbeat reporting a different MAC sets status
-`UNKNOWN`, not `ONLINE`, and `UNKNOWN` devices must not be alertable. Changes
-near this path need matching cases in
-`tests/test_alerts.py::TestAlertAuthorization`.
+there is no partial delivery. A heartbeat reporting a MAC outside the device's
+network (neither its MAC nor an alias) sets status `UNKNOWN`, not `ONLINE`, and
+`UNKNOWN` devices must not be alertable. Placeholder BSSIDs such as
+`02:00:00:00:00:00` are rejected on both sides. Changes near this path need
+matching cases in `tests/test_alerts.py::TestAlertAuthorization`.
 
 `UNKNOWN` is the *only* status that blocks an alert. `OFFLINE` does not:
 alerts travel through FCM and APNs, which deliver to a phone that is asleep,

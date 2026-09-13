@@ -1,10 +1,4 @@
-/**
- * Transient confirmation at the bottom of the screen.
- *
- * Used for outcomes that need acknowledging but not acting on -- "Device alert
- * sent!", "Device is offline". Anything the user must respond to is a banner
- * or a dialog, not a toast.
- */
+/** Transient confirmation; anything needing a response is a banner/dialog. */
 
 import React, {useEffect, useRef} from 'react';
 import {Animated, StyleSheet, Text} from 'react-native';

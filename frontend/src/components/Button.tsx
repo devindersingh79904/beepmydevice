@@ -1,13 +1,4 @@
-/**
- * The app's button.
- *
- * Four variants, matching the canvas: `primary` (solid accent), `secondary`
- * (hairline outline), `outlineAccent` (accent outline -- destructive-ish
- * actions like "Remove guest" and "Log out") and `ghost` (text only).
- *
- * A disabled button dims rather than disappearing, because the dashboard
- * relies on a greyed "Alerts disabled for guests" reading as an explanation.
- */
+/** The app's button. `outlineAccent` is for destructive-ish actions. */
 
 import React from 'react';
 import {
@@ -38,7 +29,6 @@ interface ButtonProps {
   size?: ButtonSize;
   disabled?: boolean;
   isLoading?: boolean;
-  /** Left-aligns the label, as the settings "Log out" row does. */
   alignStart?: boolean;
   style?: StyleProp<ViewStyle>;
   accessibilityHint?: string;

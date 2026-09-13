@@ -1,8 +1,4 @@
-"""Tests for /alerts/* endpoints and AlertService.
-
-The authorization cases here are the most important tests in the suite: they
-are what stop one household from beeping another household's devices.
-"""
+"""Tests for /alerts/* endpoints and AlertService."""
 
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -88,7 +84,7 @@ class TestAlertAuthorization:
     def test_guest_device_token_cannot_send_at_all(
         self, client: TestClient, auth_headers: dict[str, str], mock_push: PushRecorder
     ) -> None:
-        """A guest holds no user token, so it fails authentication, not a role check."""
+        """A guest holds no user token, so it fails authentication."""
         register_device(client, auth_headers)
         guest = register_device(client, headers=None, device_name="Visitor")
 
@@ -137,8 +133,7 @@ class TestAlertAuthorization:
         stranger = register_user(client)
         register_device(client, stranger, device_name="Theirs", wifi_mac=OTHER_MAC)
 
-        # The stranger is a real user, and every target shares one network --
-        # just not one they administer.
+        # A real user and a single network, but not one they administer.
         response = client.post(
             "/alerts/send",
             json={"device_ids": [mine["device_id"]]},
@@ -164,7 +159,6 @@ class TestAlertAuthorization:
         )
 
         assert response.status_code == 400
-        # The reachable target must not have been beeped despite being valid.
         assert mock_push.all_tokens == []
 
     def test_rejects_device_marked_unknown_after_network_change(
@@ -175,7 +169,6 @@ class TestAlertAuthorization:
         mock_push: PushRecorder,
     ) -> None:
         device = register_device(client, auth_headers)
-        # A heartbeat from a different MAC is what sets UNKNOWN in real use.
         client.put(
             f"/devices/{device['device_id']}/heartbeat",
             json={"battery_level": 50, "wifi_mac": OTHER_MAC},
@@ -206,6 +199,30 @@ class TestSendAlert:
 
         assert response.status_code == 200
         assert set(mock_push.all_tokens) == {"token-one", "token-two"}
+
+    def test_a_whole_network_alert_targets_the_network_the_list_shows(
+        self, client: TestClient, auth_headers: dict[str, str], mock_push: PushRecorder
+    ) -> None:
+        """With two networks, "beep all" and the device list must mean the same one."""
+        home = register_device(client, auth_headers, push_token="home-token")
+        register_device(
+            client,
+            auth_headers,
+            push_token="office-token",
+            wifi_mac=OTHER_MAC,
+            network_name="Office",
+        )
+        client.put(
+            f"/devices/{home['device_id']}/heartbeat",
+            json={"battery_level": 50, "wifi_mac": VALID_MAC},
+            headers=auth_headers,
+        )
+
+        listed = client.get("/devices/list", headers=auth_headers).json()["data"]["content"]
+        client.post("/alerts/send", json={"device_ids": []}, headers=auth_headers)
+
+        assert [device["device_id"] for device in listed] == [home["device_id"]]
+        assert mock_push.all_tokens == ["home-token"]
 
     def test_empty_ids_includes_guest_devices(
         self, client: TestClient, auth_headers: dict[str, str], mock_push: PushRecorder
@@ -287,9 +304,7 @@ class TestSendAlert:
         self, client: TestClient, auth_headers: dict[str, str], db: Session
     ) -> None:
         device = register_device(client, auth_headers)
-        # UNKNOWN, not OFFLINE: a quiet device is still a target, because a
-        # push reaches a sleeping phone. Only a device that answered from
-        # another network drops out of the group.
+        # UNKNOWN, not OFFLINE: OFFLINE devices are still targets.
         _set_status(db, device["device_id"], DeviceStatus.UNKNOWN)
 
         response = client.post("/alerts/send", json={"device_ids": []}, headers=auth_headers)
@@ -324,13 +339,7 @@ class TestSendAlert:
         db: Session,
         mock_push: PushRecorder,
     ) -> None:
-        """An alert nothing received is FAILED, in the log and in the message.
-
-        PushOutcome subclasses str, so every member is truthy. A bare
-        ``any(results)`` therefore reported SENT for an alert where every push
-        failed -- the audit row said the beep went out, and the user was told
-        "Alert sent" while no device made a sound.
-        """
+        """An alert nothing received is FAILED, in the log and in the message."""
         first = register_device(client, auth_headers, push_token="dud-one")
         second = register_device(client, auth_headers, push_token="dud-two")
         mock_push.fail("dud-one")
@@ -355,7 +364,6 @@ class TestSendAlert:
         db: Session,
         mock_push: PushRecorder,
     ) -> None:
-        """One device failing does not make the whole alert a failure."""
         good = register_device(client, auth_headers, push_token="reachable")
         bad = register_device(client, auth_headers, push_token="unreachable")
         mock_push.fail("unreachable")
@@ -377,13 +385,7 @@ class TestSendAlert:
         db: Session,
         mock_push: PushRecorder,
     ) -> None:
-        """Switching notifications off must not destroy the device's token.
-
-        The suppressed push used to be reported as TOKEN_INVALID, which the
-        route treats as "the provider disowned this token" -- so it cleared the
-        token and marked the device OFFLINE. Turning notifications back on then
-        restored nothing, because there was no longer a token to push to.
-        """
+        """A suppressed push is not a disowned token."""
         registered = register_device(client, auth_headers, push_token="keep-me")
         device_id = uuid.UUID(registered["device_id"])
         client.put(
@@ -403,7 +405,6 @@ class TestSendAlert:
         assert device is not None
         assert device.push_token == "keep-me"
         assert device.status == DeviceStatus.ONLINE.value
-        # Nothing was actually sent, either -- the preference still holds.
         assert mock_push.all_tokens == []
 
     def test_clears_stale_push_token_on_unregistered_error(
@@ -458,18 +459,7 @@ class TestAlertLogs:
 
 
 class TestQuietDevicesAreStillTargets:
-    """A device that stopped heartbeating can still be alerted.
-
-    This is the case the product exists for. Nobody is holding the phone they
-    have lost, so it is backgrounded or asleep within seconds and stops
-    heartbeating within the offline window -- and FCM and APNs deliver to it
-    anyway. Gating the send on a recent heartbeat meant a phone could only be
-    beeped while its owner was already looking at it.
-
-    The trust boundary is unaffected and tested separately: UNKNOWN means the
-    device answered from a *different* network, and that is still refused. See
-    TestAlertAuthorization.test_rejects_device_marked_unknown_after_network_change.
-    """
+    """A device that stopped heartbeating can still be alerted; FCM/APNs reach a sleeping phone."""
 
     @staticmethod
     def _age(db: Session, device_id: str, seconds: int) -> None:
@@ -550,8 +540,6 @@ class TestPushFailureHandling:
         )
 
         device = db.get(Device, uuid.UUID(registered["device_id"]))
-        # Leaving it in place means this device silently fails forever while
-        # still looking reachable.
         assert device.push_token is None
         assert device.status == DeviceStatus.OFFLINE.value
 
@@ -572,7 +560,6 @@ class TestPushFailureHandling:
         )
 
         device = db.get(Device, uuid.UUID(registered["device_id"]))
-        # The provider was merely unavailable; the token is still good.
         assert device.push_token == "flaky-token"
 
     def test_a_transient_failure_is_retried(
@@ -601,5 +588,4 @@ class TestPushFailureHandling:
             headers=auth_headers,
         )
 
-        # No number of attempts makes a dead token live.
         assert mock_push.firebase.count("dead-token") == 1

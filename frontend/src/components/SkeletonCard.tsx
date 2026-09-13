@@ -1,9 +1,4 @@
-/**
- * Placeholder shown in a device card's place while the list loads.
- *
- * Mirrors the real card's geometry -- title, meta line, action button -- so the
- * list does not reflow when the data arrives.
- */
+/** Loading placeholder matching DeviceCard's geometry, so nothing reflows. */
 
 import React, {useEffect, useRef} from 'react';
 import {Animated, StyleSheet} from 'react-native';

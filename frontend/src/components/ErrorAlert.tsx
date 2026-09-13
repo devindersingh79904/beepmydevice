@@ -1,12 +1,6 @@
 /**
- * Error banner.
- *
- * Renders every entry in the errors array, not just the first, and dismisses
- * itself after ERROR_AUTO_CLOSE_MS. The user can close it sooner.
- *
- * Positioned absolutely against its parent, so screens place it as the first
- * child of the content area below the header and it overlays rather than
- * pushing the layout down.
+ * Error banner: renders every error, not just the first, and auto-closes.
+ * Absolutely positioned, so it overlays the content below the header.
  */
 
 import React, {useEffect, useRef} from 'react';

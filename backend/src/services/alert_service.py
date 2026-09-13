@@ -9,9 +9,9 @@ from src.models.alert_log import AlertLog
 from src.models.device import Device
 from src.models.wifi_network import WiFiNetwork
 from src.services.device_service import (
+    current_network_id,
     effective_status,
     is_alertable,
-    owned_network_id,
 )
 from src.utils.constants import DeviceStatus
 from src.utils.logger import get_logger
@@ -22,10 +22,7 @@ logger = get_logger("alert_service")
 class DifferentNetworksError(PermissionError):
     """Targets span more than one WiFi network (ALERT_001).
 
-    These three subclass the exception types named in the method docstrings, so
-    a caller that only cares "authorization failed" can still catch
-    PermissionError or ValueError, while the route can map each cause onto its
-    own error code instead of guessing from a message string.
+    Subclasses let the route map each cause to its own error code.
     """
 
 
@@ -40,29 +37,13 @@ class NoReachableTargetsError(ValueError):
 class AlertService:
     """Decides whether an alert may be sent, and records that it was.
 
-    This is the security-critical service. Every send runs three checks in
-    order and any failure aborts the whole request rather than partially
-    delivering:
-
-    1. Every target is on the sender's WiFi network.
-    2. The sender owns that network (is its admin).
-    3. Every target is still attached to that network -- which is not the same
-       as being awake; see device_service.is_alertable.
-
-    Note what check 1 is *not*. Targets need not be owned by the sender --
-    guest devices belong to no user at all, and alerting them is the point of
-    guest access. Shared network membership, not ownership, is the boundary.
-    Ownership is still required of the *sender*, which is what stops a guest
-    sending: a guest holds only a device token and cannot authenticate here at
-    all.
+    Security-critical. Three checks, in order, all-or-nothing: targets share one
+    network, the sender administers it, and no target has left it (UNKNOWN).
+    Targets need not be owned by the sender -- guests have no owner.
     """
 
     def __init__(self, db: Session) -> None:
-        """Store the injected session.
-
-        Args:
-            db: Request-scoped database session.
-        """
+        """Store the injected request-scoped session."""
         self._db = db
 
     def resolve_targets(
@@ -71,11 +52,6 @@ class AlertService:
         device_ids: list[uuid.UUID],
     ) -> tuple[uuid.UUID, list[Device]]:
         """Run the three authorization checks and return the approved targets.
-
-        Separate from :meth:`log_alert` so the route can authorize once, push to
-        the approved devices, and record the outcome -- without authorizing
-        twice. Authorization is all-or-nothing; only *push* outcomes are
-        per-device.
 
         Returns:
             The network the alert is scoped to, and the devices to beep.
@@ -105,7 +81,7 @@ class AlertService:
                 f"Unknown device(s): {sorted(str(item) for item in missing)}"
             )
 
-        # Check 1 -- one network, or the proximity guarantee is void.
+        # Check 1 -- one network.
         wifi_ids = {target.wifi_id for target in targets}
         if len(wifi_ids) > 1:
             logger.warning(f"User {admin_user_id} tried to alert across {len(wifi_ids)} networks")
@@ -115,11 +91,7 @@ class AlertService:
         # Check 2 -- the sender administers that network.
         self._require_admin(admin_user_id, wifi_id)
 
-        # Check 3 -- every *named* target is still part of this network.
-        # Naming a device that has moved elsewhere is a mistake worth
-        # reporting, not something to silently drop, and dropping it would be
-        # the partial delivery this service does not do. A merely quiet device
-        # is not a mistake: see is_alertable.
+        # Check 3 -- no named target has left the network; reject, never drop.
         unreachable = [target for target in targets if not is_alertable(target)]
         if unreachable:
             names = ", ".join(
@@ -130,14 +102,9 @@ class AlertService:
         return wifi_id, targets
 
     def _resolve_network_targets(self, admin_user_id: uuid.UUID) -> tuple[uuid.UUID, list[Device]]:
-        """Authorize a whole-network alert.
+        """Authorize a whole-network alert, excluding UNKNOWN devices in SQL.
 
-        The caller named nobody, so every device still attached to this network
-        is the intent and only an empty result is an error.
-
-        Devices that last answered from a different WiFi MAC are excluded in
-        SQL. Quiet ones are not: a push reaches a sleeping phone, and the whole
-        point of alerting the network is to find the device nobody is holding.
+        OFFLINE devices are kept: a push still reaches a sleeping phone.
         """
         wifi_id = self._current_network(admin_user_id)
         self._require_admin(admin_user_id, wifi_id)
@@ -159,7 +126,7 @@ class AlertService:
         Raises:
             ValueError: If the user administers no network.
         """
-        wifi_id = owned_network_id(self._db, user_id)
+        wifi_id = current_network_id(self._db, user_id)
         if wifi_id is None:
             raise NoReachableTargetsError("You do not have a registered WiFi network")
         return wifi_id
@@ -175,11 +142,7 @@ class AlertService:
             raise NotNetworkAdminError("You do not administer this WiFi network")
 
     def verify_admin(self, user_id: uuid.UUID, wifi_id: uuid.UUID) -> bool:
-        """Return True if this user owns the network and may alert on it.
-
-        Since guests never hold a user token, this check is what makes guest
-        send-access impossible rather than merely disabled in the UI.
-        """
+        """Return True if this user owns the network and may alert on it."""
         owner_id = self._db.execute(
             select(WiFiNetwork.user_id).where(WiFiNetwork.wifi_id == wifi_id)
         ).scalar_one_or_none()
@@ -220,8 +183,7 @@ class AlertService:
     ) -> tuple[list[AlertLog], int]:
         """List the alerts that targeted one device, newest first.
 
-        Scoped by *network administration*, not ownership: a guest has no owner
-        and the admin still needs to see what has been sent to it.
+        Scoped by network admin, not ownership, so guests are covered.
 
         Raises:
             LookupError: If no such device exists.

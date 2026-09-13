@@ -80,8 +80,6 @@ class TestChangePassword:
             headers=headers,
         )
 
-        # Requiring the current password is what stops a stolen token being
-        # enough to lock the real owner out.
         assert response.status_code == 401
         assert _codes(response) == [ErrorCode.INVALID_CREDENTIALS.value]
 
@@ -132,8 +130,7 @@ class TestPasswordReset:
         known = client.post("/auth/forgot-password", json={"email": email})
         unknown = client.post("/auth/forgot-password", json={"email": "nobody@example.com"})
 
-        # Otherwise this endpoint becomes the account enumerator that /auth/login
-        # deliberately is not.
+        # Otherwise this endpoint enumerates accounts.
         assert known.status_code == unknown.status_code
         assert known.json()["message"] == unknown.json()["message"]
 
@@ -198,13 +195,7 @@ class TestPasswordReset:
 
     @staticmethod
     def _issue_token(client: TestClient, db: Session, email: str) -> str:
-        """Request a reset and return the raw token.
-
-        The service stores only a hash, so the raw value is recovered the way
-        the user would get it -- by asking for one and reading the link. Here
-        that means re-deriving it, since the email body is not addressable from
-        a test; the token is regenerated and written directly.
-        """
+        """Request a reset via the service and return the raw token."""
         from src.services.auth_service import AuthService
 
         issued = AuthService(db).begin_password_reset(email)
@@ -227,8 +218,6 @@ class TestNotificationPreferences:
             "notifications_enabled": True,
             "sound_enabled": True,
             "vibration_enabled": True,
-            # Off, unlike the rest. Overriding the phone's silent switch is
-            # something a user opts into, never a default.
             "alert_on_silent": False,
         }
 
@@ -243,7 +232,6 @@ class TestNotificationPreferences:
 
         content = _content(response)
         assert content["vibration_enabled"] is False
-        # The omitted toggles keep their stored value rather than being reset.
         assert content["notifications_enabled"] is True
         assert content["sound_enabled"] is True
 
@@ -274,7 +262,6 @@ class TestNotificationPreferences:
             headers=headers,
         )
 
-        # The toggle has to mean something: no push is attempted at all.
         assert response.status_code == 200
         assert mock_push.all_tokens == []
 
@@ -291,9 +278,6 @@ class TestNotificationPreferences:
             headers=headers,
         )
 
-        # Asserted at the provider boundary because that is the only place the
-        # flag is observable: it is carried in the payload, never stored on the
-        # alert. A preference that stops here is a toggle that does nothing.
         assert mock_push.silent_override["loud-token"] is True
 
     def test_alert_on_silent_defaults_to_leaving_the_ringer_alone(
@@ -324,9 +308,7 @@ class TestNotificationPreferences:
             headers=headers,
         )
 
-        # The guest has no owner, so there is no preference to read -- and the
-        # admin does not get to decide that a stranger's phone should override
-        # its own silent switch.
+        # The admin's preference must not override a stranger's silent switch.
         assert mock_push.silent_override["guest-token"] is False
 
     def test_a_guest_is_unaffected_by_anyones_preferences(
@@ -349,7 +331,6 @@ class TestNotificationPreferences:
             headers=headers,
         )
 
-        # A guest has no owner, so there is no preference to consult.
         assert "guest-token" in mock_push.all_tokens
 
     def test_requires_authentication(self, client: TestClient) -> None:
@@ -403,7 +384,7 @@ class TestDeviceAlertHistory:
 
         response = client.get(f"/alerts/logs/device/{guest['device_id']}", headers=headers)
 
-        # Scoped by network administration, not ownership -- a guest has no owner.
+        # Scoped by network administration, not ownership: a guest has no owner.
         assert response.status_code == 200
         assert len(_content(response)) == 1
 
@@ -439,12 +420,7 @@ def test_device_relationship_exposes_the_owner(db: Session, client: TestClient) 
 
 
 class TestProviderConfiguration:
-    """`.env.example` placeholders must not read as configured.
-
-    A plain truthiness check calls "your-project-id" configured, so the setup
-    verification reports success and every push then fails at the provider with
-    an opaque error instead of the clear "not configured" warning.
-    """
+    """`.env.example` placeholders must not read as configured."""
 
     def test_placeholders_do_not_count_as_configured(self) -> None:
         from src.config import Settings
@@ -457,11 +433,7 @@ class TestProviderConfiguration:
         assert Settings._configured("firebase-adminsdk-xxxxx@p.iam.gserviceaccount.com") is False
 
     def test_a_placeholder_wrapped_in_a_real_envelope_is_caught(self) -> None:
-        """The private-key placeholder looks like a genuine PEM.
-
-        Only the middle is fake, so a prefix check passes it and the app then
-        reports Firebase as configured while every send fails at the provider.
-        """
+        """The private-key placeholder looks like a genuine PEM; only the middle is fake."""
         from src.config import Settings
 
         pem = "-----BEGIN PRIVATE KEY----- YOUR_KEY_HERE -----END PRIVATE KEY-----"
@@ -477,6 +449,4 @@ class TestProviderConfiguration:
     def test_one_placeholder_disqualifies_the_set(self) -> None:
         from src.config import Settings
 
-        # Half-configured is not configured: a real project ID with a
-        # placeholder key still cannot sign a request.
         assert Settings._configured("a-real-project-id", "your-key") is False

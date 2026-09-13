@@ -1,18 +1,8 @@
-"""Reusable input validators.
-
-Validation itself lives in the Pydantic schemas in ``src.schemas``: they run at
-the API edge, report every bad field at once, and are what the OpenAPI spec is
-generated from. This module holds only what those schemas share and what the
-services need at runtime.
-
-It once also carried a parallel set of ``validate_*`` functions returning error
-entries. Nothing called them -- every rule they described was already enforced
-by a schema -- and a second, unreachable copy of the validation rules is worse
-than none: it drifts from the enforced one and reads as though it still guards
-something.
-"""
+"""Input helpers shared by the Pydantic schemas and the services."""
 
 import re
+
+from src.utils.constants import PLACEHOLDER_MACS, PLACEHOLDER_SSIDS
 
 MAC_ADDRESS_PATTERN = re.compile(r"^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
 
@@ -20,3 +10,20 @@ MAC_ADDRESS_PATTERN = re.compile(r"^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
 def normalize_mac_address(mac_address: str) -> str:
     """Normalise a MAC to uppercase colon-separated form for storage/comparison."""
     return mac_address.replace("-", ":").upper()
+
+
+def is_placeholder_mac(mac_address: str) -> bool:
+    """True for a BSSID the platform reports in place of the real one."""
+    return normalize_mac_address(mac_address) in PLACEHOLDER_MACS
+
+
+def normalize_ssid(ssid: str | None) -> str | None:
+    """Return a comparable SSID, or None when there is no real one."""
+    if ssid is None:
+        return None
+    cleaned = ssid.strip()
+    if len(cleaned) > 1 and cleaned.startswith('"') and cleaned.endswith('"'):
+        cleaned = cleaned[1:-1]
+    if not cleaned or cleaned in PLACEHOLDER_SSIDS:
+        return None
+    return cleaned

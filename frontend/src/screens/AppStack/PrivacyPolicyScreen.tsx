@@ -1,22 +1,6 @@
 /**
- * The privacy policy — screen 09 on the canvas.
- *
- * Reachable from two places, which is why it is registered on both stacks: the
- * Settings row while signed in, and the "I agree to the Privacy policy" link on
- * the register form while signed out. Somebody being asked to agree to a
- * document has to be able to read it first, and at that moment they have no
- * account.
- *
- * The layout is the canvas's: a back bar, the date, a 2pt rule, then sections
- * separated by hairlines, with the collect/use lists set as ticked rows rather
- * than bullets. What is *said* deviates from the canvas in four places, all of
- * them cases where the mock states something this product does not do. Those
- * are marked inline. A privacy policy that describes a different system is not
- * a design decision to honour — it is a defect to report, and reporting it is
- * why the corrected sentence is here rather than the drawn one.
- *
- * The same document is served on the web dashboard from
- * `web/src/pages/PrivacyPage.tsx`. The two must agree.
+ * Privacy policy. Registered on both stacks so it can be read before agreeing
+ * at sign-up. Must agree with `web/src/pages/PrivacyPage.tsx`.
  */
 
 import React from 'react';
@@ -28,18 +12,11 @@ import {borderWidth, colors, sizes, spacing, typography} from '@styles/theme';
 import {APP_VERSION, LEGAL} from '@utils/constants';
 import {formatLongDate} from '@utils/helpers';
 
-/** A section heading. Same weight as a screen title, per the canvas. */
 function Heading({children}: {children: string}): React.JSX.Element {
   return <Text style={styles.heading}>{children}</Text>;
 }
 
-/**
- * One ticked line in the collect/use lists.
- *
- * The tick is an icon rather than a "✓" character: the canvas draws a glyph,
- * but a literal tick in a `Text` renders at whatever the platform's emoji font
- * decides, and on Android that is a different weight from the rest of the line.
- */
+/** An icon, not a "✓" character: Android renders that in its emoji font. */
 function Point({children}: {children: string}): React.JSX.Element {
   return (
     <View style={styles.point}>
@@ -77,16 +54,10 @@ export function PrivacyPolicyScreen(): React.JSX.Element {
 
         <Heading>Information we collect</Heading>
         <View style={styles.points}>
-          {/* The canvas says "email and display name". There is no display
-              name: the API has no profile endpoint and login returns an id, a
-              token and an expiry. Claiming to collect it would be inventing a
-              collection that does not happen. */}
+          {/* Not "display name" as the canvas says: none is collected. */}
           <Point>Your account email address</Point>
           <Point>Device names, types and battery level you register</Point>
-          {/* The canvas says "WiFi network name (SSID)". The app reads the
-              router's MAC address (BSSID), not the SSID -- that MAC is the
-              whole trust boundary, and naming the wrong field in a privacy
-              policy misstates what is actually held. */}
+          {/* Not "SSID" as the canvas says: the app holds the BSSID. */}
           <Point>
             Your router&apos;s MAC address — only to match devices on the same
             network
@@ -112,10 +83,7 @@ export function PrivacyPolicyScreen(): React.JSX.Element {
           All traffic between your devices and our servers is encrypted in
           transit, and passwords are stored only as a bcrypt hash.
         </Text>
-        {/* The canvas says "Alert commands stay on your local network whenever
-            possible". They never do. Alerts are relayed out through Apple and
-            Google push; there is no hub in the home, and WiFi is an identity
-            check rather than a transport. */}
+        {/* Unlike the canvas: alerts never travel over the local network. */}
         <Text style={styles.prose}>
           Alerts are delivered through Apple and Google&apos;s push services,
           not over your local network. Sharing a WiFi network is how we check
@@ -146,10 +114,7 @@ export function PrivacyPolicyScreen(): React.JSX.Element {
           notifications off at any time. Notifications are yours to control in
           Settings.
         </Text>
-        {/* Deliberately not the canvas's "delete your account ... from
-            Settings": there is no endpoint behind that, and the control is
-            drawn disabled. Saying so is better than promising a button that
-            does nothing. */}
+        {/* Unlike the canvas: there is no account-deletion endpoint yet. */}
         <Text style={styles.prose}>
           Access, export and account deletion have no button yet — write to us
           and we will carry them out.
@@ -206,8 +171,6 @@ const styles = StyleSheet.create({
   points: {gap: spacing.s8},
   point: {flexDirection: 'row', alignItems: 'flex-start', gap: spacing.s10},
   pointText: {...typography.prose, color: colors.textPrimary, flex: 1},
-  // A hairline between sections within the document; the 2pt `Rule` under the
-  // date is the one that separates the heading block from the body.
   divider: {
     height: borderWidth.hairline,
     backgroundColor: colors.neutral300,

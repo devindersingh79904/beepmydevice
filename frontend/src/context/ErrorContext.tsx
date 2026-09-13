@@ -1,10 +1,4 @@
-/**
- * Error provider.
- *
- * Holds the errors array from the most recent failed request and clears it
- * after ERROR_AUTO_CLOSE_MS. Kept app-wide so a failure raised in a service
- * can surface without every screen wiring up its own banner.
- */
+/** App-wide errors from the last failed request; cleared after ERROR_AUTO_CLOSE_MS. */
 
 import React, {
   createContext,
@@ -62,8 +56,7 @@ export function ErrorProvider({
   }, [clearErrors, errors]);
 
   const fieldErrors = useMemo((): Record<string, string> => {
-    // Only VAL_* errors name a field the user can correct; anything else
-    // belongs in the banner, so it is deliberately not mapped here.
+    // Only VAL_* errors map to a field; the rest belong in the banner.
     return errors.reduce<Record<string, string>>((accumulator, error) => {
       if (error.code.startsWith(ERROR_PREFIX.VALIDATION) && error.field) {
         accumulator[error.field] = error.message;

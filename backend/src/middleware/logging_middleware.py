@@ -16,20 +16,10 @@ MILLISECONDS_PER_SECOND = 1000
 
 
 class LoggingMiddleware(BaseHTTPMiddleware):
-    """Binds a correlation ID to the request and logs both sides of it.
-
-    This runs before anything else so every downstream log line, including
-    those emitted from services, carries the same correlation ID without any
-    explicit plumbing.
-    """
+    """Binds a correlation ID to the request and logs both sides of it."""
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
-        """Log the request, time it, log the response, echo the correlation ID.
-
-        The client supplies the ID via the X-Correlation-ID header; one is
-        generated when absent so a request is never untraceable. Requests
-        slower than SLOW_REQUEST_THRESHOLD_MS are logged at WARNING.
-        """
+        """Log and time the request, generating a correlation ID if absent."""
         correlation_id = request.headers.get(CORRELATION_ID_HEADER) or str(uuid.uuid4())
         set_correlation_id(correlation_id)
 
@@ -40,9 +30,7 @@ class LoggingMiddleware(BaseHTTPMiddleware):
             response = await call_next(request)
         except Exception:
             duration_ms = (time.perf_counter() - started) * MILLISECONDS_PER_SECOND
-            # The exception handler in main.py turns this into SYS_001; log the
-            # timing here so a failed request is still visible in the latency
-            # record rather than silently missing from it.
+            # main.py turns this into SYS_001; log the timing so it is not lost.
             logger.error(
                 f"<-- {request.method} {request.url.path} raised after {duration_ms:.1f}ms"
             )
@@ -58,6 +46,5 @@ class LoggingMiddleware(BaseHTTPMiddleware):
         else:
             logger.info(message)
 
-        # Echoed so the client can tie its own logs to the server's.
         response.headers[CORRELATION_ID_HEADER] = correlation_id
         return response

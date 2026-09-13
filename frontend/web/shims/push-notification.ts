@@ -1,14 +1,4 @@
-/**
- * `react-native-push-notification` on the web.
- *
- * Local notification scheduling and channel management, neither of which has a
- * browser equivalent that would help here: the Notifications API shows a
- * banner, it does not ring a phone at full volume through a silent switch,
- * which is what this app's notifications are for.
- *
- * A no-op rather than a Notifications API bridge, so nothing in a browser can
- * appear to have scheduled an alert that will never fire.
- */
+/** `react-native-push-notification` on the web: a deliberate no-op. */
 
 const PushNotification = {
   configure: (): void => undefined,
@@ -25,7 +15,7 @@ const PushNotification = {
   }),
 };
 
-/** Android importance levels, kept so call sites compile unchanged. */
+/** Kept so call sites compile unchanged. */
 export const Importance = {
   DEFAULT: 3,
   HIGH: 4,

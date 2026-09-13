@@ -1,9 +1,4 @@
-/**
- * Square switch from the canvas.
- *
- * Not the platform `Switch`: that control is a rounded pill on both platforms,
- * and a rounded control in a system with zero corner radius reads as foreign.
- */
+/** Square switch; the platform `Switch` is a rounded pill. */
 
 import React, {useEffect, useRef} from 'react';
 import {Animated, Pressable, StyleSheet} from 'react-native';

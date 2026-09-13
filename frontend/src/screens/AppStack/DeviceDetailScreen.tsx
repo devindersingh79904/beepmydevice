@@ -47,7 +47,6 @@ import type {Device} from '@/types/device';
 type Navigation = NativeStackNavigationProp<AppStackParamList, 'DeviceDetail'>;
 type Route = RouteProp<AppStackParamList, 'DeviceDetail'>;
 
-/** Battery percentage, bar and caption. */
 function BatteryBlock({device}: {device: Device}): React.JSX.Element {
   const level = device.battery_level;
   const color = getBatteryColor(level);
@@ -75,7 +74,6 @@ function BatteryBlock({device}: {device: Device}): React.JSX.Element {
   );
 }
 
-/** One line of alert history: when it was sent, and whether it landed. */
 function AlertHistoryRow({alert}: {alert: AlertLog}): React.JSX.Element {
   const delivered = alert.status !== 'FAILED';
   return (
@@ -92,7 +90,6 @@ function AlertHistoryRow({alert}: {alert: AlertLog}): React.JSX.Element {
   );
 }
 
-/** Name, platform and OS version beside the device glyph. */
 function Identity({device}: {device: Device}): React.JSX.Element {
   const name = device.device_name ?? getDeviceTypeLabel(device.device_type);
   const icon = getDeviceIcon(device.device_type);
@@ -156,8 +153,6 @@ export function DeviceDetailScreen(): React.JSX.Element {
   const onConfirmAlert = async (): Promise<void> => {
     await sendAlert([device.device_id]);
     setAlertOpen(false);
-    // The send just added a row; reload so the history reflects it without the
-    // user having to leave and come back.
     await refreshHistory();
   };
 

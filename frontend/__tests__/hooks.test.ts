@@ -1,5 +1,3 @@
-/** Tests for the custom hooks. */
-
 import React from 'react';
 import {act, renderHook, waitFor} from '@testing-library/react-native';
 
@@ -84,6 +82,16 @@ describe('useAuth', () => {
     consoleError.mockRestore();
   });
 
+  it("does not mistake a guest's device token for a session", async () => {
+    authService.getStoredToken.mockResolvedValue('guest-device-token');
+    authService.getStoredUser.mockResolvedValue(null);
+
+    const {result} = renderHook(() => useAuth(), {wrapper});
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.isAuthenticated).toBe(false);
+  });
+
   it('restores a persisted session on mount', async () => {
     authService.getStoredToken.mockResolvedValue('stored-jwt');
     authService.getStoredUser.mockResolvedValue({
@@ -106,8 +114,6 @@ describe('useAuth', () => {
       email: 'dev@example.com',
       created_at: new Date().toISOString(),
     });
-    // The service swallows the network failure itself; the guarantee under
-    // test is that local state ends up signed out regardless.
     authService.logout.mockResolvedValue(undefined);
 
     const {result} = renderHook(() => useAuth(), {wrapper});
@@ -164,7 +170,6 @@ describe('useDevices', () => {
     });
 
     expect(result.current.devices[0].status).toBe('ONLINE');
-    // No refetch: the frame is applied in place.
     expect(deviceService.listDevices).toHaveBeenCalledTimes(callsAfterLoad);
   });
 
@@ -199,7 +204,6 @@ describe('useDevices', () => {
     });
 
     expect(result.current.devices[0].battery_level).toBe(12);
-    // A frame with no status must not clear the one already known.
     expect(result.current.devices[0].status).toBe('OFFLINE');
   });
 });

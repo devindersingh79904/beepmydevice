@@ -1,10 +1,4 @@
-/**
- * Screen shell: safe-area insets plus the app background.
- *
- * The canvas fakes the status bar with a 54pt top pad; on device that is the
- * safe-area inset, so it is taken from `SafeAreaProvider` rather than
- * hard-coded, and notched and flat phones both come out right.
- */
+/** Screen shell: safe-area insets plus the app background. */
 
 import React from 'react';
 import {StyleSheet, View} from 'react-native';
@@ -15,9 +9,8 @@ import {colors} from '@styles/theme';
 
 interface ScreenProps {
   children: React.ReactNode;
-  /** Defaults to top and bottom; a screen with its own footer bar passes ['top']. */
+  /** Defaults to top and bottom. */
   edges?: readonly Edge[];
-  /** Full-bleed accent background, for the splash. */
   accent?: boolean;
 }
 

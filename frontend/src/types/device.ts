@@ -1,15 +1,9 @@
 /** Types for devices, their status and alerts. */
 
-/** Supported platforms. Mirrors `DeviceType` in the backend constants. */
+/** Mirrors `DeviceType` in the backend constants. */
 export type DeviceType = 'ios' | 'android' | 'windows' | 'macos';
 
-/**
- * Device reachability.
- *
- * `UNKNOWN` means the device reported a WiFi MAC other than the one it
- * registered with -- it is reachable but no longer part of this alert group,
- * so the UI must not offer to beep it.
- */
+/** `UNKNOWN`: reported a different WiFi MAC, so it must not be alertable. */
 export type DeviceStatus = 'ONLINE' | 'OFFLINE' | 'UNKNOWN';
 
 export type AlertStatus = 'SENT' | 'RECEIVED' | 'FAILED';
@@ -19,17 +13,11 @@ export interface Device {
   device_name: string | null;
   device_type: DeviceType;
   device_os_version: string | null;
-  /** Null on platforms that do not report a battery. */
   battery_level: number | null;
   status: DeviceStatus;
   last_heartbeat: string | null;
   created_at: string;
-  /**
-   * True for a device that auto-registered without an account.
-   *
-   * A guest receives alerts like any other device but cannot send them. The
-   * dashboard shows a "Guest" badge and disables its alert button.
-   */
+  /** Registered without an account: receives alerts, cannot send them. */
   is_guest: boolean;
 }
 
@@ -40,22 +28,13 @@ export interface DeviceRegisterRequest {
   push_token: string;
   wifi_mac: string;
   network_name?: string;
-  /**
-   * Stable across reinstalls and push-token rotations.
-   *
-   * The backend matches a re-registration on this rather than on the push
-   * token, which the platform reissues on every reinstall -- that is what left
-   * one phone showing up in the dashboard once per install it had ever had.
-   */
+  /** Survives reinstalls, unlike the push token; the backend matches on it. */
   install_id?: string;
 }
 
 /**
- * Result of registering.
- *
- * `device_token` is present only for a guest registration -- it authorises
- * that device's heartbeat and nothing else. An owned device gets null and uses
- * its user JWT instead.
+ * `device_token` is set only for a guest and authorises just its heartbeat;
+ * an owned device uses the user JWT.
  */
 export interface DeviceRegisterResponse {
   device_id: string;
@@ -92,7 +71,6 @@ export interface AlertLog {
   created_at: string;
 }
 
-/** Frame pushed over the status WebSocket. */
 export interface DeviceStatusUpdate {
   device_id: string;
   status: DeviceStatus;
@@ -100,20 +78,12 @@ export interface DeviceStatusUpdate {
   timestamp: string;
 }
 
-/**
- * Something seen on the WiFi that is not a registered device.
- *
- * Not a `Device` and deliberately a separate type: it has no push token, no
- * status and no battery, and can never be alerted. A discovered smart TV has
- * no app on it to ring. Keeping the two apart is what stops a Send alert
- * button appearing over a printer.
- */
+/** Seen on the WiFi but not a `Device`: no app, never alertable. */
 export interface DiscoveredDevice {
   discovered_id: string;
   ip_address: string;
   device_name: string | null;
   device_type: string | null;
-  /** MDNS learned a name; SWEEP only learned that something answered. */
   discovered_via: string;
   first_seen: string;
   last_seen: string;

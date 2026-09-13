@@ -11,18 +11,9 @@ from src.utils.validators import MAC_ADDRESS_PATTERN
 
 
 class DiscoveredDeviceInput(BaseModel):
-    """One observation from a client's scan.
-
-    Everything here is a *claim by the scanning phone*, not a fact the server
-    can check, so it is validated at the edge and never used for authorization.
-    What decides access is the ``wifi_mac`` on the enclosing submission, which
-    is checked against a network the caller actually administers.
-    """
+    """One observation from a client's scan: an unverified claim, never used for authorization."""
 
     ip_address: str = Field(max_length=45)
-    # mDNS reports a name; a sweep usually cannot, and the client sends null
-    # rather than inventing "Device-42" so the dashboard can say "unnamed"
-    # honestly.
     device_name: str | None = Field(default=None, max_length=255)
     device_type: str | None = Field(default=None, max_length=50)
     discovered_via: DiscoverySource
@@ -30,12 +21,7 @@ class DiscoveredDeviceInput(BaseModel):
     @field_validator("ip_address")
     @classmethod
     def _validate_ip(cls, value: str) -> str:
-        """Reject anything that is not an IP address.
-
-        This value is displayed to the admin and used as half the row's
-        identity, so a free-text field here would let a scanning client write
-        arbitrary strings into someone's dashboard.
-        """
+        """Reject anything that is not an IP address; it is shown to the admin and keys the row."""
         try:
             ipaddress.ip_address(value)
         except ValueError as exc:
@@ -44,13 +30,7 @@ class DiscoveredDeviceInput(BaseModel):
 
 
 class ScanSubmission(BaseModel):
-    """Body of POST /devices/scan.
-
-    Sent by a phone that is *on* the network it is describing. The server
-    cannot perform this scan itself -- it is a cloud relay, and a scan there
-    enumerates the datacenter -- so this endpoint is the only way these rows
-    ever appear.
-    """
+    """Body of POST /devices/scan, sent by a phone on the network; the server cannot scan it."""
 
     wifi_mac: str
     devices: list[DiscoveredDeviceInput] = Field(max_length=MAX_DISCOVERED_PER_SCAN)

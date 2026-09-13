@@ -1,16 +1,6 @@
-"""Shared pytest fixtures.
+"""Shared pytest fixtures; each test runs in a transaction rolled back afterwards.
 
-Tests run against a transactional session that is rolled back after each test,
-so cases never see each other's rows and the suite can run in any order.
-
-The suite needs a real PostgreSQL: the models use ``UUID`` and ``ARRAY``, which
-have no SQLite equivalent, and testing the alert authorization rules against a
-different database than production runs would defeat the point. Start one with::
-
-    cd backend && docker compose -f docker/docker-compose.yml up -d db
-
-If no database is reachable the whole suite skips with that instruction rather
-than reporting spurious failures.
+Needs a real PostgreSQL (``UUID`` and ``ARRAY`` have no SQLite equivalent).
 """
 
 import os
@@ -37,11 +27,7 @@ SKIP_REASON = (
 
 
 def _test_database_url() -> str:
-    """Return the URL for the test database, derived from the dev one.
-
-    A separate database, not a separate schema: ``drop_all`` at the end of the
-    session would otherwise be one typo away from wiping development data.
-    """
+    """Return the test database URL: a separate database, so ``drop_all`` spares dev data."""
     override = os.getenv("TEST_DATABASE_URL")
     if override:
         return override
@@ -49,15 +35,11 @@ def _test_database_url() -> str:
     url = make_url(settings.DATABASE_URL)
     url = url.set(database=f"{url.database}_test")
 
-    # "localhost" resolves to ::1 first on Windows, and anything else bound to
-    # IPv6 loopback -- a WSL port relay, a second Postgres -- shadows the port
-    # Docker published on 0.0.0.0. Pinning to IPv4 makes the suite talk to the
-    # container it was told to use instead of whatever answered first.
+    # On Windows "localhost" tries ::1 first, where something else may shadow Docker's port.
     if url.host == "localhost":
         url = url.set(host="127.0.0.1")
 
-    # render_as_string(hide_password=False), not str(url): SQLAlchemy's __str__
-    # masks the password as literal "***", which then gets sent as the password.
+    # str(url) masks the password as a literal "***".
     return url.render_as_string(hide_password=False)
 
 
@@ -88,8 +70,6 @@ def test_engine() -> Generator[object, None, None]:
         with engine.connect():
             pass
     except Exception as exc:  # pragma: no cover - environment-dependent
-        # The cause is included: "not reachable" alone sends people looking at
-        # Docker when the real problem is a password or a missing database.
         pytest.skip(f"{SKIP_REASON} Underlying error: {exc}", allow_module_level=True)
 
     Base.metadata.create_all(bind=engine)
@@ -103,9 +83,7 @@ def db(test_engine: Engine) -> Generator[Session, None, None]:
     """Yield a session wrapped in a transaction that is rolled back after."""
     connection = test_engine.connect()
     transaction = connection.begin()
-    # join_transaction_mode="create_savepoint" keeps a rollback inside the app
-    # (a route raising, say) scoped to a SAVEPOINT instead of tearing down the
-    # outer transaction this fixture relies on for isolation.
+    # Scopes an in-app rollback to a SAVEPOINT so the outer transaction survives.
     session = sessionmaker(
         bind=connection,
         autocommit=False,
@@ -116,8 +94,6 @@ def db(test_engine: Engine) -> Generator[Session, None, None]:
     yield session
 
     session.close()
-    # Rolling back the outer transaction discards everything the test wrote,
-    # including anything the request-scoped session thought it had committed.
     transaction.rollback()
     connection.close()
 
@@ -127,8 +103,7 @@ def client(db: Session) -> Generator[TestClient, None, None]:
     """Yield a TestClient with get_db overridden to use the test session."""
 
     def override_get_db() -> Generator[Session, None, None]:
-        # Deliberately does not commit: the fixture's outer transaction owns the
-        # boundary, and committing here would escape the rollback.
+        # No commit: the fixture's outer transaction owns the boundary.
         try:
             yield db
         except Exception:
@@ -172,10 +147,7 @@ class PushRecorder:
         self.apns: list[str] = []
         self.failing_tokens: set[str] = set()
         self.dead_tokens: set[str] = set()
-        # Whether each push asked to override the phone's silent switch,
-        # keyed by token. The flag is only visible at the provider boundary --
-        # it is not stored anywhere -- so this is the one place a test can
-        # assert that the preference actually reached the wire.
+        # Per token: whether the push asked to override the silent switch.
         self.silent_override: dict[str, bool] = {}
 
     @property
@@ -259,11 +231,7 @@ def register_device(
     headers: dict[str, str] | None = None,
     **overrides: Any,
 ) -> dict[str, Any]:
-    """Register a device and return the response content.
-
-    Passing no headers registers a guest, which is exactly how the app behaves
-    for someone who opens it without an account.
-    """
+    """Register a device and return the response content; no headers registers a guest."""
     response = client.post(
         "/devices/register", json=device_payload(**overrides), headers=headers or {}
     )

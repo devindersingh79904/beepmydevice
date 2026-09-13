@@ -1,12 +1,4 @@
-/**
- * The alert history.
- *
- * Not in a context, unlike the device list: three screens read alerts, but
- * each wants a different slice — the dashboard wants today's count, Activity
- * wants a bounded sample to aggregate, Alerts wants a page at a time. One
- * shared cache would have to satisfy all three and would end up refetching for
- * each anyway.
- */
+/** The alert history. Not a context: each screen wants a different slice. */
 
 import {useCallback, useEffect, useState} from 'react';
 
@@ -27,12 +19,6 @@ interface AlertsState {
   refresh: () => Promise<void>;
 }
 
-/**
- * Fetch one page of alerts.
- *
- * @param limit - Rows per page. The Activity screen asks for a large page to
- *   aggregate over; the Alerts table uses the default.
- */
 export function useAlerts(limit: number = DEFAULT_PAGE_SIZE): AlertsState {
   const [alerts, setAlerts] = useState<AlertLog[]>([]);
   const [pagination, setPagination] = useState<PaginationMeta | null>(null);
@@ -50,8 +36,7 @@ export function useAlerts(limit: number = DEFAULT_PAGE_SIZE): AlertsState {
         setAlerts(result.items);
         setPagination(result.pagination);
       } catch (error) {
-        // AUTH_* has already ended the session in the interceptor; repeating
-        // it here would put a banner on the sign-in screen.
+        // AUTH_* already ended the session in the interceptor.
         setErrors(toDisplayErrors(error).filter(item => !item.code.startsWith('AUTH_')));
       } finally {
         setLoading(false);

@@ -1,9 +1,4 @@
-/**
- * Render checks for the screens that have no behaviour of their own.
- *
- * These assert the screen mounts and shows the content the design canvas
- * specifies. Behavioural cases live in screens.test.tsx.
- */
+/** Render checks for screens with no behaviour of their own; see screens.test.tsx. */
 
 import React from 'react';
 import {fireEvent, render, screen, waitFor} from '@testing-library/react-native';
@@ -117,8 +112,7 @@ describe('RegisterScreen', () => {
       </Providers>,
     );
 
-    // "Create account" is both the heading and the button label, so the
-    // subtitle is what identifies the screen unambiguously.
+    // "Create account" is both heading and button; the subtitle is unique.
     expect(screen.getByText('One account, all your devices')).toBeTruthy();
     expect(screen.getByTestId('register-email')).toBeTruthy();
   });
@@ -147,7 +141,6 @@ describe('RegisterScreen', () => {
       'sup3rsecret',
     );
 
-    // Everything else is valid, so the box is the only thing holding it.
     const submit = screen.getByRole('button', {name: 'Create account'});
     expect(submit).toBeDisabled();
 
@@ -180,8 +173,6 @@ describe('PrivacyPolicyScreen', () => {
       </Providers>,
     );
 
-    // Not "04/09/2026", which is two different days depending on where it is
-    // read. The month is a word on purpose.
     expect(screen.getByText('Last updated: 4 September 2026')).toBeTruthy();
   });
 
@@ -192,9 +183,6 @@ describe('PrivacyPolicyScreen', () => {
       </Providers>,
     );
 
-    // The canvas says "WiFi network name (SSID)". The app reads the BSSID, and
-    // a policy that names the wrong field misstates what is held. This test is
-    // here so the canvas's wording cannot quietly come back.
     expect(screen.queryByText(/SSID/)).toBeNull();
     expect(screen.getByText(/MAC address/)).toBeTruthy();
   });
@@ -237,10 +225,7 @@ describe('DeviceDetailScreen', () => {
     );
 
     expect(await screen.findByText('Remove guest')).toBeTruthy();
-    // A guest is an ordinary alert target -- beeping a visitor's phone is the
-    // reason guest registration exists.
     expect(screen.getByText('Send alert')).toBeTruthy();
-    // A guest has no owner, so the owner-only action must not be offered.
     expect(screen.queryByText('Remove device')).toBeNull();
   });
 

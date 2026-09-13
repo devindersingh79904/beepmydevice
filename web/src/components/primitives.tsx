@@ -1,14 +1,4 @@
-/**
- * The small shared pieces every screen is built from.
- *
- * They are collected in one file rather than one file each because none of
- * them is more than a few lines, and a folder of twelve two-line modules is
- * harder to read than this is. Anything that grows past a screenful moves out.
- *
- * All of them render the design system's own classes — `.btn`, `.tag`,
- * `.input` — rather than inventing parallel styling. Nothing here writes a
- * colour or a pixel; those come from the token sheet.
- */
+/** The small shared pieces every screen is built from, styled only by the design system's classes. */
 
 import {useState} from 'react';
 import type {ButtonHTMLAttributes, ReactElement, ReactNode} from 'react';
@@ -64,18 +54,11 @@ export function Button({
 interface FieldProps {
   label: string;
   htmlFor: string;
-  /** Message from the server for this field, if it rejected the value. */
   error?: string;
   children: ReactNode;
 }
 
-/**
- * A labelled input with its server-side error.
- *
- * The error is rendered as text as well as an outline, so the state does not
- * depend on colour vision, and `aria-describedby` ties the two together for a
- * screen reader.
- */
+/** A labelled input with its server-side error, shown as text so it never rests on colour alone. */
 export function Field({label, htmlFor, error, children}: FieldProps): ReactElement {
   return (
     <div className="field">
@@ -96,29 +79,12 @@ interface PasswordInputProps {
   id: string;
   value: string;
   onChange: (value: string) => void;
-  /** `current-password` on sign-in, `new-password` everywhere else. */
   autoComplete: 'current-password' | 'new-password';
   invalid?: boolean;
   required?: boolean;
 }
 
-/**
- * A password field with a reveal toggle.
- *
- * The toggle is not a convenience. A masked field that rejects what was typed
- * gives the user no way to tell a typo from a wrong password — they retype it
- * blind and get the same failure, which is the worst kind of dead end. Letting
- * them look is how that loop gets broken.
- *
- * It is a `button` inside the field rather than a checkbox beside it, so it
- * cannot be tabbed into on the way from the password to the submit button —
- * `tabIndex={-1}` keeps it out of the keyboard path while leaving it clickable
- * and announced.
- *
- * State lives here rather than in the parent: nothing outside this component
- * has any business knowing whether a password is currently visible, and a
- * form holding that flag would have to reset it on every mode change.
- */
+/** A password field with a reveal toggle, so a typo can be told from a wrong password. */
 export function PasswordInput({
   id,
   value,
@@ -146,8 +112,7 @@ export function PasswordInput({
         onClick={() => setRevealed(current => !current)}
         aria-label={revealed ? 'Hide password' : 'Show password'}
         aria-pressed={revealed}
-        // Out of the tab order: Tab should go from the password straight to
-        // Submit, not detour through a display toggle.
+        // Tab goes from the password straight to Submit.
         tabIndex={-1}
       >
         <Icon name={revealed ? 'eye-off' : 'eye'} size={ICON_SIZE.medium} />
@@ -158,13 +123,7 @@ export function PasswordInput({
 
 /* --- banner ------------------------------------------------------------- */
 
-/**
- * The error banner.
- *
- * Every entry in the array is rendered. The code is shown alongside the
- * message because it is a stable, public part of the contract, and "ALERT_003"
- * in a support conversation is worth more than a paraphrase of the sentence.
- */
+/** The error banner. Renders every entry, each with its public error code. */
 export function ErrorBanner({
   errors,
   onDismiss,
@@ -202,13 +161,7 @@ export function ErrorBanner({
 
 /* --- tags --------------------------------------------------------------- */
 
-/**
- * A device's status.
- *
- * The word is always present, so the state never rests on colour alone —
- * which matters here more than usual, because ONLINE and the guest badge are
- * the same accent by design.
- */
+/** A device's status. Always worded: ONLINE and the guest badge share the accent. */
 export function StatusTag({status}: {status: DeviceStatus}): ReactElement {
   const className =
     status === 'ONLINE' ? 'tag tag-accent' : status === 'UNKNOWN' ? 'tag tag-unknown' : 'tag tag-neutral';
@@ -223,7 +176,6 @@ export function StatusTag({status}: {status: DeviceStatus}): ReactElement {
   );
 }
 
-/** An alert's delivery state. */
 export function AlertStatusTag({status}: {status: AlertStatus}): ReactElement {
   return (
     <span className={status === 'FAILED' ? 'tag tag-outline' : 'tag tag-accent'}>
@@ -232,24 +184,14 @@ export function AlertStatusTag({status}: {status: AlertStatus}): ReactElement {
   );
 }
 
-/**
- * The guest badge.
- *
- * Accent-toned rather than a warning colour: a guest is a normal participant
- * on the network, not a problem to be flagged.
- */
+/** Accent, not warning: a guest is a normal participant on the network. */
 export function GuestTag(): ReactElement {
   return <span className="tag tag-accent">Guest</span>;
 }
 
 /* --- battery ------------------------------------------------------------ */
 
-/**
- * The battery meter.
- *
- * Two tiers, matching the canvas: low is called out in the accent, everything
- * else is plain ink. The number is always printed next to the bar.
- */
+/** The battery meter: low in the accent, everything else plain ink. */
 export function Battery({level}: {level: number | null}): ReactElement {
   const width = level === null ? 0 : Math.max(0, Math.min(100, level));
 
@@ -297,22 +239,13 @@ interface CheckboxProps {
   onChange: (next: boolean) => void;
   label: string;
   disabled?: boolean;
-  /**
-   * Which filled state the canvas draws.
-   *
-   * `ink` is selection — the device rows in the send-alert dialog, where a
-   * checked box means "included". `accent` is agreement, used once, on the
-   * register form's consent box. Same control either way; the canvas gives
-   * the two jobs different fills, and one prop is cheaper than a second
-   * component that would then drift.
-   */
+  /** `ink` for selection, `accent` for agreement (the register consent box). */
   tone?: 'ink' | 'accent';
 }
 
-/** The tick inside a checkbox is smaller than the icon scale's floor. */
+/** Smaller than the icon scale's floor. */
 const CHECK_TICK_SIZE = 12;
 
-/** A square checkbox with a drawn tick. */
 export function Checkbox({
   checked,
   onChange,
@@ -360,12 +293,7 @@ export function EmptyState({
   );
 }
 
-/**
- * Placeholder rows while a table loads.
- *
- * Rows rather than a spinner: the table's height stays put, so the page does
- * not jump when the data lands.
- */
+/** Placeholder rows rather than a spinner, so the page does not jump when data lands. */
 export function SkeletonRows({
   rows = SKELETON_ROWS,
   columns,
@@ -421,7 +349,7 @@ export function Stat({
   );
 }
 
-/** A device's name over its platform, as the canvas sets the first column. */
+/** A device's name over its platform. */
 export function DeviceCell({device}: {device: Device}): ReactElement {
   const name = device.device_name?.trim();
   return (

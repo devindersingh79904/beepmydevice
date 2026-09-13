@@ -1,25 +1,9 @@
-/**
- * Icons.
- *
- * Lucide, drawn as inline SVG on `currentColor` — the design system names
- * Lucide specifically, and the canvas inlines the same path data rather than
- * loading an icon font.
- *
- * Inline rather than a package for two reasons. It is the only way the stroke
- * inherits the text colour of whatever it sits in, which is what makes an icon
- * inside `.btn-primary` turn light without a rule for it. And an icon font —
- * which is what the mobile app has to use — renders every glyph as a blank box
- * if the file fails to load, with nothing in the console to say so.
- *
- * Paths are copied verbatim from the canvas. To add one, take it from
- * lucide.dev; do not redraw it.
- */
+/** Lucide icons as inline SVG on `currentColor`. Take new paths from lucide.dev verbatim. */
 
 import type {ReactElement} from 'react';
 
 import {ICON_SIZE} from '@/utils/constants';
 
-/** The icons this dashboard uses, by Lucide's own name. */
 export type IconName =
   | 'home'
   | 'smartphone'
@@ -40,12 +24,7 @@ export type IconName =
   | 'eye-off'
   | 'chevron-right';
 
-/**
- * Path data per icon, as a list of subpaths.
- *
- * A list rather than one string because several of these are genuinely
- * multi-stroke, and joining them with spaces silently merges the fill rule.
- */
+/** Subpaths per icon, kept separate so multi-stroke icons do not merge. */
 const PATHS: Record<IconName, string[]> = {
   home: ['M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'],
   smartphone: ['M7 2h10v20H7z', 'M11 18h2'],
@@ -84,9 +63,8 @@ const PATHS: Record<IconName, string[]> = {
 
 interface IconProps {
   name: IconName;
-  /** Pixel size. 16 in dense rows, 18 in nav, 20 in stat tiles. */
   size?: number;
-  /** Accessible label. Omit for an icon that only decorates labelled text. */
+  /** Accessible label. Omit for a decorative icon. */
   title?: string;
 }
 
@@ -101,9 +79,7 @@ export function Icon({name, size = ICON_SIZE.large, title}: IconProps): ReactEle
       strokeWidth={2}
       strokeLinecap="square"
       strokeLinejoin="miter"
-      /* Square caps and mitred joins, not Lucide's default rounded ones: this
-         system does not round a corner anywhere, and a rounded stroke cap is
-         the same decision at 2px. */
+      /* Square caps: the system rounds no corner. */
       role={title === undefined ? 'presentation' : 'img'}
       aria-hidden={title === undefined}
       aria-label={title}
@@ -116,15 +92,9 @@ export function Icon({name, size = ICON_SIZE.large, title}: IconProps): ReactEle
   );
 }
 
-/** Default edge of the brand mark, in pixels. */
 const BRAND_MARK_SIZE = 24;
 
-/**
- * The BeepMyDevice mark.
- *
- * A device slab with two signal arcs, taken from the canvas. The slab is ink
- * and the arcs are the accent, which is the whole system in one glyph.
- */
+/** The BeepMyDevice mark: an ink device slab with two accent signal arcs. */
 export function BrandMark({size = BRAND_MARK_SIZE}: {size?: number}): ReactElement {
   return (
     <svg width={size} height={size} viewBox="0 0 120 120" role="presentation" aria-hidden>

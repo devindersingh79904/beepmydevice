@@ -1,12 +1,4 @@
-/**
- * One row in the settings list.
- *
- * Composes the four things a settings row can carry: a leading icon, a label
- * (with optional sub-label), a trailing count badge or value, and a chevron
- * when the row navigates. A row with `onPress` gets the chevron; one without
- * is a static value row, which is why "Version" reads differently to
- * "Check for updates".
- */
+/** One row in the settings list. Only a row with `onPress` gets a chevron. */
 
 import React from 'react';
 import {Pressable, StyleSheet, Text, View} from 'react-native';
@@ -25,7 +17,7 @@ interface SettingsRowProps {
   /** Plain right-aligned value, e.g. "1.0.0". */
   value?: string;
   onPress?: () => void;
-  /** Rendered at the trailing edge instead of a chevron -- a Toggle, say. */
+  /** Replaces the chevron, e.g. a Toggle. */
   accessory?: React.ReactNode;
 }
 

@@ -44,11 +44,7 @@ async def register(
     payload: UserRegisterRequest,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Create an account and return a token.
-
-    Returns the token as well as the user so the client can go straight to
-    device registration without a second round trip.
-    """
+    """Create an account and return a token."""
     service = AuthService(db)
     try:
         user_id = await run_blocking(service.register, payload.email, payload.password)
@@ -81,8 +77,7 @@ async def login(
     try:
         token = await run_blocking(service.login, payload.email, payload.password)
     except PermissionError as exc:
-        # An unknown email and a wrong password return the identical error, so
-        # the endpoint cannot be used to discover which addresses are registered.
+        # Unknown email and wrong password look identical, to prevent enumeration.
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=single_error_response(
@@ -99,14 +94,12 @@ async def login(
 
 @router.post("/logout")
 async def logout(request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
-    """Invalidate the caller token."""
+    """Invalidate the caller token; idempotent, so no token is not an error."""
     header = request.headers.get(AUTHORIZATION_HEADER, "")
     scheme, _, token = header.partition(" ")
     if scheme.lower() == AUTH_SCHEME.lower() and token.strip():
         await run_blocking(AuthService(db).logout, token.strip())
 
-    # Logging out is idempotent: a request with no usable token has already
-    # achieved what the caller asked for, so it is not an error.
     return success_response({}, message="Logged out")
 
 
@@ -116,11 +109,7 @@ async def change_password(
     user_id: uuid.UUID = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Replace the caller's password.
-
-    The current password is required as well as the new one: without it, a
-    stolen but still-valid token would be enough to lock the real owner out.
-    """
+    """Replace the caller's password, which requires the current one."""
     service = AuthService(db)
     try:
         await run_blocking(
@@ -153,12 +142,7 @@ async def forgot_password(
     payload: ForgotPasswordRequest,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Email a single-use password reset link.
-
-    Always reports success, whether or not the address is registered. Saying
-    "no such account" here would turn this endpoint into the account
-    enumerator that /auth/login deliberately is not.
-    """
+    """Email a single-use reset link; always succeeds, to prevent enumeration."""
     service = AuthService(db)
     issued = await run_blocking(service.begin_password_reset, payload.email)
 
@@ -214,11 +198,7 @@ async def update_preferences(
     user_id: uuid.UUID = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Update the caller's notification preferences.
-
-    Only the fields present in the body are written, so a client can send the
-    single toggle the user flipped without clobbering a change made elsewhere.
-    """
+    """Update only the notification preferences present in the body."""
     user = await run_blocking(
         AuthService(db).update_preferences,
         user_id,

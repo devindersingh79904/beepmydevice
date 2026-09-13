@@ -1,11 +1,4 @@
-/**
- * Base modal: scrim, slide-up card, accent top edge, Cancel/Confirm pair.
- *
- * Every confirmation in the app is built from this, so "Send alert?",
- * "Remove guest?" and "Log out?" cannot drift apart. Tapping the scrim cancels,
- * except while a confirm is in flight -- dismissing mid-send would leave the
- * user unsure whether the alert went out.
- */
+/** Base confirmation modal that every confirm in the app is built from. */
 
 import React from 'react';
 import {Modal, Pressable, StyleSheet, Text, View} from 'react-native';
@@ -48,8 +41,7 @@ export function ConfirmDialog({
   onCancel,
   children,
 }: ConfirmDialogProps): React.JSX.Element {
-  // Dismissing mid-send would leave the user unsure whether the action went
-  // through, so both the back gesture and the scrim are inert while busy.
+  // Inert while busy, so the user is never unsure whether the action went out.
   const dismiss = (): void => {
     if (!isBusy) {
       onCancel();
@@ -67,9 +59,7 @@ export function ConfirmDialog({
         accessibilityRole="button"
         accessibilityLabel="Dismiss"
         onPress={dismiss}>
-        {/* Exists only to stop a tap on the card reaching the scrim behind it.
-            accessible={false} keeps it out of the accessibility tree, where it
-            would otherwise be announced as an unlabelled button. */}
+        {/* Stops card taps reaching the scrim; hidden from screen readers. */}
         <Pressable
           accessible={false}
           style={[styles.dialog, elevation.dialog]}

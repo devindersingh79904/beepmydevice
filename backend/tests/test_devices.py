@@ -5,10 +5,11 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from src.models.device import Device
+from src.models.wifi_alias import WiFiAlias
 from src.models.wifi_network import WiFiNetwork
 from src.routes import websocket as websocket_routes
 from src.utils.constants import (
@@ -43,12 +44,7 @@ class TestDeviceRegistration:
     def test_reinstall_updates_the_same_row(
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:
-        """A reinstall keeps one row, even though the push token changed.
-
-        This is what put one phone in the dashboard once per install it had
-        ever had: the push token is reissued on every reinstall, so without a
-        stable identifier each one looked like a new device.
-        """
+        """A reinstall keeps one row, even though the push token changed."""
         first = register_device(client, auth_headers, install_id="android-id-1")
         second = register_device(
             client,
@@ -62,7 +58,6 @@ class TestDeviceRegistration:
     def test_a_different_install_is_a_different_device(
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:
-        """Two phones on one network stay two rows."""
         first = register_device(client, auth_headers, install_id="android-id-1")
         second = register_device(client, auth_headers, install_id="android-id-2")
 
@@ -71,58 +66,170 @@ class TestDeviceRegistration:
     def test_devices_without_a_push_token_do_not_collide(
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:
-        """Declining notifications must not merge every such phone into one row.
-
-        Matching on an empty push token did exactly that.
-        """
-        first = register_device(
-            client, auth_headers, push_token="", install_id="android-id-1"
-        )
-        second = register_device(
-            client, auth_headers, push_token="", install_id="android-id-2"
-        )
+        """Declining notifications must not merge every such phone into one row."""
+        first = register_device(client, auth_headers, push_token="", install_id="android-id-1")
+        second = register_device(client, auth_headers, push_token="", install_id="android-id-2")
 
         assert second["device_id"] != first["device_id"]
 
     def test_older_client_without_install_id_still_reregisters(
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:
-        """The push-token path stays for clients that predate install_id."""
         first = register_device(client, auth_headers, push_token="stable-token")
         second = register_device(client, auth_headers, push_token="stable-token")
 
         assert second["device_id"] == first["device_id"]
 
-    def test_roaming_to_the_other_radio_moves_the_row(
+    def test_roaming_to_the_other_band_keeps_one_network(
         self, client: TestClient, auth_headers: dict[str, str], db: Session
     ) -> None:
-        """One phone stays one row when it changes BSSID.
-
-        A dual-band router advertises a different BSSID per radio, as do the
-        nodes of a mesh, so this is not an exotic case -- it is what happens
-        walking upstairs. Each new BSSID used to mean a new network and a new
-        device, which is how one phone came to fill a dashboard.
-        """
         first = register_device(client, auth_headers, install_id="android-id-1")
         second = register_device(
             client, auth_headers, install_id="android-id-1", wifi_mac=OTHER_MAC
         )
 
         assert second["device_id"] == first["device_id"]
-        moved = db.get(Device, uuid.UUID(first["device_id"]))
+        alias = db.get(WiFiAlias, OTHER_MAC)
+        assert alias is not None
+        assert db.get(Device, uuid.UUID(first["device_id"])).wifi_id == alias.wifi_id
+        assert db.execute(select(func.count()).select_from(WiFiNetwork)).scalar_one() == 1
+
+    def test_a_different_ssid_is_a_different_network(
+        self, client: TestClient, auth_headers: dict[str, str], db: Session
+    ) -> None:
+        """Not adopted as an alias; the row moves to a new network."""
+        first = register_device(client, auth_headers, install_id="android-id-1")
+        register_device(
+            client,
+            auth_headers,
+            install_id="android-id-1",
+            wifi_mac=OTHER_MAC,
+            network_name="Office",
+        )
+
+        assert db.get(WiFiAlias, OTHER_MAC) is None
         network = db.execute(
             select(WiFiNetwork).where(WiFiNetwork.mac_address == OTHER_MAC)
         ).scalar_one()
-        assert moved.wifi_id == network.wifi_id
+        assert db.get(Device, uuid.UUID(first["device_id"])).wifi_id == network.wifi_id
+
+    def test_a_missing_ssid_is_never_adopted(
+        self, client: TestClient, auth_headers: dict[str, str], db: Session
+    ) -> None:
+        register_device(client, auth_headers, install_id="android-id-1", network_name=None)
+        register_device(
+            client,
+            auth_headers,
+            install_id="android-id-1",
+            wifi_mac=OTHER_MAC,
+            network_name=None,
+        )
+
+        assert db.get(WiFiAlias, OTHER_MAC) is None
+
+    def test_another_phone_on_the_other_band_joins_the_same_network(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        register_device(client, auth_headers, install_id="android-id-1")
+        register_device(client, auth_headers, install_id="android-id-1", wifi_mac=OTHER_MAC)
+        register_device(client, headers=None, wifi_mac=VALID_MAC, device_name="Visitor")
+        register_device(client, headers=None, wifi_mac=OTHER_MAC, device_name="Upstairs")
+
+        response = client.get("/devices/list", headers=auth_headers)
+
+        assert len(_content(response)) == 3
+
+    def test_a_heartbeat_from_the_other_band_is_online(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        device = register_device(client, auth_headers, install_id="android-id-1")
+        register_device(client, auth_headers, install_id="android-id-1", wifi_mac=OTHER_MAC)
+
+        response = client.put(
+            f"/devices/{device['device_id']}/heartbeat",
+            json={"battery_level": 50, "wifi_mac": VALID_MAC},
+            headers=auth_headers,
+        )
+
+        assert _content(response)["status"] == DeviceStatus.ONLINE.value
+
+    def test_a_guest_keeps_its_row_on_the_other_band(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        register_device(client, auth_headers)
+        guest = register_device(client, install_id="guest-install")
+
+        moved = register_device(
+            client,
+            {"Authorization": f"Bearer {guest['device_token']}"},
+            install_id="guest-install",
+            wifi_mac=OTHER_MAC,
+        )
+
+        assert moved["device_id"] == guest["device_id"]
+        assert moved["is_guest"] is True
+        assert moved["device_token"]
+
+    def test_a_guest_cannot_adopt_a_bssid_with_another_ssid(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        register_device(client, auth_headers)
+        guest = register_device(client, install_id="guest-install")
+
+        response = client.post(
+            "/devices/register",
+            json=device_payload(
+                install_id="guest-install", wifi_mac=OTHER_MAC, network_name="Elsewhere"
+            ),
+            headers={"Authorization": f"Bearer {guest['device_token']}"},
+        )
+
+        assert response.status_code == 404
+
+    def test_a_guest_without_its_token_cannot_adopt_a_bssid(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        """The install id alone never moves a guest; only its device token does."""
+        register_device(client, auth_headers)
+        register_device(client, install_id="guest-install")
+
+        response = client.post(
+            "/devices/register",
+            json=device_payload(install_id="guest-install", wifi_mac=OTHER_MAC),
+        )
+
+        assert response.status_code == 404
+
+    def test_a_returning_guest_may_send_its_device_token(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        register_device(client, auth_headers)
+        guest = register_device(client, install_id="guest-install")
+
+        again = register_device(
+            client,
+            {"Authorization": f"Bearer {guest['device_token']}"},
+            install_id="guest-install",
+        )
+
+        assert again["device_id"] == guest["device_id"]
+
+    def test_rejects_the_placeholder_bssid(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        response = client.post(
+            "/devices/register",
+            json=device_payload(wifi_mac="02:00:00:00:00:00"),
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 422
 
     def test_the_moved_row_is_the_only_one_listed(
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:
-        """The dashboard shows the phone once, on the network it is on."""
         register_device(client, auth_headers, install_id="android-id-1")
-        register_device(
-            client, auth_headers, install_id="android-id-1", wifi_mac=OTHER_MAC
-        )
+        register_device(client, auth_headers, install_id="android-id-1", wifi_mac=OTHER_MAC)
 
         response = client.get("/devices/list", headers=auth_headers)
 
@@ -131,11 +238,7 @@ class TestDeviceRegistration:
     def test_rejoining_clears_an_unknown_status(
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:
-        """Registering here is evidence of being here.
-
-        Without this the row a roaming phone left behind stayed UNKNOWN, and
-        therefore unalertable, until a heartbeat happened to clear it.
-        """
+        """Registering here is evidence of being here."""
         device = register_device(client, auth_headers, install_id="android-id-1")
         client.put(
             f"/devices/{device['device_id']}/heartbeat",
@@ -143,9 +246,7 @@ class TestDeviceRegistration:
             headers=auth_headers,
         )
 
-        register_device(
-            client, auth_headers, install_id="android-id-1", wifi_mac=OTHER_MAC
-        )
+        register_device(client, auth_headers, install_id="android-id-1", wifi_mac=OTHER_MAC)
 
         response = client.get("/devices/list", headers=auth_headers)
         assert _content(response)[0]["status"] == DeviceStatus.ONLINE.value
@@ -153,12 +254,7 @@ class TestDeviceRegistration:
     def test_a_row_written_before_install_ids_is_adopted(
         self, client: TestClient, auth_headers: dict[str, str], db: Session
     ) -> None:
-        """Upgrading the app must not double the phone.
-
-        The row an older build wrote carries no install id, so a client that
-        had started sending one matched nothing and registered beside its own
-        row. The push token it still holds is what links the two.
-        """
+        """The push token links an upgraded client to the row an older build wrote."""
         old = register_device(client, auth_headers, push_token="stable-token")
         upgraded = register_device(
             client, auth_headers, push_token="stable-token", install_id="android-id-1"
@@ -171,19 +267,11 @@ class TestDeviceRegistration:
     def test_a_guest_row_cannot_be_claimed_from_another_network(
         self, client: TestClient, db: Session
     ) -> None:
-        """A guest's install id is its only credential, so it is network-scoped.
-
-        An owned device is anchored by the account that registered it. A guest
-        has no account, so matching on the install id alone across networks
-        would hand its row -- and the device token returned with it -- to
-        anyone who could guess one.
-        """
+        """A guest's install id is its only credential, so matching on it is network-scoped."""
         owner = register_user(client, "owner@example.com")
         register_device(client, owner, wifi_mac=VALID_MAC, install_id="owner-install")
         neighbour = register_user(client, "neighbour@example.com")
-        register_device(
-            client, neighbour, wifi_mac=OTHER_MAC, install_id="neighbour-install"
-        )
+        register_device(client, neighbour, wifi_mac=OTHER_MAC, install_id="neighbour-install")
 
         here = register_device(client, wifi_mac=VALID_MAC, install_id="guest-install")
         there = register_device(client, wifi_mac=OTHER_MAC, install_id="guest-install")
@@ -212,7 +300,6 @@ class TestDeviceRegistration:
     def test_reuses_existing_wifi_network_for_same_mac(
         self, client: TestClient, auth_headers: dict[str, str], db: Session
     ) -> None:
-        """Two devices on one router must share a single wifi_id."""
         first = register_device(client, auth_headers, device_name="One")
         second = register_device(client, auth_headers, device_name="Two")
 
@@ -249,7 +336,6 @@ class TestDeviceRegistration:
     def test_registers_guest_when_no_token_supplied(
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:
-        """No Authorization header means a guest, not a rejection."""
         register_device(client, auth_headers)
 
         content = register_device(client, headers=None, device_name="Visitor")
@@ -311,7 +397,7 @@ class TestDeviceList:
     def test_returns_all_devices_on_network_including_guests(
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:
-        """Scoped by network, not owner -- guests are exactly what admins hunt for."""
+        """Scoped by network, not owner."""
         register_device(client, auth_headers, device_name="Mine")
         register_device(client, headers=None, device_name="Visitor")
 
@@ -331,6 +417,17 @@ class TestDeviceList:
 
         names = {device["device_name"] for device in _content(response)}
         assert names == {"Mine"}
+
+    def test_a_member_does_not_see_a_network_they_do_not_administer(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        register_device(client, auth_headers, device_name="Admin phone")
+        member = register_user(client, "member@example.com")
+        register_device(client, member, device_name="Member phone")
+
+        response = client.get("/devices/list", headers=member)
+
+        assert _content(response) == []
 
     def test_flags_guest_devices_with_is_guest(
         self, client: TestClient, auth_headers: dict[str, str]
@@ -416,7 +513,6 @@ class TestHeartbeat:
     def test_sets_status_unknown_when_wifi_mac_changed(
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:
-        """A device that moved networks must not stay alertable."""
         device = register_device(client, auth_headers)
 
         response = client.put(
@@ -490,7 +586,6 @@ class TestHeartbeat:
     def test_device_token_cannot_heartbeat_a_different_device(
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:
-        """A device token is scoped to one device_id and must not cross over."""
         owned = register_device(client, auth_headers, device_name="Mine")
         guest = register_device(client, headers=None, device_name="Visitor")
 
@@ -532,7 +627,6 @@ class TestDeviceRemoval:
     def test_admin_can_remove_guest_on_their_network(
         self, client: TestClient, auth_headers: dict[str, str], db: Session
     ) -> None:
-        """Removal is the admin's control over open guest registration."""
         register_device(client, auth_headers)
         guest = register_device(client, headers=None, device_name="Visitor")
 
@@ -543,13 +637,7 @@ class TestDeviceRemoval:
 
 
 class TestStatusGoesStale:
-    """A device that stops speaking must stop reading as ONLINE.
-
-    Every other test in this file asserts on a device registered moments
-    earlier, which is exactly why nothing caught the status column being
-    reported verbatim: it is correct at the moment it is written and never
-    revisited.
-    """
+    """A device that stops heartbeating must stop reading as ONLINE."""
 
     @staticmethod
     def _age(db: Session, device_id: str, seconds: int) -> None:
@@ -601,8 +689,7 @@ class TestStatusGoesStale:
 
         response = client.get("/devices/list", headers=auth_headers)
 
-        # UNKNOWN says *which network* the device is on, not how recently it
-        # spoke, so ageing must not overwrite it.
+        # UNKNOWN is about membership, not liveness.
         assert _content(response)[0]["status"] == DeviceStatus.UNKNOWN.value
 
     def test_a_device_that_never_heartbeat_is_offline(

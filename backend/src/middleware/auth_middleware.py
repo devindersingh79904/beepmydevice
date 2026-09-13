@@ -1,22 +1,7 @@
-"""JWT authentication as FastAPI dependencies.
-
-Three dependencies, because the endpoints need three different answers to
-"who is calling?":
-
-* :func:`get_current_user_id` -- a signed-in user is required.
-* :func:`get_optional_user_id` -- a user if there is one, otherwise ``None``.
-  Used only by device registration, where an unauthenticated caller becomes a
-  guest rather than being rejected.
-* :func:`require_device_access` -- either the owning user's token or the
-  device's own token, scoped to one device. Used only by the heartbeat, which
-  guests must be able to call.
-
-Implemented as dependencies rather than blanket middleware so public endpoints
-simply do not declare one, instead of the middleware needing a path allowlist
-to skip them.
-"""
+"""JWT authentication as FastAPI dependencies."""
 
 import uuid
+from dataclasses import dataclass
 
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
@@ -70,13 +55,6 @@ async def get_current_user_id(
 ) -> uuid.UUID:
     """Resolve the authenticated user from the Authorization header.
 
-    Args:
-        request: Incoming request carrying the Bearer token.
-        db: Request-scoped database session.
-
-    Returns:
-        The authenticated user ID.
-
     Raises:
         HTTPException: 401 with AUTH_002 when the token is expired, or AUTH_003
             when it is missing or malformed.
@@ -94,30 +72,35 @@ async def get_current_user_id(
         raise _unauthorized(ErrorCode.TOKEN_INVALID) from exc
 
 
-async def get_optional_user_id(
+@dataclass(frozen=True)
+class Registrant:
+    """Who is registering: a user, or a guest that may have proved which device it is."""
+
+    user_id: uuid.UUID | None
+    guest_device_id: uuid.UUID | None = None
+
+
+async def get_registrant(
     request: Request,
     db: Session = Depends(get_db),
-) -> uuid.UUID | None:
-    """Resolve the user if the request carries a valid token, else ``None``.
+) -> Registrant:
+    """Resolve the caller of device registration.
 
-    A *missing* token is not an error here -- that is how a guest registers.
-    A token that is present but invalid or expired is still rejected, so a
-    stale session cannot silently downgrade a user's device into a guest.
-
-    Args:
-        request: Incoming request, which may or may not carry a Bearer token.
-        db: Request-scoped database session.
-
-    Returns:
-        The user ID, or None when no token was supplied.
+    No token: new guest. Device token: returning guest. Anything else must be a
+    valid user token, so a stale session never downgrades a device to a guest.
 
     Raises:
-        HTTPException: 401 with AUTH_002 or AUTH_003 when a token is present
-            but not valid.
+        HTTPException: 401 with AUTH_002 or AUTH_003 when a user token is
+            present but not valid.
     """
-    if _extract_bearer_token(request) is None:
-        return None
-    return await get_current_user_id(request, db)
+    token = _extract_bearer_token(request)
+    if token is None:
+        return Registrant(user_id=None)
+    try:
+        return Registrant(user_id=None, guest_device_id=DeviceService.verify_device_token(token))
+    except PermissionError:
+        pass
+    return Registrant(user_id=await get_current_user_id(request, db))
 
 
 async def require_device_access(
@@ -125,17 +108,9 @@ async def require_device_access(
     request: Request,
     db: Session = Depends(get_db),
 ) -> None:
-    """Authorise a caller to act on one specific device.
+    """Authorise the owning user's JWT or this device's own device token.
 
-    Accepts either the owning user's JWT or the device token issued at guest
-    registration. The credential must resolve to *this* ``device_id``: a device
-    token is scoped to a single device precisely so that a guest cannot
-    heartbeat, or otherwise act, on behalf of any other device on the network.
-
-    Args:
-        device_id: Path parameter naming the device being acted on.
-        request: Incoming request carrying either credential.
-        db: Request-scoped database session.
+    A device token is scoped to one device, so a guest cannot act for another.
 
     Raises:
         HTTPException: 401 with AUTH_003 when neither credential is present or
@@ -146,18 +121,14 @@ async def require_device_access(
     if token is None:
         raise _unauthorized(ErrorCode.TOKEN_INVALID)
 
-    # The device token is tried first: it is the narrower credential, and it is
-    # what a guest -- the only caller with no account -- will be presenting.
+    # Narrower credential first.
     if _authorize_device_token(token, device_id):
         return
     await _authorize_owning_user(token, device_id, db)
 
 
 def _authorize_device_token(token: str, device_id: uuid.UUID) -> bool:
-    """Return True if a device token authorises this device.
-
-    Returns False when the token is not a device token at all, so the caller
-    can fall through to user authentication.
+    """Return True if a device token authorises this device; False if not a device token.
 
     Raises:
         HTTPException: 401 when the device token has expired, or 403 when it is
@@ -193,8 +164,7 @@ async def _authorize_owning_user(token: str, device_id: uuid.UUID, db: Session) 
     try:
         device = await run_blocking(DeviceService(db).get_device, device_id)
     except LookupError as exc:
-        # Reported as a permission failure rather than 404 so an unauthenticated
-        # caller cannot probe which device IDs exist.
+        # 403, not 404, so device IDs cannot be probed.
         raise _forbidden(ErrorCode.UNAUTHORIZED) from exc
 
     if device.user_id != user_id:
@@ -208,12 +178,8 @@ async def get_sending_user_id(
 ) -> uuid.UUID:
     """Resolve the user permitted to send alerts.
 
-    Identical to :func:`get_current_user_id` except that a *device* token gets
-    its own answer. A guest presenting the token it was issued at registration
-    is not sending a malformed credential -- it is sending a valid one that is
-    simply not allowed to do this -- and saying so with ALERT_005 lets the app
-    explain why instead of bouncing the user to a login screen, which is what
-    an AUTH_* code means.
+    A device token gets ALERT_005, not an AUTH_* code, so the app explains
+    rather than logging out.
 
     Raises:
         HTTPException: 403 with ALERT_005 when a device token is presented,

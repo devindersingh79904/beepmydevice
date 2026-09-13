@@ -1,9 +1,4 @@
-/**
- * Device provider.
- *
- * Owns the device list and applies WebSocket status updates, so every screen
- * reads one shared, always-current list instead of fetching its own.
- */
+/** Owns the shared device list and applies WebSocket status updates. */
 
 import React, {
   createContext,
@@ -34,7 +29,6 @@ const logger = getLogger('device-context');
 
 export interface DeviceContextValue {
   devices: Device[];
-  /** SSID of the current network, for the dashboard header. */
   networkName: string | null;
   isLoading: boolean;
   isRefreshing: boolean;
@@ -42,7 +36,6 @@ export interface DeviceContextValue {
   refresh: () => Promise<void>;
   loadMore: () => Promise<void>;
   removeDevice: (deviceId: string) => Promise<void>;
-  /** True while an alert is on the wire. */
   isSending: boolean;
   lastDelivery: AlertDeliveryStatus[];
   sendAlert: (deviceIds: string[]) => Promise<boolean>;
@@ -73,7 +66,6 @@ export function DeviceProvider({
 
   const isAuthenticated = auth?.isAuthenticated ?? false;
 
-  /** Route an ApiError[] to the banner; rethrow anything else. */
   const report = useCallback(
     (error: unknown): void => {
       if (isApiErrorArray(error)) {
@@ -115,7 +107,6 @@ export function DeviceProvider({
     await load(page + 1, false);
   }, [hasMore, isLoading, isRefreshing, load, page]);
 
-  // First load, plus the network name for the header.
   useEffect(() => {
     if (!isAuthenticated) {
       setDevices([]);
@@ -133,8 +124,6 @@ export function DeviceProvider({
     });
   }, [isAuthenticated, load]);
 
-  // Live updates. Applied in place rather than refetching, so a status change
-  // does not cost a round trip per heartbeat per device.
   useEffect(() => {
     const token = auth?.token ?? null;
     if (!isAuthenticated || token === null) {
@@ -149,8 +138,7 @@ export function DeviceProvider({
             device.device_id === update.device_id
               ? {
                   ...device,
-                  // A frame carries only what changed; null means "unchanged"
-                  // rather than "cleared".
+                  // Null means "unchanged", not "cleared".
                   status: update.status ?? device.status,
                   battery_level: update.battery ?? device.battery_level,
                   last_heartbeat: update.timestamp,
@@ -188,19 +176,7 @@ export function DeviceProvider({
         const result = await alertService.sendAlert({device_ids: deviceIds});
         setLastDelivery(result.delivery_status);
 
-        /**
-         * Whether any device was actually reached, not whether the request
-         * was accepted.
-         *
-         * The endpoint answers 200 with `success: true` even when every push
-         * failed -- delivery is reported per device, in `delivery_status`, and
-         * a push that never reaches the phone is not an HTTP error. Returning
-         * true for the request alone told the user "Device alert sent!" while
-         * the server was recording FAILED / ALERT_004 for the only target.
-         *
-         * Matching the server's own rule: one device failing is not a failed
-         * alert, every device failing is.
-         */
+        // A 200 can still mean every push failed; success is any device reached.
         const delivered = result.delivery_status.some(
           item => item.status !== 'FAILED',
         );

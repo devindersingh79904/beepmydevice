@@ -1,20 +1,4 @@
-"""Builders for the standard API response envelope.
-
-Every endpoint returns the same shape, so clients can parse one structure::
-
-    {
-      "success": bool,
-      "status_code": int,
-      "data": {"content": ..., "pagination": ...} | null,
-      "errors": [{"field": ..., "message": ..., "code": ...}],
-      "correlation_id": str,
-      "timestamp": ISO-8601,
-      "message": str
-    }
-
-Route handlers must build responses through these helpers rather than
-returning raw dicts — that is what keeps the contract consistent.
-"""
+"""Builders for the one API response envelope; routes never return raw dicts."""
 
 from datetime import datetime, timezone
 from math import ceil
@@ -60,8 +44,7 @@ def success_response(
     """Build a successful response envelope.
 
     Args:
-        content: Payload — a single object for detail endpoints, a list for
-            collection endpoints. Always nested under ``data.content``.
+        content: Payload, nested under ``data.content``.
         message: Human-readable summary for the client.
         status_code: HTTP status to report inside the body.
         pagination: Optional pagination block from :func:`build_pagination`.
@@ -112,10 +95,7 @@ def error_response(
     errors: list[dict[str, Any]],
     status_code: int = 400,
 ) -> dict[str, Any]:
-    """Build a failed response envelope.
-
-    ``errors`` is always an array, even for a single failure, so clients only
-    ever write one rendering path.
+    """Build a failed response envelope; ``errors`` is always an array.
 
     Args:
         errors: One or more entries from :func:`build_error`.

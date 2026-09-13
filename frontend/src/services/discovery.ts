@@ -1,25 +1,7 @@
 /**
- * Finds what else is on this WiFi network.
- *
- * This runs on the phone because it can only run on the phone. The backend is
- * a cloud relay: a scan executed there enumerates the hosting provider's
- * network, not the user's home, and would never see a single device of theirs.
- * So a client that is actually on the network looks, and posts what it found.
- *
- * Two methods, because they find different things and neither finds much
- * alone:
- *
- * * **mDNS** asks the network who is advertising a service. It returns real
- *   names -- "Living Room TV", a printer's model number -- but only from
- *   devices that advertise, which means TVs, printers, speakers and casting
- *   targets. Phones and laptops advertise nothing.
- * * **Subnet sweep** opens an HTTP connection to every address in the /24 and
- *   records which ones answer. It finds routers, cameras, NAS boxes and
- *   anything with a web interface, and learns no name at all.
- *
- * The union is not the network, and this module does not pretend otherwise:
- * a phone with no open ports and nothing advertised is invisible to both, and
- * the UI says "discovered", never "all".
+ * Finds what else is on this WiFi. Runs on the phone: the cloud backend cannot
+ * see the home network. mDNS finds only what advertises; the sweep finds only
+ * what answers on port 80. Neither sees phones or laptops.
  */
 
 import {NetworkInfo} from 'react-native-network-info';
@@ -35,13 +17,11 @@ import {getLogger} from '@utils/logger';
 
 const logger = getLogger('discovery-service');
 
-/** An IPv4 address has four octets; the first three are the /24 prefix. */
 const IPV4_OCTETS = 4;
 
-/** How an observation was made. Mirrors DiscoverySource on the server. */
+/** Mirrors DiscoverySource on the server. */
 export type DiscoverySource = 'MDNS' | 'SWEEP';
 
-/** One thing seen on the network. */
 export interface Observation {
   ip_address: string;
   device_name: string | null;
@@ -62,15 +42,7 @@ const TYPE_HINTS: readonly (readonly [string, readonly string[]])[] = [
   ['windows', ['desktop', 'workstation', 'windows']],
 ];
 
-/**
- * Guess what a device is from the name it advertises.
- *
- * A guess, and named as one. The string is whatever the device chose to call
- * itself, so this is a display hint and nothing branches on it.
- *
- * @param name Advertised name, or null when nothing was learned.
- * @returns A device type, or null when the name says nothing useful.
- */
+/** A display hint from the advertised name; nothing branches on it. */
 export function identifyType(name: string | null): string | null {
   if (name === null) {
     return null;
@@ -84,15 +56,7 @@ export function identifyType(name: string | null): string | null {
   return null;
 }
 
-/**
- * Derive the /24 prefix this phone is on.
- *
- * A /24 rather than the real mask, deliberately. Home routers hand out /24s
- * almost universally, and honouring an actual /16 would mean probing 65,534
- * addresses -- half an hour of scanning to find the same four devices.
- *
- * @returns Something like "192.168.1", or null when there is no IPv4 address.
- */
+/** E.g. "192.168.1". Always a /24: a real /16 would mean 65,534 probes. */
 export async function getSubnetPrefix(): Promise<string | null> {
   const address = await NetworkInfo.getIPV4Address();
   if (address === null || address === undefined) {
@@ -106,16 +70,8 @@ export async function getSubnetPrefix(): Promise<string | null> {
 }
 
 /**
- * Probe one address and report whether anything answered.
- *
- * The timeout is enforced with an AbortController and a timer, not by passing
- * `timeout` to fetch: fetch has no such option and silently ignores it, so the
- * request would instead sit on the platform's own TCP timeout of over a
- * minute. At 254 addresses that is the difference between eight seconds and
- * several hours.
- *
- * *Any* reply counts, including 401, 403 and 404. The question is whether
- * something is at this address, not whether it wants to serve us a page.
+ * Any reply counts, even 4xx. fetch ignores a `timeout` option, so the
+ * AbortController is what stops a probe hanging on the OS TCP timeout.
  */
 async function probe(ip: string): Promise<boolean> {
   const controller = new AbortController();
@@ -127,21 +83,14 @@ async function probe(ip: string): Promise<boolean> {
     });
     return true;
   } catch {
-    // Aborted, refused, or unreachable. Only the first is common, and none of
-    // them is worth logging 254 times.
+    // Aborted, refused or unreachable; not worth logging 254 times.
     return false;
   } finally {
     clearTimeout(timer);
   }
 }
 
-/**
- * Run tasks with a bounded number in flight.
- *
- * Firing all 254 probes at once is not faster: the OS starts refusing sockets
- * and a phone's WiFi radio does not widen to meet demand. Workers pull from a
- * shared cursor so a slow address delays only itself.
- */
+/** Runs tasks with at most `width` in flight. */
 async function pooled<T>(
   tasks: readonly (() => Promise<T>)[],
   width: number,
@@ -166,13 +115,7 @@ async function pooled<T>(
   return results;
 }
 
-/**
- * Sweep the local /24 for addresses that answer on port 80.
- *
- * Finds things with a web interface and learns no name from any of them, which
- * is why the observations it returns carry a null name rather than an invented
- * one like "Device-42".
- */
+/** Addresses on the local /24 that answer on port 80; names stay null. */
 export async function sweepSubnet(): Promise<Observation[]> {
   const prefix = await getSubnetPrefix();
   if (prefix === null) {
@@ -199,21 +142,11 @@ export async function sweepSubnet(): Promise<Observation[]> {
     }));
 }
 
-/**
- * Listen for mDNS announcements across the service types a home network uses.
- *
- * Wrapped in its own try/catch and degrading to an empty list, because this is
- * the one part of the scan that depends on a native module. If Zeroconf is
- * missing or the platform refuses it, the sweep should still run rather than
- * the whole scan failing.
- */
+/** Degrades to an empty list if Zeroconf is unavailable, so the sweep still runs. */
 export async function scanMdns(): Promise<Observation[]> {
   let Zeroconf;
   try {
-    // Required lazily, and this is the one place the rule is worth breaking:
-    // a static import is hoisted and would throw at module load on a build
-    // where the native module is missing, before any guard can run. The whole
-    // point of this branch is to survive that.
+    // Lazy: a static import would throw at load where the native module is missing.
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     Zeroconf = require('react-native-zeroconf').default;
   } catch {
@@ -237,8 +170,7 @@ export async function scanMdns(): Promise<Observation[]> {
 
     zeroconf.on('resolved', (service: Record<string, unknown>) => {
       const addresses = (service.addresses as string[] | undefined) ?? [];
-      // IPv6 is filtered out: the server stores one address per row and the
-      // sweep works in IPv4, so mixing families would double-count a device.
+      // IPv4 only, or a device would be counted once per address family.
       const ip = addresses.find(address => address.includes('.'));
       if (ip === undefined) {
         return;
@@ -266,24 +198,14 @@ export async function scanMdns(): Promise<Observation[]> {
       }
     }
 
-    // mDNS has no "done": responders answer whenever they feel like it, so a
-    // scan ends when we stop listening rather than when the network says so.
+    // mDNS has no "done"; the scan ends when we stop listening.
     setTimeout(finish, MDNS_TIMEOUT_MS);
   });
 }
 
-/**
- * Run both scans and merge them.
- *
- * mDNS wins on a collision. Both find the router, and only one of them knows
- * what it is called.
- *
- * @returns Everything seen, one entry per address.
- */
+/** Both scans merged, one entry per address; mDNS wins since it has names. */
 export async function scanNetwork(): Promise<Observation[]> {
-  // Sequential, not concurrent. Both compete for the same radio, and a sweep
-  // saturating it is a good way to make mDNS responses arrive after the
-  // listening window has closed.
+  // Sequential: a sweep saturating the radio would push mDNS replies past the window.
   const named = await scanMdns();
   const swept = await sweepSubnet();
 

@@ -1,4 +1,1 @@
-"""Business logic layer.
-
-All domain rules live here. Routes stay thin, models stay dumb.
-"""
+"""Business logic layer: all domain rules; routes stay thin, models stay dumb."""

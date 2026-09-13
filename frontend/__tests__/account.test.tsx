@@ -1,5 +1,3 @@
-/** Tests for the account flows added to close Phase 1. */
-
 import React from 'react';
 import {act, fireEvent, render, renderHook, screen, waitFor} from '@testing-library/react-native';
 
@@ -130,7 +128,6 @@ describe('usePreferences', () => {
       await result.current.setPreference('notifications_enabled', false);
     });
 
-    // The switch must not sit in a state the server never accepted.
     expect(result.current.preferences.notifications_enabled).toBe(true);
   });
 });
@@ -316,9 +313,7 @@ describe('ForgotPasswordScreen', () => {
 
 describe('sendAlert delivery reporting', () => {
   it('reports failure when no device was reached', async () => {
-    // The endpoint answers 200 with success:true even when every push fails,
-    // so the request succeeding says nothing about the phone ringing. This is
-    // what made the app show "Device alert sent!" over a FAILED delivery.
+    // A 200 with success:true can still mean every push failed.
     alertService.sendAlert.mockResolvedValue({
       alert_id: 'alert-1',
       delivery_status: [
@@ -365,7 +360,6 @@ describe('sendAlert delivery reporting', () => {
     await act(async () => {
       sent = await result.current.sendAlert(['device-1', 'device-2']);
     });
-    // Matches the server's rule: one failure is not a failed alert.
     expect(sent).toBe(true);
   });
 });
@@ -401,8 +395,6 @@ describe('NotificationSettingsScreen', () => {
       fireEvent.press(box);
     });
 
-    // The point of the Save button: overriding the ringer is a deliberate
-    // choice, so a brushed checkbox must not already have changed it.
     expect(authService.updatePreferences).not.toHaveBeenCalled();
 
     await act(async () => {
@@ -415,8 +407,7 @@ describe('NotificationSettingsScreen', () => {
   });
 
   it('does not let a slow load undo an edit made in the meantime', async () => {
-    // The stored value arrives after the first render. If it were adopted
-    // unconditionally it would silently revert whatever the user just ticked.
+    // The stored value arrives after the first render.
     let resolveLoad: (value: typeof ALL_ON) => void = () => undefined;
     authService.getPreferences.mockReturnValue(
       new Promise<typeof ALL_ON>(resolve => {

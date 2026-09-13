@@ -14,14 +14,13 @@ if TYPE_CHECKING:
     from src.models.user import User
     from src.models.device import Device
     from src.models.discovered_device import DiscoveredDevice
+    from src.models.wifi_alias import WiFiAlias
 
 
 class WiFiNetwork(Base):
-    """A home network, identified by its router's MAC address.
+    """A home network: devices may be alerted together only if they share a ``wifi_id``.
 
-    This is the unit of authorization for the whole system: two devices may be
-    alerted together if and only if they share a ``wifi_id``. ``mac_address``
-    is unique, so the same physical router maps to exactly one row.
+    ``mac_address`` is the first BSSID seen; any others are in ``aliases``.
     """
 
     __tablename__ = "wifi_networks"
@@ -44,6 +43,9 @@ class WiFiNetwork(Base):
         back_populates="wifi_network", cascade="all, delete-orphan"
     )
     discovered_devices: Mapped[list["DiscoveredDevice"]] = relationship(
+        back_populates="wifi_network", cascade="all, delete-orphan"
+    )
+    aliases: Mapped[list["WiFiAlias"]] = relationship(
         back_populates="wifi_network", cascade="all, delete-orphan"
     )
 

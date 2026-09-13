@@ -21,21 +21,12 @@ manager = WebSocketManager()
 async def status_socket(websocket: WebSocket) -> None:
     """Stream device status and battery updates to a dashboard.
 
-    The client sends its JWT as the first message after connecting, because the
-    WebSocket handshake cannot carry an Authorization header. An unauthenticated
-    socket is closed immediately.
-
-    Frames pushed to the client carry device_id, status, battery and timestamp.
+    The JWT arrives as the first message, since the handshake cannot carry an
+    Authorization header; it must arrive within WS_AUTH_TIMEOUT_SECONDS.
     """
-    # The handshake has to complete before any frame can be read, so the socket
-    # is accepted first and authenticated immediately afterwards.
     await websocket.accept()
     client_id = str(uuid.uuid4())
 
-    # Bounded: the socket is accepted before it is authenticated, so a client
-    # that connects and then says nothing would otherwise hold the connection
-    # -- and its slot in the registry -- for as long as it liked, without ever
-    # presenting a credential.
     try:
         auth_token = await asyncio.wait_for(
             websocket.receive_text(), timeout=WS_AUTH_TIMEOUT_SECONDS
@@ -52,8 +43,7 @@ async def status_socket(websocket: WebSocket) -> None:
 
     try:
         while True:
-            # Nothing is expected from the client after the token; this read
-            # exists to notice the disconnect. Any frame sent is ignored.
+            # Read only to notice the disconnect; frames are ignored.
             await websocket.receive_text()
     except WebSocketDisconnect:
         logger.info(f"WebSocket {client_id} closed by client")

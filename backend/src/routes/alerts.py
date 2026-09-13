@@ -53,14 +53,9 @@ async def send_alert(
     user_id: uuid.UUID = Depends(get_sending_user_id),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Beep the target devices.
-
-    Returns per-device delivery status so the client can show which devices
-    were reached and which failed, rather than one all-or-nothing result.
-    """
+    """Beep the target devices; authorization is all-or-nothing, delivery per-device."""
     service = AlertService(db)
 
-    # Authorization is all-or-nothing and happens before anything is sent.
     try:
         wifi_id, targets = await run_blocking(service.resolve_targets, user_id, payload.device_ids)
     except DifferentNetworksError as exc:
@@ -76,17 +71,14 @@ async def send_alert(
             ErrorCode.NO_TARGET_DEVICES, status.HTTP_400_BAD_REQUEST, str(exc)
         ) from exc
 
-    # Only *delivery* is per-device. Both push SDKs block, so the fan-out goes
-    # through gather_with_limit rather than being awaited one at a time.
+    # Push SDKs block, so fan out through gather_with_limit.
     notifier = NotificationService(db)
     results = await gather_with_limit(
         [_send_to(notifier, device) for device in targets],
         PUSH_MAX_CONCURRENT_SENDS,
     )
 
-    # A token the provider disowned is cleared now rather than retried on every
-    # future alert: it can never work again, and leaving it in place means the
-    # device silently fails forever while still looking reachable.
+    # Clear tokens the provider disowned; they can never work again.
     for device, outcome in zip(targets, results):
         if outcome is PushOutcome.TOKEN_INVALID and device.push_token:
             await run_blocking(notifier.handle_notification_failure, device.device_id)
@@ -105,13 +97,8 @@ async def send_alert(
         for device, outcome in zip(targets, results)
     ]
 
-    # One device failing does not make the alert a failure; every device
-    # failing does.
-    #
-    # Compared against DELIVERED explicitly. PushOutcome subclasses str, so
-    # every member is truthy -- a bare `any(results)` is True whenever anything
-    # was targeted at all, which recorded a wholly undelivered alert as SENT
-    # and told the user "Alert sent".
+    # SENT if any device was reached. Compare with `is DELIVERED`: PushOutcome
+    # is a str enum, so every member is truthy and bare any() is always True.
     overall = (
         AlertStatus.SENT
         if any(result is PushOutcome.DELIVERED for result in results)
@@ -132,11 +119,7 @@ async def send_alert(
 
 
 def _send_to(notifier: NotificationService, device: Device) -> Callable[[], PushOutcome]:
-    """Return a zero-argument callable that pushes to one device.
-
-    Bound eagerly so ``gather_with_limit`` receives independent callables
-    rather than a closure over a loop variable.
-    """
+    """Return a callable bound to one device, avoiding a loop-variable closure."""
     return lambda: notifier.send_alert_to(device)
 
 
@@ -166,11 +149,7 @@ async def get_device_alert_logs(
     user_id: uuid.UUID = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """List the alerts that targeted one device, newest first.
-
-    Scoped by network administration rather than ownership, so an admin can
-    see what has been sent to a guest device -- which has no owner at all.
-    """
+    """List the alerts that targeted one device; scoped by network admin, so guests work."""
     service = AlertService(db)
     try:
         alerts, total = await run_blocking(

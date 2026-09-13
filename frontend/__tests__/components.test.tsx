@@ -1,5 +1,3 @@
-/** Tests for the shared component library. */
-
 import React from 'react';
 import {Text} from 'react-native';
 import {fireEvent, render, screen} from '@testing-library/react-native';
@@ -122,8 +120,6 @@ describe('Logo', () => {
   it.each(['splash', 'auth'] as const)('renders the %s variant', variant => {
     render(<Logo variant={variant} />);
 
-    // One accessible element, not a decorative image the reader skips: the
-    // mark is the only thing identifying the app on the splash.
     expect(screen.getByLabelText('BeepMyDevice')).toBeTruthy();
   });
 });
@@ -244,10 +240,7 @@ describe('TextField', () => {
       <TextField label="Password" value="secret" onChangeText={jest.fn()} secure />,
     );
 
-    // Asserted through the accessibility label and the input's own masking,
-    // not through button text: the control is an icon, and the label is what a
-    // screen reader announces either way. This also keeps the test from
-    // breaking the next time the glyph changes.
+    // Asserted via the accessibility label, not the glyph.
     expect(screen.getByLabelText('Password').props.secureTextEntry).toBe(true);
 
     fireEvent.press(screen.getByLabelText('Show password'));
@@ -291,8 +284,7 @@ describe('ConfirmDialog', () => {
       />,
     );
 
-    // RN's Modal renders its children twice under the test renderer, and only
-    // one copy is wired up, so every match is pressed.
+    // RN's Modal renders children twice under test; only one copy is wired up.
     screen.getAllByRole('button', {name: 'Log out'}).forEach(fireEvent.press);
     screen.getAllByRole('button', {name: 'Cancel'}).forEach(fireEvent.press);
 
@@ -313,7 +305,6 @@ describe('ConfirmDialog', () => {
       />,
     );
 
-    // Dismissing mid-send would leave the user unsure whether it went out.
     screen.getAllByLabelText('Dismiss').forEach(fireEvent.press);
 
     expect(onCancel).not.toHaveBeenCalled();
@@ -348,7 +339,6 @@ describe('AlertModal', () => {
     );
 
     expect(screen.getAllByText('Send alert?').length).toBeGreaterThan(0);
-    // The network line is the visible half of the WiFi trust boundary.
     expect(screen.getAllByText('Home-WiFi ✓').length).toBeGreaterThan(0);
   });
 

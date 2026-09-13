@@ -1,5 +1,3 @@
-/** Tests for the auth service and the typed transport wrappers. */
-
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import {API_ROUTES, STORAGE_KEYS} from '../src/utils/constants';
@@ -25,7 +23,7 @@ const {apiClient} = require('../src/utils/api-client') as {
 const api = require('../src/services/api') as typeof import('../src/services/api');
 const authService = require('../src/services/auth') as typeof import('../src/services/auth');
 
-/** The shape the api-client interceptor hands on: ApiData, already unwrapped. */
+/** ApiData, already unwrapped by the interceptor. */
 function unwrapped<T>(content: T, pagination?: unknown): {data: unknown} {
   return {data: pagination ? {content, pagination} : {content}};
 }
@@ -137,8 +135,6 @@ describe('auth service', () => {
 
     await authService.logout();
 
-    // The user asked to be signed out on this device; whether the server heard
-    // about it is beside the point.
     await expect(authService.getStoredToken()).resolves.toBeNull();
     await expect(
       AsyncStorage.getItem(STORAGE_KEYS.USER),

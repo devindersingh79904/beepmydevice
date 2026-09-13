@@ -11,7 +11,6 @@ import {
   SECONDS_PER_MINUTE,
 } from './constants';
 
-/** Foreground, background and border for one status. */
 export interface StatusPalette {
   text: string;
   background: string;
@@ -21,12 +20,7 @@ export interface StatusPalette {
 const MAC_GROUP_SIZE = 2;
 const MAC_LENGTH = 12;
 
-/**
- * Format an ISO-8601 timestamp as a relative string, e.g. "2 min ago".
- *
- * The abbreviated forms are the ones the design canvas renders -- a device
- * card has room for "2 min ago" but not "2 minutes ago".
- */
+/** E.g. "2 min ago". */
 export function formatRelativeTime(isoTimestamp: string | null): string {
   if (isoTimestamp === null) {
     return 'Never';
@@ -56,7 +50,7 @@ export function formatRelativeTime(isoTimestamp: string | null): string {
   return days === 1 ? '1 day ago' : `${days} days ago`;
 }
 
-/** Format an ISO-8601 timestamp as an absolute date, e.g. "Aug 30, 2026". */
+/** E.g. "Aug 30, 2026", in the device's locale. */
 export function formatDate(isoTimestamp: string | null): string {
   if (isoTimestamp === null) {
     return 'Unknown';
@@ -72,14 +66,7 @@ export function formatDate(isoTimestamp: string | null): string {
   });
 }
 
-/**
- * Format an ISO-8601 date with the month spelled out, e.g. "4 September 2026".
- *
- * `formatDate` follows the device's locale, which is right for a last-seen
- * timestamp and wrong for a document dated for legal effect: 04/09/2026 is two
- * different days on two sides of an ocean. The locale is pinned and the month
- * is a word, so the date cannot be misread.
- */
+/** E.g. "4 September 2026"; locale pinned so a legal date cannot be misread. */
 export function formatLongDate(isoDate: string): string {
   const parsed = new Date(isoDate);
   if (Number.isNaN(parsed.getTime())) {
@@ -92,7 +79,7 @@ export function formatLongDate(isoDate: string): string {
   });
 }
 
-/** Return the icon name for a platform. Names are from the Feather set. */
+/** Feather icon name. */
 export function getDeviceIcon(deviceType: DeviceType): string {
   switch (deviceType) {
     case 'ios':
@@ -104,7 +91,6 @@ export function getDeviceIcon(deviceType: DeviceType): string {
   }
 }
 
-/** Return the human label for a platform, e.g. "Android Phone". */
 export function getDeviceTypeLabel(deviceType: DeviceType): string {
   switch (deviceType) {
     case 'ios':
@@ -118,17 +104,10 @@ export function getDeviceTypeLabel(deviceType: DeviceType): string {
   }
 }
 
-/** Return the palette colour for a status. */
 export function getStatusColor(status: DeviceStatus): string {
   return getStatusPalette(status).text;
 }
 
-/**
- * Return the full foreground/background/border triple for a status.
- *
- * Callers never assemble one themselves, so a badge on the dashboard and the
- * same badge on the detail screen cannot drift apart.
- */
 export function getStatusPalette(status: DeviceStatus): StatusPalette {
   switch (status) {
     case 'ONLINE':
@@ -152,11 +131,6 @@ export function getStatusPalette(status: DeviceStatus): StatusPalette {
   }
 }
 
-/**
- * Return the palette colour for a battery level.
- *
- * Null (desktops with no battery) uses the neutral secondary text colour.
- */
 export function getBatteryColor(batteryLevel: number | null): string {
   if (batteryLevel === null) {
     return colors.textSecondary;
@@ -167,41 +141,19 @@ export function getBatteryColor(batteryLevel: number | null): string {
 }
 
 /**
- * Whether a device can currently be alerted.
- *
- * Everything but UNKNOWN qualifies. UNKNOWN means the device answered from a
- * different WiFi network and has left this alert group. OFFLINE only means it
- * has stopped heartbeating -- which every phone does within a minute of being
- * put down -- and a push still reaches it, so excluding it made a lost phone
- * the one thing that could not be beeped. Mirrors is_alertable on the server.
- *
- * Guest status is deliberately not consulted here -- a guest receives alerts
- * exactly like any other device. What a guest cannot do is *send* them.
+ * Only UNKNOWN (left this WiFi) blocks an alert; push still reaches an OFFLINE
+ * phone. Must match is_alertable on the server and in web/.
  */
 export function canReceiveAlert(status: DeviceStatus): boolean {
   return status !== 'UNKNOWN';
 }
 
-/**
- * Whether the alert button should be enabled for this device.
- *
- * Reachability only. A guest is a perfectly valid *target* — finding a
- * visitor's phone on your network is what guest registration exists for, and
- * `AlertService` deliberately does not require targets to be owned by the
- * sender.
- *
- * The rule this used to enforce is a different one, about the *sender*: a
- * guest cannot send, because it holds a device token rather than a user token
- * and `get_sending_user_id` rejects it with ALERT_005. That is enforced on the
- * server against the caller's credential; it says nothing about who may be
- * beeped, and applying it here disabled the admin's button over every guest on
- * the network.
- */
+/** Guests are valid targets; only sending requires a user token. */
 export function canSendAlertTo(device: Device): boolean {
   return canReceiveAlert(device.status);
 }
 
-/** Normalise a MAC to uppercase colon-separated form, matching the backend. */
+/** Uppercase, colon-separated; matches the backend. */
 export function normalizeMacAddress(macAddress: string): string {
   const hex = macAddress.replace(/[^0-9a-fA-F]/g, '').toUpperCase();
   if (hex.length !== MAC_LENGTH) {

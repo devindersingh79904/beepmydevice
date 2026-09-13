@@ -1,5 +1,3 @@
-/** Tests for the device and notification services. */
-
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {Platform} from 'react-native';
 import messaging from '@react-native-firebase/messaging';
@@ -70,8 +68,6 @@ describe('device service', () => {
       wifi_mac: '00:1A:2B:3C:4D:5E',
     });
 
-    // It is the only credential a guest ever holds; without it the device
-    // cannot even heartbeat.
     await expect(AsyncStorage.getItem(STORAGE_KEYS.AUTH_TOKEN)).resolves.toContain(
       'device-jwt',
     );
@@ -121,6 +117,30 @@ describe('device service', () => {
 
     await expect(deviceService.getWifiNetworkName()).resolves.toBeNull();
   });
+
+  it("treats Android's hidden SSID as unavailable", async () => {
+    Platform.OS = 'ios';
+    jest.spyOn(NetworkInfo, 'getSSID').mockResolvedValue('<unknown ssid>');
+
+    await expect(deviceService.getWifiNetworkName()).resolves.toBeNull();
+  });
+
+  it('reads and normalises the BSSID', async () => {
+    Platform.OS = 'ios';
+    jest.spyOn(NetworkInfo, 'getBSSID').mockResolvedValue('00:1a:2b:3c:4d:5e');
+
+    await expect(deviceService.getWifiMacAddress()).resolves.toBe(
+      '00:1A:2B:3C:4D:5E',
+    );
+  });
+
+  it('treats the placeholder BSSID as unreadable', async () => {
+    // Android reports this with location services off.
+    Platform.OS = 'ios';
+    jest.spyOn(NetworkInfo, 'getBSSID').mockResolvedValue('02:00:00:00:00:00');
+
+    await expect(deviceService.getWifiMacAddress()).resolves.toBeNull();
+  });
 });
 
 describe('notification service', () => {
@@ -135,7 +155,6 @@ describe('notification service', () => {
       messaging.AuthorizationStatus.DENIED,
     );
 
-    // The device stays registered and visible; it simply cannot be reached.
     await expect(
       notificationService.requestPermissionAndGetToken(),
     ).resolves.toBeNull();

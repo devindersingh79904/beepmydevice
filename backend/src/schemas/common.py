@@ -10,10 +10,7 @@ T = TypeVar("T")
 
 
 class PaginationParams(BaseModel):
-    """Query parameters accepted by every list endpoint.
-
-    Prefix sort with '-' for descending, e.g. sort=-created_at.
-    """
+    """Query parameters for every list endpoint; prefix sort with '-' for descending."""
 
     page: int = Field(default=MIN_PAGE_NUMBER, ge=MIN_PAGE_NUMBER)
     limit: int = Field(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE)
@@ -40,11 +37,7 @@ class ErrorDetail(BaseModel):
 
 
 class ResponseEnvelope(BaseModel, Generic[T]):
-    """The single response shape every endpoint returns.
-
-    Documented here so FastAPI renders it in the OpenAPI schema. Responses are
-    built at runtime by src.utils.responses, not by instantiating this class.
-    """
+    """The response shape, for OpenAPI only; responses are built by src.utils.responses."""
 
     success: bool
     status_code: int

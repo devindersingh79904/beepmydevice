@@ -1,5 +1,3 @@
-/** Tests for screens and components. */
-
 import React from 'react';
 import {act, fireEvent, render, screen} from '@testing-library/react-native';
 
@@ -91,8 +89,6 @@ beforeEach(() => {
 
 describe('DeviceCard', () => {
   it('keeps the alert button live for an OFFLINE device', () => {
-    // A phone that has stopped heartbeating is exactly the one somebody is
-    // looking for, and a push still reaches it.
     render(
       <DeviceCard
         device={buildDevice({status: 'OFFLINE'})}
@@ -141,8 +137,6 @@ describe('DeviceCard', () => {
       />,
     );
 
-    // Renders nothing at all rather than "0%", which would read as a flat
-    // battery instead of a device that has none.
     expect(screen.queryByText(/Battery:/)).toBeNull();
   });
 
@@ -177,9 +171,6 @@ describe('DeviceCard', () => {
   });
 
   it('badges a guest but still lets the admin alert it', () => {
-    // Finding a visitor's phone is what guest registration is for. The badge
-    // is the whole of the guest treatment here; the restriction that mentions
-    // guests applies to the sender's credential, not to the target.
     const onSendAlert = jest.fn();
     render(
       <DeviceCard
@@ -267,7 +258,6 @@ describe('LoginScreen', () => {
       </Providers>,
     );
 
-    // Submitting an invalid email raises the field error inline, not a banner.
     fireEvent.changeText(screen.getByTestId('login-email'), 'not-an-email');
     fireEvent.changeText(screen.getByTestId('login-password'), 'secret123');
     await act(async () => {
@@ -284,7 +274,6 @@ describe('LoginScreen', () => {
       </Providers>,
     );
 
-    // A SYS_/AUTH_ code has no field to attach to, so it belongs in the banner.
     authService.login.mockRejectedValue([
       {code: 'AUTH_001', message: 'Invalid email or password'},
     ]);
@@ -345,8 +334,6 @@ describe('DashboardScreen', () => {
       notifyConnection?.(false);
     });
 
-    // Reported as a status line, not an error banner: the socket dropping is
-    // normal operation for a phone that sleeps or changes network.
     expect(screen.getByText('Reconnecting…')).toBeTruthy();
   });
 });

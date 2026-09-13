@@ -16,11 +16,7 @@ if TYPE_CHECKING:
 
 
 class User(Base):
-    """A registered account.
-
-    The owner of a WiFi network is its admin: only they may trigger alerts on
-    devices attached to it.
-    """
+    """A registered account; the owner of a WiFi network is its admin."""
 
     __tablename__ = "users"
 
@@ -30,10 +26,7 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
 
-    # Notification preferences. Consulted before an alert is pushed to a device
-    # this user owns, so switching them off actually stops the noise rather
-    # than only greying out a toggle. A guest device has no owner and is
-    # therefore unaffected by anyone's preferences.
+    # Consulted before pushing to this user's devices; guest devices have no owner, so none apply.
     notifications_enabled: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default="true"
     )
@@ -44,19 +37,12 @@ class User(Base):
         Boolean, nullable=False, default=True, server_default="true"
     )
 
-    # Whether an alert should be audible on a phone whose ringer is silenced.
-    # This is not a cosmetic toggle: it selects which Android notification
-    # channel the push is posted to, and a channel's audio behaviour is fixed
-    # at creation, so the two cases cannot be one channel with a flag. Defaults
-    # to off because overriding the silent switch is a thing a user should ask
-    # for, not something an app assumes.
+    # Selects the Android notification channel; a channel's audio is fixed at creation.
     alert_on_silent: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"
     )
 
-    # Password reset. The token is stored as a SHA-256 hash for the same reason
-    # the password is hashed: a leaked database must not hand out working reset
-    # links. Cleared as soon as it is used, so a link works exactly once.
+    # Hashed so a leaked database hands out no working reset links; cleared on use.
     password_reset_token_hash: Mapped[str | None] = mapped_column(String(64))
     password_reset_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

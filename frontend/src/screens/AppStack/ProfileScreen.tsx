@@ -62,8 +62,7 @@ export function ProfileScreen(): React.JSX.Element {
         current_password: currentPassword,
         new_password: newPassword,
       });
-      // Cleared on success so the form cannot be resubmitted, and so a shoulder
-      // surfer is not left looking at the new password.
+      // Cleared so the form cannot be resubmitted.
       setCurrentPassword('');
       setNewPassword('');
       setConfirmation('');

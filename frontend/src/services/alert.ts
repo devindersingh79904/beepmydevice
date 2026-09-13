@@ -10,13 +10,7 @@ import {API_ROUTES} from '@utils/constants';
 
 import {getPaginated, post} from './api';
 
-/**
- * Beep the target devices.
- *
- * An empty `device_ids` targets every device on the network. The response
- * carries per-device delivery status, so the UI can report partial success
- * rather than a single pass/fail.
- */
+/** An empty `device_ids` targets every device on the network. */
 export async function sendAlert(
   payload: SendAlertRequest,
 ): Promise<SendAlertResponse> {

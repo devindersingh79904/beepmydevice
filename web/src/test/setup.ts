@@ -1,11 +1,4 @@
-/**
- * Test environment.
- *
- * jsdom has no WebSocket and no matchMedia, and several components reach for
- * both. Stubbing them here rather than in each test keeps the mocks in one
- * place and stops a missing global from failing a test for a reason that has
- * nothing to do with what it is checking.
- */
+/** Test environment: stubs the globals jsdom lacks. */
 
 import '@testing-library/jest-dom/vitest';
 import {vi} from 'vitest';
@@ -24,7 +17,7 @@ class StubWebSocket {
   onclose: (() => void) | null = null;
 
   send(): void {
-    // The status socket only ever sends its token; nothing asserts on it.
+    // Nothing asserts on sent frames.
   }
 
   close(): void {

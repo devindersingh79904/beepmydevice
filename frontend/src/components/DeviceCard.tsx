@@ -1,13 +1,4 @@
-/**
- * One row in the device list.
- *
- * The alert button is disabled unless the device is ONLINE -- OFFLINE devices
- * cannot receive the push and UNKNOWN devices have left the network -- and
- * also for guests, who can receive alerts but never send them.
- *
- * A guest carries two badges, status and "Guest", because the two are
- * independent: a guest is still online or offline like anything else.
- */
+/** Device list row. Only an UNKNOWN device's alert button is disabled. */
 
 import React from 'react';
 import {Pressable, StyleSheet, Text, View} from 'react-native';
@@ -39,13 +30,7 @@ export function DeviceCard({
   const canAlert = canSendAlertTo(device);
   const name = device.device_name ?? getDeviceTypeLabel(device.device_type);
 
-  // A greyed control with no reason reads as a bug, so an unreachable device
-  // says why on the button itself rather than leaving it blank and disabled.
-  // Guests are not a case here: a guest is alertable like anything else.
-  // "Not reachable" was accurate when the button needed a live heartbeat. It
-  // no longer is: the only device that cannot be alerted is one that answered
-  // from a different WiFi network, which is a statement about the group, not
-  // about whether the phone is awake.
+  // A disabled button says why; a greyed control with no reason reads as a bug.
   const alertLabel = canAlert ? 'Send alert' : 'Device is on another network';
 
   return (
