@@ -314,6 +314,7 @@ class TestSendAlert:
             push_token="office-token",
             wifi_mac=OTHER_MAC,
             network_name="Office",
+            new_network=True,
         )
         client.put(
             f"/devices/{home['device_id']}/heartbeat",

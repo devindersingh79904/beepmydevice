@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, ForeignKey, String, UniqueConstraint, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, String, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -42,6 +42,12 @@ class WiFiNetwork(Base):
         index=True,
     )
     network_name: Mapped[str | None] = mapped_column(String(255))
+    # True when registration made it for a user with no network (D10); False when
+    # the user chose "Use this WiFi as my network". Redeeming an invite removes
+    # an automatic network that is left with nobody in it, never a chosen one.
+    auto_created: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
     mac_address: Mapped[str] = mapped_column(String(255), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

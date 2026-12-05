@@ -6,6 +6,7 @@ import {createNativeStackNavigator} from '@react-navigation/native-stack';
 import {DashboardScreen} from '@screens/AppStack/DashboardScreen';
 import {DeviceDetailScreen} from '@screens/AppStack/DeviceDetailScreen';
 import {InviteScreen} from '@screens/AppStack/InviteScreen';
+import {MembersScreen} from '@screens/AppStack/MembersScreen';
 import {JoinNetworkScreen} from '@screens/AuthStack/JoinNetworkScreen';
 import {NotificationSettingsScreen} from '@screens/AppStack/NotificationSettingsScreen';
 import {PrivacyPolicyScreen} from '@screens/AppStack/PrivacyPolicyScreen';
@@ -21,6 +22,7 @@ export type AppStackParamList = {
   PrivacyPolicy: undefined;
   Invite: undefined;
   JoinNetwork: undefined;
+  Members: undefined;
 };
 
 const Stack = createNativeStackNavigator<AppStackParamList>();
@@ -41,6 +43,7 @@ export function AppNavigator(): React.JSX.Element {
       <Stack.Screen name="PrivacyPolicy" component={PrivacyPolicyScreen} />
       <Stack.Screen name="Invite" component={InviteScreen} />
       <Stack.Screen name="JoinNetwork" component={JoinNetworkScreen} />
+      <Stack.Screen name="Members" component={MembersScreen} />
     </Stack.Navigator>
   );
 }

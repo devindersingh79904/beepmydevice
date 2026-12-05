@@ -71,7 +71,12 @@ export const API_ROUTES = {
   ALERT_LOGS_FOR_DEVICE: (id: string): string => `/alerts/logs/device/${id}`,
   NETWORK_INVITES: '/networks/invites',
   NETWORK_INVITE_DETAIL: (id: string): string => `/networks/invites/${id}`,
-  NETWORK_JOIN: '/networks/join',
+  NETWORK_MEMBERS: '/networks/members',
+  NETWORK_MEMBER_DETAIL: (userId: string): string =>
+    `/networks/members/${userId}`,
+  NETWORK_MEMBERSHIPS: '/networks/memberships',
+  NETWORK_MEMBERSHIP_DETAIL: (wifiId: string): string =>
+    `/networks/memberships/${wifiId}`,
   WS_STATUS: '/ws/status',
 } as const;
 

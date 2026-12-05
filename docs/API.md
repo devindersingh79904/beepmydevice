@@ -203,6 +203,11 @@ in the body, so a client cannot ask to be an owner.
 `invite_code` (optional) redeems an admin's invite: required for a guest with
 no device token, optional for a signed-in user joining someone else's network.
 
+`new_network` (optional, default `false`) is "Use this WiFi as my network": a
+signed-in user's device moves to a network of the user's own on this BSSID,
+created if needed. It is the only way to a further network (decision D10). A
+guest's is ignored. `invite_code` wins if both are sent.
+
 **With a user token — owned device**
 
 ```json
@@ -226,12 +231,18 @@ two accounts on the same router have two separate networks.
   `device_token` as the Bearer token and keeps its row; nothing else (not
   `install_id`) finds a guest row. A guest whose row was removed needs a new
   invite.
-- **Signed-in user:** joins, in order, a network they administer that has this
-  BSSID, a network they were admitted to by invite that has it, the network
-  their device is already in if this BSSID has the same SSID (another band or
-  mesh node, at most 16 BSSIDs per network), or else a new network of their own
-  on this BSSID. With an `invite_code` they become a member of the invite's
-  network and the device is placed there.
+- **Signed-in user — a phone stays in the network it belongs to** (decision
+  D10). A device that already has a row keeps its network; this BSSID is added
+  to it only if it reports the same SSID (another band or mesh node, at most 16
+  BSSIDs per network). From anywhere else it stays put and reads `UNKNOWN`. A
+  device with no row joins a network the user was invited into that has this
+  BSSID, else one they administer that has it, else the user's home network
+  (their newest membership, else the network the dashboard shows), as
+  `UNKNOWN` unless the SSID matches. Only a user who neither administers nor
+  belongs to any network gets one created automatically. With an
+  `invite_code` the user becomes a member (see `POST /networks/join`) and the
+  device is placed in the invite's network; with `new_network` it moves to the
+  user's own network on this BSSID.
 - `status` is `ONLINE` when `wifi_mac` is one of the network's BSSIDs, else
   `UNKNOWN` (e.g. an invite redeemed away from home).
 
@@ -427,8 +438,9 @@ Errors: `DEVICE_001` not found · `AUTH_004` device on another network.
 
 Invites are how anyone joins a network they do not administer. A code is
 10 symbols shown as `ABCDE-FGHJK`, single-use, valid for 30 minutes, and stored
-only as a keyed hash; at most 10 are open per network. All four endpoints need a
-user token; a guest device token gets `AUTH_003`.
+only as a keyed hash; at most 10 are open per network. The admin can list and
+remove members, and a member can leave. Every endpoint here needs a user
+token; a guest device token gets `AUTH_003`.
 
 ### POST /networks/invites
 
@@ -460,11 +472,45 @@ network the caller administers (404).
 { "code": "ABCDE-FGHJK" }
 ```
 
-Redeems an invite as the signed-in user, who becomes a member: their devices
-then join that network when they register on one of its BSSIDs. Returns
-`{wifi_id, network_name}`. Case, spaces and dashes in the code are ignored.
-Errors: `INVITE_001` unknown, expired, revoked or used (403,
-`field: "invite_code"`).
+Redeems an invite as the signed-in user, who becomes a member. This is what
+the web dashboard's Join does, since the web has no phone of its own. The
+user's devices in networks registration made for them automatically move into
+the joined network now (reading `UNKNOWN` until they heartbeat from one of its
+BSSIDs), and each such network left with no devices and no members is deleted.
+A network the user created with `new_network` is left alone. Membership then
+persists: re-registration keeps the devices there, and any new phone the user
+signs in to joins it. Returns `{wifi_id, network_name}`. Case, spaces and dashes
+in the code are ignored. Errors: `INVITE_001` unknown, expired, revoked or used
+(403, `field: "invite_code"`).
+
+### GET /networks/members
+
+The members of the caller's network (the one `GET /devices/list` shows), oldest
+first. Empty when the caller administers none.
+
+```json
+[{ "user_id": "uuid", "email": "kid@example.com", "joined_at": "…", "device_count": 2 }]
+```
+
+### DELETE /networks/members/{user_id}
+
+Removes a member from the caller's network, with all their devices on it. They
+need a new invite to come back. Returns `{"devices_removed": 2}`. Errors:
+`NETWORK_001` that user is not a member of the caller's network (404; also what
+a member or another network's admin gets).
+
+### GET /networks/memberships
+
+The networks the caller was invited into, newest first, as
+`{wifi_id, network_name, joined_at}`.
+
+### DELETE /networks/memberships/{wifi_id}
+
+Leaves a network the caller was invited into; their devices on it are removed.
+The app then registers the phone again, which puts it in the user's next home
+network or, if they have none, a new one of their own. Returns
+`{"devices_removed": 1}`. Errors: `NETWORK_001` the caller is not a member of
+that network (404; an admin cannot leave their own network).
 
 ---
 
@@ -512,6 +558,7 @@ user.
 | `INVITE_003` | No network to invite to | Banner |
 | `INVITE_004` | Too many open invites | Banner |
 | `INVITE_005` | Invite not found | Banner |
+| `NETWORK_001` | Not a member of this network | Banner |
 | `VAL_001` | Missing required field | Highlight field |
 | `VAL_002` | Invalid field format | Highlight field |
 | `VAL_003` | Invalid email format | Highlight field |

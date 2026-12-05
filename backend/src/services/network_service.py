@@ -1,9 +1,13 @@
-"""Which network a BSSID means for a given account, and who may join it.
+"""Which network a BSSID means for a given account (decisions D1 and D10).
 
 A BSSID alone never admits anyone: it is broadcast in every beacon and listed
 in public wardriving databases. It is resolved only within the networks the
-caller administers or was invited into; otherwise the caller gets a network of
-their own on it, which contains nobody else.
+caller administers or was invited into.
+
+A phone stays in the network it belongs to. A network is created automatically
+only for a user who neither administers nor belongs to any; anywhere else the
+phone stays home and reads UNKNOWN. A further network of one's own is made only
+on an explicit request.
 """
 
 import uuid
@@ -45,6 +49,11 @@ def network_has_bssid(db: Session, wifi_id: uuid.UUID, mac_address: str) -> bool
         )
     ).first()
     return found is not None
+
+
+def is_member(db: Session, wifi_id: uuid.UUID, user_id: uuid.UUID) -> bool:
+    """True when an invite admitted this user to the network."""
+    return db.get(NetworkMember, (wifi_id, user_id)) is not None
 
 
 def admin_network_for_bssid(
@@ -92,32 +101,49 @@ class NetworkService:
         network_name: str | None,
         current: WiFiNetwork | None,
     ) -> WiFiNetwork:
-        """Pick the network a signed-in user's device joins from this BSSID.
+        """Pick the network a signed-in user's device belongs to.
 
-        In order: one they administer, one they were invited into, the network
-        their device is already in if this is another radio of it (same SSID),
-        and finally a new network of their own.
+        A device that already has a network keeps it, adopting this BSSID only
+        if it is another radio of that network (same SSID). A new device joins
+        the network this BSSID is in among the user's own, else the user's home
+        network; only a user with no network at all gets one created.
         """
-        network = admin_network_for_bssid(self._db, user_id, mac_address)
+        if current is not None and self.may_join(user_id, current.wifi_id):
+            self.adopt_bssid(current, mac_address, network_name)
+            return current
+        network = member_network_for_bssid(self._db, user_id, mac_address)
         if network is None:
-            network = member_network_for_bssid(self._db, user_id, mac_address)
+            network = admin_network_for_bssid(self._db, user_id, mac_address)
         if network is not None:
             return network
-        if current is not None and self.may_join(user_id, current.wifi_id):
-            if self.adopt_bssid(current, mac_address, network_name):
-                return current
-        return self.create_network(user_id, mac_address, network_name)
+        home = self.home_network(user_id)
+        if home is None:
+            return self.create_network(user_id, mac_address, network_name)
+        self.adopt_bssid(home, mac_address, network_name)
+        return home
+
+    def home_network(self, user_id: uuid.UUID) -> WiFiNetwork | None:
+        """The network a user belongs to: their newest membership, else the one they run.
+
+        Membership comes first, so an invite always outranks a network the
+        user happened to be given before they were invited.
+        """
+        wifi_id = self._db.execute(
+            select(NetworkMember.wifi_id)
+            .where(NetworkMember.user_id == user_id)
+            .order_by(NetworkMember.created_at.desc(), NetworkMember.wifi_id)
+            .limit(1)
+        ).scalar_one_or_none()
+        if wifi_id is None:
+            wifi_id = current_network_id(self._db, user_id)
+        return self._db.get(WiFiNetwork, wifi_id) if wifi_id is not None else None
 
     def may_join(self, user_id: uuid.UUID, wifi_id: uuid.UUID) -> bool:
         """True when this user administers the network or is a member of it."""
         admin = self._db.execute(
             select(WiFiNetwork.user_id).where(WiFiNetwork.wifi_id == wifi_id)
         ).scalar_one_or_none()
-        return admin == user_id or self.is_member(user_id, wifi_id)
-
-    def is_member(self, user_id: uuid.UUID, wifi_id: uuid.UUID) -> bool:
-        """True when an invite admitted this user to the network."""
-        return self._db.get(NetworkMember, (wifi_id, user_id)) is not None
+        return admin == user_id or is_member(self._db, wifi_id, user_id)
 
     def adopt_bssid(self, network: WiFiNetwork, mac_address: str, network_name: str | None) -> bool:
         """Add a further radio of this network, recognised by its SSID.
@@ -141,12 +167,20 @@ class NetworkService:
         return added
 
     def create_network(
-        self, user_id: uuid.UUID, mac_address: str, network_name: str | None
+        self,
+        user_id: uuid.UUID,
+        mac_address: str,
+        network_name: str | None,
+        auto_created: bool = True,
     ) -> WiFiNetwork:
-        """Create this user's network on a BSSID, or return the one a racing request made.
+        """Create this user's network on a BSSID, or return the one they already have there.
 
         ``ON CONFLICT DO NOTHING`` then a re-select, so two first registrations
         at once end in one network rather than an IntegrityError.
+
+        Args:
+            auto_created: False when the user asked for it ("Use this WiFi as
+                my network"), which keeps it when an invite is redeemed.
         """
         normalized = normalize_mac_address(mac_address)
         self._db.flush()
@@ -157,6 +191,7 @@ class NetworkService:
                 user_id=user_id,
                 mac_address=normalized,
                 network_name=normalize_ssid(network_name),
+                auto_created=auto_created,
                 # Wall-clock, not transaction start: creation order decides
                 # current_network_id, so two networks must never tie.
                 created_at=func.clock_timestamp(),
@@ -169,27 +204,9 @@ class NetworkService:
         network = admin_network_for_bssid(self._db, user_id, normalized)
         if network is None:  # pragma: no cover - only a concurrent delete gets here
             raise LookupError(f"Network for {normalized} vanished while being created")
+        # Asking for a network one already has makes it a chosen one.
+        network.auto_created = network.auto_created and auto_created
         return network
-
-    def add_member(self, wifi_id: uuid.UUID, user_id: uuid.UUID) -> None:
-        """Admit a user to a network; idempotent, and safe against a racing redeem."""
-        self._db.flush()
-        self._db.execute(
-            insert(NetworkMember)
-            .values(wifi_id=wifi_id, user_id=user_id)
-            .on_conflict_do_nothing(index_elements=["wifi_id", "user_id"])
-        )
-        logger.info(f"User {user_id} admitted to network {wifi_id}")
-
-    def remove_member(self, wifi_id: uuid.UUID, user_id: uuid.UUID) -> bool:
-        """Revoke a membership. Returns False if there was none."""
-        member = self._db.get(NetworkMember, (wifi_id, user_id))
-        if member is None:
-            return False
-        self._db.delete(member)
-        self._db.flush()
-        logger.info(f"User {user_id} removed from network {wifi_id}")
-        return True
 
     def _claim_first_bssid(self, wifi_id: uuid.UUID, user_id: uuid.UUID, mac_address: str) -> None:
         """Record a new network's first BSSID, or drop the network if a race lost it."""

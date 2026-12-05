@@ -45,6 +45,7 @@ export const ERROR_PREFIX = {
   ALERT: 'ALERT_',
   VALIDATION: 'VAL_',
   INVITE: 'INVITE_',
+  NETWORK: 'NETWORK_',
 } as const;
 
 /** Invite failures. Must match the INVITE_* codes in `backend/src/utils/constants.py`. */
@@ -54,6 +55,11 @@ export const INVITE_ERROR_CODES = {
   NO_NETWORK: 'INVITE_003',
   TOO_MANY: 'INVITE_004',
   NOT_FOUND: 'INVITE_005',
+} as const;
+
+/** Membership failures. Must match the NETWORK_* codes in `backend/src/utils/constants.py`. */
+export const NETWORK_ERROR_CODES = {
+  MEMBER_NOT_FOUND: 'NETWORK_001',
 } as const;
 
 /**

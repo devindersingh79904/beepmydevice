@@ -16,7 +16,10 @@ const logger = getLogger('use-device-registration');
 /** Distinct from both a user ID and null, which means signed out. */
 const UNSET_USER = Symbol('unset-user');
 
-/** What came of entering an invite code. Failures from the API are thrown as ApiError[]. */
+/**
+ * What came of entering an invite code or claiming this WiFi. Failures from
+ * the API are thrown as ApiError[].
+ */
 export type JoinResult =
   | {kind: 'joined'; networkName: string | null; isHome: boolean}
   | {kind: 'no-wifi'};
@@ -29,7 +32,14 @@ export interface UseDeviceRegistrationResult {
   needsInvite: boolean;
   /** Register this phone with an admin's invite code. */
   joinWithCode: (code: string) => Promise<JoinResult>;
+  /** "Use this WiFi as my network": move this phone to a network of its own here. */
+  claimThisWifi: () => Promise<JoinResult>;
+  /** Forget this phone's row and register afresh, e.g. after leaving a network. */
+  reregister: () => Promise<void>;
 }
+
+/** Extra fields for a registration that moves the phone on purpose. */
+type MoveRequest = Pick<DeviceRegisterRequest, 'invite_code' | 'new_network'>;
 
 function isInviteRequired(error: unknown): boolean {
   return (
@@ -111,8 +121,9 @@ export function useDeviceRegistration(
     }
   }, [pushToken]);
 
-  const joinWithCode = useCallback(
-    async (code: string): Promise<JoinResult> => {
+  /** Register with a request to move this phone, and report where it now is. */
+  const registerMoving = useCallback(
+    async (move: MoveRequest): Promise<JoinResult> => {
       const wifiMac = await deviceService.getWifiMacAddress();
       if (wifiMac === null) {
         setNeedsLocationPermission(true);
@@ -122,7 +133,7 @@ export function useDeviceRegistration(
       try {
         const result = await deviceService.registerDevice({
           ...(await buildPayload(wifiMac, pushToken)),
-          invite_code: code.trim(),
+          ...move,
         });
         setDeviceId(result.device_id);
         setNeedsInvite(false);
@@ -138,6 +149,24 @@ export function useDeviceRegistration(
     },
     [pushToken],
   );
+
+  const joinWithCode = useCallback(
+    (code: string): Promise<JoinResult> =>
+      registerMoving({invite_code: code.trim()}),
+    [registerMoving],
+  );
+
+  const claimThisWifi = useCallback(
+    (): Promise<JoinResult> => registerMoving({new_network: true}),
+    [registerMoving],
+  );
+
+  const reregister = useCallback(async (): Promise<void> => {
+    setDeviceId(null);
+    registeredMac.current = null;
+    await removeItem(STORAGE_KEYS.DEVICE_ID);
+    await register();
+  }, [register]);
 
   useEffect(() => {
     if (!isPushReady || !isAuthReady) {
@@ -223,5 +252,12 @@ export function useDeviceRegistration(
     };
   }, [deviceId]);
 
-  return {deviceId, needsLocationPermission, needsInvite, joinWithCode};
+  return {
+    deviceId,
+    needsLocationPermission,
+    needsInvite,
+    joinWithCode,
+    claimThisWifi,
+    reregister,
+  };
 }

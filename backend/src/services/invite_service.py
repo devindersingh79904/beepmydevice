@@ -18,7 +18,8 @@ from sqlalchemy.sql.elements import ColumnElement
 from src.config import settings
 from src.models.network_invite import NetworkInvite
 from src.models.wifi_network import WiFiNetwork
-from src.services.network_service import NetworkService, current_network_id
+from src.services.membership_service import MembershipService
+from src.services.network_service import current_network_id
 from src.utils.constants import (
     INVITE_CODE_ALPHABET,
     INVITE_CODE_GROUP_SIZE,
@@ -89,10 +90,10 @@ def _open_invite() -> ColumnElement[bool]:
 class InviteService:
     """Issues, lists, revokes and redeems network invites."""
 
-    def __init__(self, db: Session, networks: NetworkService) -> None:
+    def __init__(self, db: Session, members: MembershipService) -> None:
         """Store the injected session and the membership service."""
         self._db = db
-        self._networks = networks
+        self._members = members
 
     def create_invite(self, admin_user_id: uuid.UUID) -> tuple[NetworkInvite, str, WiFiNetwork]:
         """Issue a code for the caller's current network.
@@ -171,12 +172,13 @@ class InviteService:
     def join_as_user(self, user_id: uuid.UUID, code: str) -> WiFiNetwork:
         """Redeem a code as a signed-in user, who becomes a member of its network.
 
+        Their phones move in with them; see ``MembershipService.join``.
+
         Raises:
             InvalidInviteError: If the code cannot be redeemed.
         """
         network = self.redeem(code)
-        if network.user_id != user_id:
-            self._networks.add_member(network.wifi_id, user_id)
+        self._members.join(user_id, network)
         return network
 
     def _current_network(self, admin_user_id: uuid.UUID) -> WiFiNetwork:

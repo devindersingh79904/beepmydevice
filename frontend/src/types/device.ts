@@ -32,6 +32,8 @@ export interface DeviceRegisterRequest {
   install_id?: string;
   /** Needed to join a network this phone has no row in, and always for a new guest. */
   invite_code?: string;
+  /** "Use this WiFi as my network": the only way to a network other than the phone's own. */
+  new_network?: boolean;
 }
 
 /**

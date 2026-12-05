@@ -1,4 +1,4 @@
-"""Request and response contracts for network invite endpoints."""
+"""Request and response contracts for the /networks endpoints: invites and members."""
 
 import uuid
 from datetime import datetime
@@ -36,3 +36,25 @@ class JoinNetworkResponse(BaseModel):
 
     wifi_id: uuid.UUID
     network_name: str | None
+
+
+class MemberResponse(BaseModel):
+    """A member of the admin's network, as GET /networks/members lists them."""
+
+    model_config = {"from_attributes": True}
+
+    user_id: uuid.UUID
+    email: str
+    joined_at: datetime
+    # Their devices on this network; removing the member removes these too.
+    device_count: int
+
+
+class MembershipResponse(BaseModel):
+    """A network the caller was invited into, as GET /networks/memberships lists them."""
+
+    model_config = {"from_attributes": True}
+
+    wifi_id: uuid.UUID
+    network_name: str | None
+    joined_at: datetime

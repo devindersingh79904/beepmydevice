@@ -110,3 +110,18 @@ export interface JoinedNetwork {
   wifi_id: string;
   network_name: string | null;
 }
+
+/** A member of the caller's network; removing them removes their devices. */
+export interface Member {
+  user_id: string;
+  email: string;
+  joined_at: string;
+  device_count: number;
+}
+
+/** A network the caller was invited into. */
+export interface Membership {
+  wifi_id: string;
+  network_name: string | null;
+  joined_at: string;
+}

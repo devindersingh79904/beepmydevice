@@ -8,8 +8,9 @@ import type {FormEvent, ReactElement} from 'react';
 
 
 import {PolicyDates, PolicySections} from '@/components/PolicyDocument';
-import {INVITE_STRINGS} from '@/constants/strings';
+import {INVITE_STRINGS, MEMBER_STRINGS} from '@/constants/strings';
 import {InvitesSection} from '@/pages/InvitesSection';
+import {MembersSection} from '@/pages/MembersSection';
 import {
   Button,
   ErrorBanner,
@@ -34,6 +35,7 @@ type Section =
   | 'notifications'
   | 'guests'
   | 'invites'
+  | 'members'
   | 'network'
   | 'about'
   | 'privacy';
@@ -44,6 +46,7 @@ const SECTIONS: {id: Section; label: string}[] = [
   {id: 'notifications', label: 'Notifications'},
   {id: 'guests', label: 'Manage guests'},
   {id: 'invites', label: INVITE_STRINGS.NAV_LABEL},
+  {id: 'members', label: MEMBER_STRINGS.NAV_LABEL},
   {id: 'network', label: 'WiFi networks'},
   {id: 'about', label: 'About'},
   {id: 'privacy', label: 'Privacy'},
@@ -74,6 +77,7 @@ export function SettingsPage(): ReactElement {
         {section === 'notifications' && <NotificationsSection />}
         {section === 'guests' && <GuestsSection />}
         {section === 'invites' && <InvitesSection />}
+        {section === 'members' && <MembersSection />}
         {section === 'network' && <NetworkSection />}
         {section === 'about' && <AboutSection onOpenPrivacy={() => setSection('privacy')} />}
         {section === 'privacy' && <PrivacySection />}

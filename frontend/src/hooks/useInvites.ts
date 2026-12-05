@@ -2,11 +2,10 @@
 
 import {useCallback, useEffect, useState} from 'react';
 
-import {isApiErrorArray} from '@services/api';
 import * as networkService from '@services/network';
 import type {Invite, InviteCreated} from '@/types/network';
 
-import {useErrors} from './useErrors';
+import {useReportApiErrors} from './useErrors';
 
 export interface UseInvitesResult {
   invites: Invite[];
@@ -19,23 +18,8 @@ export interface UseInvitesResult {
   revoke: (inviteId: string) => Promise<void>;
 }
 
-/** Shows API failures in the banner; anything else is a bug and rethrown. */
-function useReport(): (error: unknown) => void {
-  const {showErrors} = useErrors();
-  return useCallback(
-    (error: unknown): void => {
-      if (isApiErrorArray(error)) {
-        showErrors(error);
-        return;
-      }
-      throw error;
-    },
-    [showErrors],
-  );
-}
-
 export function useInvites(): UseInvitesResult {
-  const report = useReport();
+  const report = useReportApiErrors();
   const [invites, setInvites] = useState<Invite[]>([]);
   const [latest, setLatest] = useState<InviteCreated | null>(null);
   const [isLoading, setLoading] = useState(false);

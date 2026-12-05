@@ -24,6 +24,10 @@ export const API_ROUTES = {
   NETWORK_INVITES: '/networks/invites',
   NETWORK_INVITE_DETAIL: (id: string): string => `/networks/invites/${id}`,
   NETWORK_JOIN: '/networks/join',
+  NETWORK_MEMBERS: '/networks/members',
+  NETWORK_MEMBER_DETAIL: (userId: string): string => `/networks/members/${userId}`,
+  NETWORK_MEMBERSHIPS: '/networks/memberships',
+  NETWORK_MEMBERSHIP_DETAIL: (wifiId: string): string => `/networks/memberships/${wifiId}`,
 } as const;
 
 /** Symbols in an invite code, separators excluded. Must match INVITE_CODE_LENGTH on the backend. */

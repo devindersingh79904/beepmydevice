@@ -13,6 +13,8 @@ export type IconName =
   | 'battery'
   | 'lock'
   | 'user-plus'
+  | 'users'
+  | 'home'
   | 'bell'
   | 'volume-2'
   | 'vibrate'

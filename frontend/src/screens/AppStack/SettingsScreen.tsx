@@ -18,11 +18,12 @@ import {
   Toast,
   Toggle,
 } from '@components/index';
-import {INVITE_STRINGS} from '@/constants/strings';
+import {INVITE_STRINGS, MEMBER_STRINGS} from '@/constants/strings';
 import {useAuth} from '@hooks/useAuth';
 import {useDevices} from '@hooks/useDevices';
-import {useErrors} from '@hooks/useErrors';
+import {useErrors, useReportApiErrors} from '@hooks/useErrors';
 import {usePreferences} from '@hooks/usePreferences';
+import {useRegistration} from '@hooks/useRegistration';
 import {useToast} from '@hooks/useToast';
 import type {AppStackParamList} from '@/navigation/AppNavigator';
 import {borderWidth, colors, spacing, typography} from '@styles/theme';
@@ -60,12 +61,55 @@ function GuestRow({
   );
 }
 
+interface ClaimThisWifi {
+  isOpen: boolean;
+  open: () => void;
+  close: () => void;
+  confirm: () => void;
+}
+
+/** "Use this WiFi as my network", behind a confirmation (D10). */
+function useClaimThisWifi(
+  showToast: ReturnType<typeof useToast>['showToast'],
+): ClaimThisWifi {
+  const {claimThisWifi} = useRegistration();
+  const {refresh} = useDevices();
+  const report = useReportApiErrors();
+  const [isOpen, setOpen] = useState(false);
+
+  const claim = async (): Promise<void> => {
+    setOpen(false);
+    try {
+      const outcome = await claimThisWifi();
+      if (outcome.kind === 'no-wifi') {
+        showToast('error', MEMBER_STRINGS.CLAIM_NO_WIFI);
+        return;
+      }
+      const name = outcome.networkName ?? INVITE_STRINGS.MY_NETWORK_FALLBACK;
+      showToast('success', MEMBER_STRINGS.claimed(name));
+      await refresh();
+    } catch (error) {
+      report(error);
+    }
+  };
+
+  return {
+    isOpen,
+    open: (): void => setOpen(true),
+    close: (): void => setOpen(false),
+    confirm: (): void => {
+      claim().catch(() => undefined);
+    },
+  };
+}
+
 export function SettingsScreen(): React.JSX.Element {
   const navigation = useNavigation<Navigation>();
   const {user, logout} = useAuth();
   const {devices, removeDevice} = useDevices();
   const {errors, clearErrors} = useErrors();
   const {toast, showToast, dismissToast} = useToast();
+  const claimWifi = useClaimThisWifi(showToast);
 
   const {preferences, setPreference} = usePreferences();
   const [isLogoutOpen, setLogoutOpen] = useState(false);
@@ -124,6 +168,18 @@ export function SettingsScreen(): React.JSX.Element {
             subLabel={INVITE_STRINGS.SETTINGS_JOIN_SUB}
             icon="wifi"
             onPress={() => navigation.navigate('JoinNetwork')}
+          />
+          <SettingsRow
+            label={MEMBER_STRINGS.SETTINGS_MEMBERS}
+            subLabel={MEMBER_STRINGS.SETTINGS_MEMBERS_SUB}
+            icon="users"
+            onPress={() => navigation.navigate('Members')}
+          />
+          <SettingsRow
+            label={MEMBER_STRINGS.SETTINGS_CLAIM}
+            subLabel={MEMBER_STRINGS.SETTINGS_CLAIM_SUB}
+            icon="home"
+            onPress={claimWifi.open}
           />
           <SettingsRow
             label="Manage guests"
@@ -232,6 +288,14 @@ export function SettingsScreen(): React.JSX.Element {
         confirmLabel="Log out"
         onConfirm={logout}
         onCancel={() => setLogoutOpen(false)}
+      />
+      <ConfirmDialog
+        visible={claimWifi.isOpen}
+        title={MEMBER_STRINGS.CLAIM_TITLE}
+        message={MEMBER_STRINGS.CLAIM_MESSAGE}
+        confirmLabel={MEMBER_STRINGS.CLAIM_CONFIRM}
+        onConfirm={claimWifi.confirm}
+        onCancel={claimWifi.close}
       />
     </Screen>
   );

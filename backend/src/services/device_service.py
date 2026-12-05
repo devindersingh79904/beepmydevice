@@ -14,6 +14,7 @@ from src.models.device import Device
 from src.models.wifi_network import WiFiNetwork
 from src.services.auth_service import TokenExpiredError, TokenInvalidError
 from src.services.invite_service import InviteRequiredError, InviteService
+from src.services.membership_service import MembershipService
 from src.services.network_service import NetworkService, current_network_id, network_has_bssid
 from src.utils.constants import (
     GUEST_TOKEN_EXPIRE_DAYS,
@@ -64,7 +65,8 @@ class DeviceService:
         """Store the injected request-scoped session."""
         self._db = db
         self._networks = NetworkService(db)
-        self._invites = InviteService(db, self._networks)
+        self._members = MembershipService(db)
+        self._invites = InviteService(db, self._members)
 
     # -- registration -------------------------------------------------------
 
@@ -77,14 +79,14 @@ class DeviceService:
         """Register a device, or update and place the row it already has.
 
         A guest needs an invite, or its own device token for a row that still
-        exists. A signed-in user joins only a network they administer or were
-        invited into; otherwise they get one of their own on this BSSID.
+        exists. A signed-in user's device stays in the network it belongs to
+        (D10): only an invite, or ``new_network``, moves it to another.
 
         Args:
             user_id: Owner of the device, or None to register a guest.
             device_info: Keys device_name, device_type, push_token, wifi_mac
                 and optionally device_os_version, install_id, network_name,
-                invite_code.
+                invite_code, new_network.
             guest_device_id: From a presented device token; the only thing that
                 lets a guest keep its row.
 
@@ -144,13 +146,19 @@ class DeviceService:
         """Resolve a signed-in user's row and network."""
         existing = self._find_owned(user_id, device_info)
         invite_code = device_info.get("invite_code")
+        network_name = device_info.get("network_name")
         if invite_code:
             return existing, self._invites.join_as_user(user_id, invite_code)
+        if device_info.get("new_network"):
+            # "Use this WiFi as my network": the only way to a further network.
+            network = self._networks.create_network(
+                user_id, mac_address, network_name, auto_created=False
+            )
+            return existing, network
         current = existing.wifi_network if existing is not None else None
-        network = self._networks.resolve_for_user(
-            user_id, mac_address, device_info.get("network_name"), current
+        return existing, self._networks.resolve_for_user(
+            user_id, mac_address, network_name, current
         )
-        return existing, network
 
     def _find_owned(self, user_id: uuid.UUID, device_info: dict[str, Any]) -> Device | None:
         """Return this user's row for this phone: by install id, else by push token.
@@ -361,17 +369,10 @@ class DeviceService:
         """
         device = self.get_device(device_id)
         network = device.wifi_network
-        doomed = [device]
         owner = device.user_id
         if owner is not None and owner != network.user_id:
-            self._networks.remove_member(network.wifi_id, owner)
-            doomed = list(
-                self._db.execute(
-                    select(Device).where(Device.wifi_id == network.wifi_id, Device.user_id == owner)
-                ).scalars()
-            )
-        for row in doomed:
-            self._db.delete(row)
+            return self._members.expel(network.wifi_id, owner)
+        self._db.delete(device)
         self._db.flush()
-        logger.info(f"Removed {len(doomed)} device(s) from network {network.wifi_id}")
-        return len(doomed)
+        logger.info(f"Removed device {device_id} from network {network.wifi_id}")
+        return 1

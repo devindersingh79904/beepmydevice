@@ -13,7 +13,9 @@ from src.database import Base
 class NetworkMember(Base):
     """A signed-in user whose devices may join a network they do not administer.
 
-    Only an invite creates a row; removing a member's device deletes it.
+    Only an invite creates a row. The admin removing the member, the member
+    leaving, or the admin removing one of the member's devices deletes it,
+    together with the member's devices on that network.
     """
 
     __tablename__ = "network_members"

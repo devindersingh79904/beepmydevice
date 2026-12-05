@@ -46,3 +46,37 @@ export const INVITE_STRINGS = {
   LOGIN_PROMPT: 'Have an invite code? ',
   LOGIN_LINK: 'Join as a guest',
 } as const;
+
+export const MEMBER_STRINGS = {
+  TITLE: 'Network members',
+  INTRO:
+    'People join your network with an invite code. Removing someone takes their phones off it, and they need a new code to come back.',
+  MEMBERS_SECTION: 'MEMBERS OF YOUR NETWORK',
+  NO_MEMBERS: 'No members yet',
+  deviceCount: (count: number): string =>
+    count === 1 ? '1 device' : `${count} devices`,
+  REMOVE_BUTTON: 'Remove',
+  removeTitle: (email: string): string => `Remove ${email}?`,
+  REMOVE_MESSAGE:
+    'Their phones stop ringing for this network. They need a new invite code to rejoin.',
+  REMOVED: 'Member removed',
+  JOINED_SECTION: 'NETWORKS YOU JOINED',
+  NO_JOINED: "You haven't joined anyone else's network",
+  joinedOn: (date: string): string => `Joined ${date}`,
+  LEAVE_BUTTON: 'Leave',
+  leaveTitle: (network: string): string => `Leave ${network}?`,
+  LEAVE_MESSAGE:
+    "Your phones stop ringing for that network. You'll need a new invite code to rejoin.",
+  LEFT: 'You left the network',
+
+  SETTINGS_MEMBERS: 'Network members',
+  SETTINGS_MEMBERS_SUB: 'See who joined, remove someone, or leave a network',
+  SETTINGS_CLAIM: 'Use this WiFi as my network',
+  SETTINGS_CLAIM_SUB: 'Start a separate network of your own here',
+  CLAIM_TITLE: 'Use this WiFi as your network?',
+  CLAIM_MESSAGE:
+    'This phone leaves the network it is in now and starts one of your own on this WiFi. Only people you invite can join it.',
+  CLAIM_CONFIRM: 'Use this WiFi',
+  claimed: (network: string): string => `This phone is now on ${network}`,
+  CLAIM_NO_WIFI: 'Connect to WiFi and allow location access, then try again.',
+} as const;

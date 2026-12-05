@@ -1,4 +1,4 @@
-/** Network invites. Must match `backend/src/schemas/network.py`. */
+/** Network invites and members. Must match `backend/src/schemas/network.py`. */
 
 /** An open invite as its admin sees it in the list; the code is never resent. */
 export interface Invite {
@@ -13,11 +13,17 @@ export interface InviteCreated extends Invite {
   network_name: string | null;
 }
 
-export interface JoinNetworkRequest {
-  code: string;
+/** A member of the admin's network; removing them removes their devices. */
+export interface Member {
+  user_id: string;
+  email: string;
+  joined_at: string;
+  device_count: number;
 }
 
-export interface JoinNetworkResponse {
+/** A network the signed-in user was invited into. */
+export interface Membership {
   wifi_id: string;
   network_name: string | null;
+  joined_at: string;
 }

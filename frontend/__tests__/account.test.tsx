@@ -1,9 +1,17 @@
 import React from 'react';
-import {act, fireEvent, render, renderHook, screen, waitFor} from '@testing-library/react-native';
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from '@testing-library/react-native';
 
 import {AuthProvider} from '../src/context/AuthContext';
 import {DeviceProvider} from '../src/context/DeviceContext';
 import {ErrorProvider} from '../src/context/ErrorContext';
+import {RegistrationContext} from '../src/context/RegistrationContext';
 import {useAlerts} from '../src/hooks/useAlerts';
 import {useDeviceAlertHistory} from '../src/hooks/useDeviceAlertHistory';
 import {usePreferences} from '../src/hooks/usePreferences';
@@ -47,11 +55,23 @@ const ALL_ON = {
   alert_on_silent: false,
 };
 
+const registration = {
+  needsInvite: false,
+  needsLocationPermission: false,
+  joinWithCode: jest.fn(),
+  claimThisWifi: jest.fn(),
+  reregister: jest.fn(),
+};
+
 function Providers({children}: {children: React.ReactNode}): React.JSX.Element {
   return (
     <ErrorProvider>
       <AuthProvider>
-        <DeviceProvider>{children}</DeviceProvider>
+        <DeviceProvider>
+          <RegistrationContext.Provider value={registration}>
+            {children}
+          </RegistrationContext.Provider>
+        </DeviceProvider>
       </AuthProvider>
     </ErrorProvider>
   );
@@ -225,7 +245,10 @@ describe('ProfileScreen change password', () => {
       </Providers>,
     );
 
-    fireEvent.changeText(screen.getByLabelText('Current password'), 'OldPass123');
+    fireEvent.changeText(
+      screen.getByLabelText('Current password'),
+      'OldPass123',
+    );
     fireEvent.changeText(screen.getByLabelText('New password'), 'NewPass1234');
     fireEvent.changeText(
       screen.getByLabelText('Confirm new password'),
@@ -248,7 +271,10 @@ describe('ProfileScreen change password', () => {
       </Providers>,
     );
 
-    fireEvent.changeText(screen.getByLabelText('Current password'), 'OldPass123');
+    fireEvent.changeText(
+      screen.getByLabelText('Current password'),
+      'OldPass123',
+    );
     fireEvent.changeText(screen.getByLabelText('New password'), 'NewPass1234');
     fireEvent.changeText(
       screen.getByLabelText('Confirm new password'),
@@ -289,7 +315,10 @@ describe('ForgotPasswordScreen', () => {
       </Providers>,
     );
 
-    fireEvent.changeText(screen.getByTestId('forgot-email'), 'ghost@example.com');
+    fireEvent.changeText(
+      screen.getByTestId('forgot-email'),
+      'ghost@example.com',
+    );
     await act(async () => {
       fireEvent.press(screen.getByRole('button', {name: 'Send reset link'}));
     });

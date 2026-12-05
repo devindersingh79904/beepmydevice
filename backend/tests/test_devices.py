@@ -103,13 +103,13 @@ class TestDeviceRegistration:
         assert _bssid_networks(db, VALID_MAC) == {wifi_id}
         assert db.execute(select(func.count()).select_from(WiFiNetwork)).scalar_one() == 1
 
-    def test_a_different_ssid_is_a_different_network(
+    def test_a_different_ssid_leaves_the_device_home_as_unknown(
         self, client: TestClient, auth_headers: dict[str, str], db: Session
     ) -> None:
-        """Not adopted as an alias; the row moves to a new network."""
+        """BE-023 (D10): not adopted as an alias, and no network is made for it."""
         first = register_device(client, auth_headers, install_id="android-id-1")
         home = db.get(Device, uuid.UUID(first["device_id"])).wifi_id
-        register_device(
+        away = register_device(
             client,
             auth_headers,
             install_id="android-id-1",
@@ -117,10 +117,30 @@ class TestDeviceRegistration:
             network_name="Office",
         )
 
-        assert home not in _bssid_networks(db, OTHER_MAC)
+        assert away["status"] == DeviceStatus.UNKNOWN.value
+        assert _bssid_networks(db, OTHER_MAC) == set()
+        assert db.get(Device, uuid.UUID(first["device_id"])).wifi_id == home
+
+    def test_new_network_moves_the_device_to_a_network_of_its_own(
+        self, client: TestClient, auth_headers: dict[str, str], db: Session
+    ) -> None:
+        """D10: "Use this WiFi as my network" is the only way to a further network."""
+        first = register_device(client, auth_headers, install_id="android-id-1")
+        home = db.get(Device, uuid.UUID(first["device_id"])).wifi_id
+        moved = register_device(
+            client,
+            auth_headers,
+            install_id="android-id-1",
+            wifi_mac=OTHER_MAC,
+            network_name="Office",
+            new_network=True,
+        )
+
         network = db.execute(
             select(WiFiNetwork).where(WiFiNetwork.mac_address == OTHER_MAC)
         ).scalar_one()
+        assert moved["status"] == DeviceStatus.ONLINE.value
+        assert network.wifi_id != home and network.auto_created is False
         assert db.get(Device, uuid.UUID(first["device_id"])).wifi_id == network.wifi_id
 
     def test_a_missing_ssid_is_never_adopted(

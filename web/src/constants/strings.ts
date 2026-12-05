@@ -23,7 +23,34 @@ export const INVITE_STRINGS = {
   JOIN_HEADING: 'Join another network',
   JOIN_BUTTON: 'Join network',
   NETWORK_FALLBACK: 'the network',
+  JOIN_NOTE:
+    'Joining makes your account a member of that network. Your phones move into it, apart from any on a network you set up yourself, and any phone you sign in to later joins it too. Its owner can beep them and remove you; only the owner sends alerts.',
   joined: (network: string): string =>
-    `You joined ${network}. Your phones join it the next time they register on its WiFi; its owner can alert them, and remove them.`,
+    `You are now a member of ${network}. Your phones ring when its owner beeps them, wherever they are; they show as away until they are on its WiFi.`,
   NAV_LABEL: 'Invites',
+} as const;
+
+export const MEMBER_STRINGS = {
+  NAV_LABEL: 'Members',
+  SECTION_TITLE: 'Network members',
+  INTRO:
+    'People join your network with an invite code. Removing someone takes their phones off it, and they need a new code to come back.',
+  MEMBERS_HEADING: 'Members of your network',
+  NO_MEMBERS: 'No members yet.',
+  deviceCount: (count: number): string => (count === 1 ? '1 device' : `${count} devices`),
+  REMOVE_BUTTON: 'Remove',
+  REMOVING: 'Removing…',
+  removeTitle: (email: string): string => `Remove ${email}?`,
+  REMOVE_MESSAGE:
+    'Their phones stop ringing for this network and leave your device list. They need a new invite code to rejoin.',
+  JOINED_HEADING: 'Networks you joined',
+  NO_JOINED: "You haven't joined anyone else's network.",
+  joinedOn: (date: string): string => `Joined ${date}`,
+  LEAVE_BUTTON: 'Leave',
+  LEAVING: 'Leaving…',
+  leaveTitle: (network: string): string => `Leave ${network}?`,
+  LEAVE_MESSAGE:
+    "Your phones there are taken off it and stop ringing for it. You'll need a new invite code to rejoin.",
+  CANCEL: 'Cancel',
+  NETWORK_FALLBACK: 'that network',
 } as const;

@@ -363,6 +363,7 @@ class TestDeviceAlertHistory:
             push_token="m",
             wifi_mac=OTHER_MAC,
             network_name="Office",
+            new_network=True,
         )
 
         response = client.get(f"/alerts/logs/device/{moved['device_id']}", headers=member)

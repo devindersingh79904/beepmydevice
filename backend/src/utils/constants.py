@@ -69,6 +69,10 @@ MSG_INVITE_CREATED: Final[str] = "Invite created"
 MSG_INVITES_RETRIEVED: Final[str] = "Invites retrieved"
 MSG_INVITE_REVOKED: Final[str] = "Invite revoked"
 MSG_NETWORK_JOINED: Final[str] = "Joined network"
+MSG_MEMBERS_RETRIEVED: Final[str] = "Members retrieved"
+MSG_MEMBER_REMOVED: Final[str] = "Member removed"
+MSG_MEMBERSHIPS_RETRIEVED: Final[str] = "Memberships retrieved"
+MSG_NETWORK_LEFT: Final[str] = "Left network"
 
 # ---------------------------------------------------------------------------
 # Push notifications
@@ -168,6 +172,9 @@ class ErrorCode(str, Enum):
     TOO_MANY_INVITES = "INVITE_004"
     INVITE_NOT_FOUND = "INVITE_005"
 
+    # Network membership
+    MEMBER_NOT_FOUND = "NETWORK_001"
+
     # Alert
     DIFFERENT_WIFI_NETWORKS = "ALERT_001"
     NO_TARGET_DEVICES = "ALERT_002"
@@ -202,6 +209,7 @@ ERROR_MESSAGES: Final[dict[ErrorCode, str]] = {
     ErrorCode.NO_NETWORK_TO_INVITE: "You do not administer a WiFi network yet",
     ErrorCode.TOO_MANY_INVITES: "Too many open invites. Revoke one or wait for it to expire.",
     ErrorCode.INVITE_NOT_FOUND: "Invite not found",
+    ErrorCode.MEMBER_NOT_FOUND: "Not a member of this network",
     ErrorCode.DIFFERENT_WIFI_NETWORKS: "All devices must be on the same WiFi network",
     ErrorCode.NO_TARGET_DEVICES: "No devices available to alert",
     ErrorCode.PERMISSION_DENIED: "You do not have permission to alert this device",

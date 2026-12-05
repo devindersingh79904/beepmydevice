@@ -37,6 +37,10 @@ class DeviceRegisterRequest(BaseModel):
     install_id: str | None = Field(default=None, max_length=255)
     # Required of a guest without a device token; lets anyone join another's network.
     invite_code: str | None = Field(default=None, max_length=INVITE_CODE_INPUT_MAX_LENGTH)
+    # "Use this WiFi as my network": make (or keep) a network of the caller's own
+    # on this BSSID and move the device into it. Signed-in users only; a guest's
+    # is ignored, since a guest owns nothing.
+    new_network: bool = False
 
     _check_mac = field_validator("wifi_mac")(_validate_mac)
 

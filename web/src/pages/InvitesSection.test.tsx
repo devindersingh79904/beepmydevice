@@ -83,6 +83,13 @@ describe('InvitesSection', () => {
     expect(screen.getByText(/Enter the 10-character code/)).toBeInTheDocument();
   });
 
+  it('says that web Join admits the account and moves its phones', () => {
+    render(<InvitesSection />);
+
+    expect(screen.getByText(/makes your account a member/)).toBeInTheDocument();
+    expect(screen.getByText(/Your phones move into it/)).toBeInTheDocument();
+  });
+
   it('joins a network with a code', async () => {
     post.mockResolvedValue({wifi_id: 'wifi-1', network_name: 'Friends-WiFi'});
     render(<InvitesSection />);
@@ -93,7 +100,7 @@ describe('InvitesSection', () => {
     });
 
     expect(post).toHaveBeenCalledWith(API_ROUTES.NETWORK_JOIN, {code: 'abcde-fghjk'});
-    expect(screen.getByRole('status')).toHaveTextContent('You joined Friends-WiFi');
+    expect(screen.getByRole('status')).toHaveTextContent('You are now a member of Friends-WiFi');
   });
 
   it('puts an invalid-code error under the field', async () => {

@@ -4,7 +4,9 @@ import threading
 import uuid
 from datetime import datetime, timedelta, timezone
 
+import pytest
 from fastapi.testclient import TestClient
+from jose import jwt
 from sqlalchemy import delete, func, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
@@ -16,6 +18,7 @@ from src.models.network_member import NetworkMember
 from src.models.user import User
 from src.models.wifi_network import WiFiNetwork
 from src.services.invite_service import normalize_invite_code
+from src.services.membership_service import MemberNotFoundError, MembershipService
 from src.services.network_service import NetworkService
 from src.utils.constants import (
     INVITE_CODE_LENGTH,
@@ -326,6 +329,7 @@ class TestNetworkResolution:
             install_id="b",
             wifi_mac=OTHER_MAC,
             network_name="Office",
+            new_network=True,
         )
         client.put(
             f"/devices/{home['device_id']}/heartbeat",
@@ -439,3 +443,299 @@ class TestNetworkResolution:
         assert _content(response)["status"] == DeviceStatus.UNKNOWN.value
         db.expire_all()
         assert db.get(Device, uuid.UUID(device["device_id"])).wifi_id == before
+
+
+def _user_id(headers: dict[str, str]) -> str:
+    """The user ID these headers authenticate as."""
+    token = headers["Authorization"].removeprefix("Bearer ")
+    subject: str = jwt.get_unverified_claims(token)["sub"]
+    return subject
+
+
+def _networks_of(db: Session, headers: dict[str, str]) -> int:
+    """How many networks the caller administers."""
+    user_id = uuid.UUID(_user_id(headers))
+    return int(
+        db.execute(
+            select(func.count()).select_from(WiFiNetwork).where(WiFiNetwork.user_id == user_id)
+        ).scalar_one()
+    )
+
+
+def _status_of(client: TestClient, headers: dict[str, str], name: str) -> str:
+    """The listed status of the device with this name on the caller's list."""
+    listed = _content(client.get("/devices/list", headers=headers))
+    return next(d["status"] for d in listed if d["device_name"] == name)  # type: ignore[union-attr]
+
+
+class TestMembershipResolution:
+    """D10: a phone stays in the network it belongs to (BE-023, BE-024)."""
+
+    def test_a_member_who_signed_in_first_stays_joined_after_relaunch(
+        self, client: TestClient, auth_headers: dict[str, str], db: Session
+    ) -> None:
+        """BE-024: sign in, then redeem, then relaunch: still in the admin's network."""
+        register_device(client, auth_headers, device_name="Admin phone")
+        member = register_user(client)
+        register_device(client, member, device_name="Member phone", install_id="m")
+
+        register_device(
+            client,
+            member,
+            device_name="Member phone",
+            install_id="m",
+            invite_code=create_invite(client, auth_headers),
+        )
+        register_device(client, member, device_name="Member phone", install_id="m")
+
+        assert _names(client, auth_headers) == {"Admin phone", "Member phone"}
+        assert _networks_of(db, member) == 0
+
+    def test_joining_on_the_web_moves_the_phone_in(
+        self, client: TestClient, auth_headers: dict[str, str], db: Session
+    ) -> None:
+        """BE-024 via POST /networks/join: the phone moves now and stays on re-register."""
+        register_device(client, auth_headers, device_name="Admin phone")
+        member = register_user(client)
+        register_device(client, member, device_name="Member phone", install_id="m")
+
+        client.post(
+            "/networks/join", json={"code": create_invite(client, auth_headers)}, headers=member
+        )
+        joined = _names(client, auth_headers)
+        register_device(client, member, device_name="Member phone", install_id="m")
+
+        assert joined == {"Admin phone", "Member phone"}
+        assert _names(client, auth_headers) == joined
+        assert _networks_of(db, member) == 0
+
+    def test_joining_keeps_an_automatic_network_that_still_has_guests(
+        self, client: TestClient, auth_headers: dict[str, str], db: Session
+    ) -> None:
+        register_device(client, auth_headers, device_name="Admin phone")
+        member = register_user(client)
+        register_device(client, member, device_name="Member phone", install_id="m")
+        register_guest(client, member, device_name="Their guest")
+
+        client.post(
+            "/networks/join", json={"code": create_invite(client, auth_headers)}, headers=member
+        )
+
+        assert _names(client, auth_headers) == {"Admin phone", "Member phone"}
+        assert _names(client, member) == {"Their guest"}
+        assert _networks_of(db, member) == 1
+
+    def test_joining_keeps_a_network_the_user_chose(
+        self, client: TestClient, auth_headers: dict[str, str], db: Session
+    ) -> None:
+        register_device(client, auth_headers, device_name="Admin phone")
+        member = register_user(client)
+        register_device(
+            client,
+            member,
+            device_name="Cabin tablet",
+            install_id="t",
+            wifi_mac=OTHER_MAC,
+            network_name="Cabin",
+            new_network=True,
+        )
+
+        client.post(
+            "/networks/join", json={"code": create_invite(client, auth_headers)}, headers=member
+        )
+
+        assert _names(client, member) == {"Cabin tablet"}
+        assert _networks_of(db, member) == 1
+
+    def test_a_member_at_a_cafe_stays_listed_as_unknown(
+        self, client: TestClient, auth_headers: dict[str, str], db: Session
+    ) -> None:
+        """BE-023: a re-register from a foreign BSSID never takes the phone out of the list."""
+        register_device(client, auth_headers, device_name="Admin phone")
+        member = register_user(client)
+        register_device(
+            client,
+            member,
+            device_name="Member phone",
+            install_id="m",
+            invite_code=create_invite(client, auth_headers),
+        )
+
+        register_device(
+            client,
+            member,
+            device_name="Member phone",
+            install_id="m",
+            wifi_mac=OTHER_MAC,
+            network_name="Cafe",
+        )
+
+        assert _status_of(client, auth_headers, "Member phone") == DeviceStatus.UNKNOWN.value
+        assert _networks_of(db, member) == 0
+
+    def test_the_admins_phone_at_a_cafe_stays_listed_as_unknown(
+        self, client: TestClient, auth_headers: dict[str, str], db: Session
+    ) -> None:
+        """BE-023 as reproduced: the admin's list was empty after one café register."""
+        register_device(client, auth_headers, device_name="Admin phone", install_id="a")
+
+        register_device(
+            client,
+            auth_headers,
+            device_name="Admin phone",
+            install_id="a",
+            wifi_mac=OTHER_MAC,
+            network_name="Cafe",
+        )
+
+        assert _status_of(client, auth_headers, "Admin phone") == DeviceStatus.UNKNOWN.value
+        assert _networks_of(db, auth_headers) == 1
+
+    def test_a_members_new_phone_joins_their_network_from_anywhere(
+        self, client: TestClient, auth_headers: dict[str, str], db: Session
+    ) -> None:
+        """A user who belongs to a network never gets an automatic one of their own."""
+        register_device(client, auth_headers, device_name="Admin phone")
+        member = register_user(client)
+        client.post(
+            "/networks/join", json={"code": create_invite(client, auth_headers)}, headers=member
+        )
+
+        tablet = register_device(
+            client, member, device_name="Tablet", wifi_mac=OTHER_MAC, network_name="Cafe"
+        )
+
+        assert tablet["status"] == DeviceStatus.UNKNOWN.value
+        assert "Tablet" in _names(client, auth_headers)
+        assert _networks_of(db, member) == 0
+
+
+def _admin_with_member(client: TestClient, admin: dict[str, str]) -> dict[str, str]:
+    """Set up an admin's network with one member who has one phone; return the member."""
+    register_device(client, admin, device_name="Admin phone")
+    member = register_user(client)
+    register_device(
+        client,
+        member,
+        device_name="Member phone",
+        install_id="m",
+        invite_code=create_invite(client, admin),
+    )
+    return member
+
+
+class TestMembers:
+    """FEAT-002: the admin lists and removes members; a member can leave."""
+
+    def test_the_admin_lists_members_with_their_device_counts(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        member = _admin_with_member(client, auth_headers)
+
+        response = client.get("/networks/members", headers=auth_headers)
+
+        content = _content(response)
+        assert response.status_code == 200
+        assert [(m["user_id"], m["device_count"]) for m in content] == [  # type: ignore[union-attr]
+            (_user_id(member), 1)
+        ]
+        assert content[0]["email"].endswith("@example.com")  # type: ignore[index]
+
+    def test_a_member_sees_no_members_of_a_network_they_do_not_run(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        member = _admin_with_member(client, auth_headers)
+
+        assert _content(client.get("/networks/members", headers=member)) == []
+
+    def test_removing_a_member_takes_their_devices_and_membership(
+        self, client: TestClient, auth_headers: dict[str, str], db: Session
+    ) -> None:
+        member = _admin_with_member(client, auth_headers)
+
+        response = client.delete(f"/networks/members/{_user_id(member)}", headers=auth_headers)
+        register_device(client, member, device_name="Member phone", install_id="m")
+
+        assert response.status_code == 200
+        assert _content(response) == {"devices_removed": 1}
+        assert _names(client, auth_headers) == {"Admin phone"}
+        assert db.execute(select(func.count()).select_from(NetworkMember)).scalar_one() == 0
+
+    def test_a_member_with_no_device_can_be_removed(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        register_device(client, auth_headers)
+        member = register_user(client)
+        client.post(
+            "/networks/join", json={"code": create_invite(client, auth_headers)}, headers=member
+        )
+
+        response = client.delete(f"/networks/members/{_user_id(member)}", headers=auth_headers)
+
+        assert _content(response) == {"devices_removed": 0}
+        assert _content(client.get("/networks/members", headers=auth_headers)) == []
+
+    def test_a_member_cannot_remove_anyone(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        member = _admin_with_member(client, auth_headers)
+
+        response = client.delete(f"/networks/members/{_user_id(auth_headers)}", headers=member)
+
+        assert response.status_code == 404
+        assert _codes(response) == [ErrorCode.MEMBER_NOT_FOUND.value]
+
+    def test_another_admin_cannot_remove_this_networks_member(
+        self, client: TestClient, auth_headers: dict[str, str], db: Session
+    ) -> None:
+        member = _admin_with_member(client, auth_headers)
+        stranger = register_user(client)
+        register_device(client, stranger, wifi_mac=OTHER_MAC, network_name="Elsewhere")
+        stranger_id, member_id = uuid.UUID(_user_id(stranger)), uuid.UUID(_user_id(member))
+
+        # Checked through the service first: an error response rolls the test
+        # session back, which would hide whether anything was removed.
+        with pytest.raises(MemberNotFoundError):
+            MembershipService(db).remove_member(stranger_id, member_id)
+        assert "Member phone" in _names(client, auth_headers)
+        response = client.delete(f"/networks/members/{member_id}", headers=stranger)
+
+        assert response.status_code == 404
+        assert _codes(response) == [ErrorCode.MEMBER_NOT_FOUND.value]
+
+    def test_a_member_lists_the_networks_they_joined(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        member = _admin_with_member(client, auth_headers)
+
+        content = _content(client.get("/networks/memberships", headers=member))
+
+        assert [m["network_name"] for m in content] == ["Home-WiFi"]  # type: ignore[union-attr]
+        assert _content(client.get("/networks/memberships", headers=auth_headers)) == []
+
+    def test_a_member_leaves_and_their_phone_goes_with_them(
+        self, client: TestClient, auth_headers: dict[str, str], db: Session
+    ) -> None:
+        member = _admin_with_member(client, auth_headers)
+        wifi_id = _content(client.get("/networks/memberships", headers=member))[0]["wifi_id"]  # type: ignore[index]
+
+        response = client.delete(f"/networks/memberships/{wifi_id}", headers=member)
+        again = register_device(client, member, device_name="Member phone", install_id="m")
+
+        assert response.status_code == 200
+        assert _content(response) == {"devices_removed": 1}
+        assert _names(client, auth_headers) == {"Admin phone"}
+        # Belonging nowhere now, the phone gets a network of its own again.
+        assert again["status"] == DeviceStatus.ONLINE.value
+        assert _networks_of(db, member) == 1
+
+    def test_leaving_a_network_one_does_not_belong_to_is_404(
+        self, client: TestClient, auth_headers: dict[str, str], db: Session
+    ) -> None:
+        register_device(client, auth_headers)
+        own = db.execute(select(WiFiNetwork.wifi_id)).scalar_one()
+
+        response = client.delete(f"/networks/memberships/{own}", headers=auth_headers)
+
+        assert response.status_code == 404
+        assert _codes(response) == [ErrorCode.MEMBER_NOT_FOUND.value]

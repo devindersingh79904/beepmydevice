@@ -1,6 +1,9 @@
-/** Network invites. Joining a network you do not administer takes one; a WiFi BSSID alone never does. */
+/**
+ * Network invites and members. Joining a network you do not administer takes
+ * an invite; a WiFi BSSID alone never does.
+ */
 
-import type {Invite, InviteCreated, JoinedNetwork} from '@/types/models';
+import type {Invite, InviteCreated, JoinedNetwork, Member, Membership} from '@/types/models';
 import {API_ROUTES} from '@/utils/constants';
 import {del, get, post} from '@/utils/api-client';
 
@@ -18,9 +21,33 @@ export async function revokeInvite(inviteId: string): Promise<void> {
   await del<Record<string, never>>(API_ROUTES.NETWORK_INVITE_DETAIL(inviteId));
 }
 
-/** Redeem a code as the signed-in user; their phones then join that network. */
+/**
+ * Redeem a code as the signed-in user, who becomes a member. Their phones in
+ * the network the app made for them move in now; any phone they sign in to
+ * later joins it too.
+ */
 export async function joinNetwork(code: string): Promise<JoinedNetwork> {
   return post<JoinedNetwork>(API_ROUTES.NETWORK_JOIN, {code: code.trim()});
+}
+
+/** Members of the caller's network; empty when they administer none. */
+export async function listMembers(): Promise<Member[]> {
+  return get<Member[]>(API_ROUTES.NETWORK_MEMBERS);
+}
+
+/** Remove a member, and their devices, from the caller's network. */
+export async function removeMember(userId: string): Promise<void> {
+  await del<Record<string, unknown>>(API_ROUTES.NETWORK_MEMBER_DETAIL(userId));
+}
+
+/** Networks the caller was invited into, newest first. */
+export async function listMemberships(): Promise<Membership[]> {
+  return get<Membership[]>(API_ROUTES.NETWORK_MEMBERSHIPS);
+}
+
+/** Leave a network; the caller's devices there are removed with them. */
+export async function leaveNetwork(wifiId: string): Promise<void> {
+  await del<Record<string, unknown>>(API_ROUTES.NETWORK_MEMBERSHIP_DETAIL(wifiId));
 }
 
 /** Letters and digits only, uppercased, as the server compares codes. */

@@ -1,11 +1,9 @@
-/** Network invite API calls. Joining a network you do not administer needs one. */
+/**
+ * Network invite and member API calls. Joining a network you do not
+ * administer needs an invite; this phone redeems one by registering with it.
+ */
 
-import type {
-  Invite,
-  InviteCreated,
-  JoinNetworkRequest,
-  JoinNetworkResponse,
-} from '@/types/network';
+import type {Invite, InviteCreated, Member, Membership} from '@/types/network';
 import {API_ROUTES} from '@utils/constants';
 
 import {get, post, remove} from './api';
@@ -26,10 +24,22 @@ export async function revokeInvite(inviteId: string): Promise<void> {
   await remove(API_ROUTES.NETWORK_INVITE_DETAIL(inviteId));
 }
 
-/** Redeem a code as the signed-in user; their devices then join that network. */
-export async function joinNetwork(code: string): Promise<JoinNetworkResponse> {
-  return post<JoinNetworkRequest, JoinNetworkResponse>(
-    API_ROUTES.NETWORK_JOIN,
-    {code: code.trim()},
-  );
+/** Members of the caller's network; empty when they administer none. */
+export async function listMembers(): Promise<Member[]> {
+  return get<Member[]>(API_ROUTES.NETWORK_MEMBERS);
+}
+
+/** Remove a member, and their devices, from the caller's network. */
+export async function removeMember(userId: string): Promise<void> {
+  await remove(API_ROUTES.NETWORK_MEMBER_DETAIL(userId));
+}
+
+/** Networks the signed-in user was invited into, newest first. */
+export async function listMemberships(): Promise<Membership[]> {
+  return get<Membership[]>(API_ROUTES.NETWORK_MEMBERSHIPS);
+}
+
+/** Leave a network; the user's devices there are removed with them. */
+export async function leaveNetwork(wifiId: string): Promise<void> {
+  await remove(API_ROUTES.NETWORK_MEMBERSHIP_DETAIL(wifiId));
 }

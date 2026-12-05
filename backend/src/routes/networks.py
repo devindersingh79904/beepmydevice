@@ -1,7 +1,8 @@
-"""Network invite endpoints: /networks/*.
+"""Network endpoints: /networks/* -- invites and members.
 
 Joining a network you do not administer takes an invite from its admin; a
-reported BSSID alone never does.
+reported BSSID alone never does. The admin can list and remove members, and a
+member can leave (decision D10).
 """
 
 import uuid
@@ -17,6 +18,8 @@ from src.schemas.network import (
     InviteResponse,
     JoinNetworkRequest,
     JoinNetworkResponse,
+    MemberResponse,
+    MembershipResponse,
 )
 from src.services.invite_service import (
     InvalidInviteError,
@@ -25,13 +28,17 @@ from src.services.invite_service import (
     NoNetworkToInviteError,
     TooManyInvitesError,
 )
-from src.services.network_service import NetworkService
+from src.services.membership_service import MembershipService, MemberNotFoundError
 from src.utils.concurrency import run_blocking
 from src.utils.constants import (
     MSG_INVITE_CREATED,
     MSG_INVITE_REVOKED,
     MSG_INVITES_RETRIEVED,
+    MSG_MEMBER_REMOVED,
+    MSG_MEMBERS_RETRIEVED,
+    MSG_MEMBERSHIPS_RETRIEVED,
     MSG_NETWORK_JOINED,
+    MSG_NETWORK_LEFT,
     ErrorCode,
 )
 from src.utils.responses import single_error_response, success_response
@@ -54,7 +61,15 @@ def invite_error(code: ErrorCode, status_code: int) -> HTTPException:
 
 def _service(db: Session) -> InviteService:
     """Wire an InviteService to this request's session."""
-    return InviteService(db, NetworkService(db))
+    return InviteService(db, MembershipService(db))
+
+
+def _member_not_found() -> HTTPException:
+    """404 for removing or leaving a membership that does not exist."""
+    return HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail=single_error_response(ErrorCode.MEMBER_NOT_FOUND, status.HTTP_404_NOT_FOUND),
+    )
 
 
 @router.post("/invites", status_code=status.HTTP_201_CREATED)
@@ -131,3 +146,57 @@ async def join_network(
         ),
         message=MSG_NETWORK_JOINED,
     )
+
+
+@router.get("/members")
+async def list_members(
+    user_id: uuid.UUID = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """List the members of the caller's network; empty if they administer none."""
+    members = await run_blocking(MembershipService(db).list_members, user_id)
+    return success_response(
+        [MemberResponse.model_validate(member).model_dump(mode="json") for member in members],
+        message=MSG_MEMBERS_RETRIEVED,
+    )
+
+
+@router.delete("/members/{member_user_id}")
+async def remove_member(
+    member_user_id: uuid.UUID,
+    user_id: uuid.UUID = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Remove a member and their devices from the caller's network; rejoining takes an invite."""
+    try:
+        removed = await run_blocking(MembershipService(db).remove_member, user_id, member_user_id)
+    except MemberNotFoundError as exc:
+        raise _member_not_found() from exc
+    return success_response({"devices_removed": removed}, message=MSG_MEMBER_REMOVED)
+
+
+@router.get("/memberships")
+async def list_memberships(
+    user_id: uuid.UUID = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """List the networks the caller was invited into, newest first."""
+    memberships = await run_blocking(MembershipService(db).list_memberships, user_id)
+    return success_response(
+        [MembershipResponse.model_validate(item).model_dump(mode="json") for item in memberships],
+        message=MSG_MEMBERSHIPS_RETRIEVED,
+    )
+
+
+@router.delete("/memberships/{wifi_id}")
+async def leave_network(
+    wifi_id: uuid.UUID,
+    user_id: uuid.UUID = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Leave a network the caller was invited into; their devices there are removed."""
+    try:
+        removed = await run_blocking(MembershipService(db).leave, user_id, wifi_id)
+    except MemberNotFoundError as exc:
+        raise _member_not_found() from exc
+    return success_response({"devices_removed": removed}, message=MSG_NETWORK_LEFT)

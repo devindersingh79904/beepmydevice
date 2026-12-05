@@ -109,6 +109,7 @@ function JoinNetwork(): ReactElement {
   return (
     <form onSubmit={event => void submit(event)} noValidate>
       <h3>{T.JOIN_HEADING}</h3>
+      <p className="setting-note">{T.JOIN_NOTE}</p>
       <ErrorBanner errors={errors.banner} onDismiss={errors.clear} />
       <Field label={T.CODE_LABEL} htmlFor="join-code" error={fieldError}>
         <input

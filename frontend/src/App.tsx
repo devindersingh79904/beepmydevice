@@ -22,20 +22,33 @@ import {RootNavigator} from '@/navigation/RootNavigator';
 function DeviceSession(): React.JSX.Element {
   const {pushToken, isReady} = usePushNotifications();
   const {user, isLoading: isAuthLoading} = useAuth();
-  const {needsInvite, needsLocationPermission, joinWithCode} =
-    useDeviceRegistration(
-      pushToken,
-      isReady,
-      user?.user_id ?? null,
-      !isAuthLoading,
-    );
+  const {
+    needsInvite,
+    needsLocationPermission,
+    joinWithCode,
+    claimThisWifi,
+    reregister,
+  } = useDeviceRegistration(
+    pushToken,
+    isReady,
+    user?.user_id ?? null,
+    !isAuthLoading,
+  );
   const registration = useMemo(
     (): RegistrationContextValue => ({
       needsInvite,
       needsLocationPermission,
       joinWithCode,
+      claimThisWifi,
+      reregister,
     }),
-    [joinWithCode, needsInvite, needsLocationPermission],
+    [
+      claimThisWifi,
+      joinWithCode,
+      needsInvite,
+      needsLocationPermission,
+      reregister,
+    ],
   );
   return (
     <RegistrationContext.Provider value={registration}>

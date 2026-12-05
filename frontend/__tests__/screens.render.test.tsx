@@ -1,11 +1,17 @@
 /** Render checks for screens with no behaviour of their own; see screens.test.tsx. */
 
 import React from 'react';
-import {fireEvent, render, screen, waitFor} from '@testing-library/react-native';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react-native';
 
 import {AuthProvider} from '../src/context/AuthContext';
 import {DeviceProvider} from '../src/context/DeviceContext';
 import {ErrorProvider} from '../src/context/ErrorContext';
+import {RegistrationContext} from '../src/context/RegistrationContext';
 import {DashboardScreen} from '../src/screens/AppStack/DashboardScreen';
 import {DeviceDetailScreen} from '../src/screens/AppStack/DeviceDetailScreen';
 import {PrivacyPolicyScreen} from '../src/screens/AppStack/PrivacyPolicyScreen';
@@ -21,9 +27,10 @@ jest.mock('../src/services/alert');
 jest.mock('../src/services/websocket');
 jest.mock('../src/services/notification');
 
+const mockNavigate = jest.fn();
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({
-    navigate: jest.fn(),
+    navigate: mockNavigate,
     popTo: jest.fn(),
     goBack: jest.fn(),
   }),
@@ -55,11 +62,23 @@ function buildDevice(overrides: Partial<Device> = {}): Device {
   };
 }
 
+const registration = {
+  needsInvite: false,
+  needsLocationPermission: false,
+  joinWithCode: jest.fn(),
+  claimThisWifi: jest.fn(),
+  reregister: jest.fn(),
+};
+
 function Providers({children}: {children: React.ReactNode}): React.JSX.Element {
   return (
     <ErrorProvider>
       <AuthProvider>
-        <DeviceProvider>{children}</DeviceProvider>
+        <DeviceProvider>
+          <RegistrationContext.Provider value={registration}>
+            {children}
+          </RegistrationContext.Provider>
+        </DeviceProvider>
       </AuthProvider>
     </ErrorProvider>
   );
@@ -139,7 +158,10 @@ describe('RegisterScreen', () => {
     );
 
     fireEvent.changeText(screen.getByTestId('register-email'), 'a@b.com');
-    fireEvent.changeText(screen.getByTestId('register-password'), 'sup3rsecret');
+    fireEvent.changeText(
+      screen.getByTestId('register-password'),
+      'sup3rsecret',
+    );
     fireEvent.changeText(
       screen.getByTestId('register-confirmation'),
       'sup3rsecret',
@@ -286,6 +308,71 @@ describe('SettingsScreen', () => {
 
     expect(await screen.findByText('Visitor')).toBeTruthy();
     expect(screen.getByRole('button', {name: 'Remove'})).toBeTruthy();
+  });
+
+  it('claims this WiFi as a new network only after confirming', async () => {
+    registration.claimThisWifi.mockResolvedValue({
+      kind: 'joined',
+      networkName: 'Cabin',
+      isHome: true,
+    });
+    render(
+      <Providers>
+        <SettingsScreen />
+      </Providers>,
+    );
+
+    fireEvent.press(await screen.findByText('Use this WiFi as my network'));
+    expect(registration.claimThisWifi).not.toHaveBeenCalled();
+    expect(screen.getByText('Use this WiFi as your network?')).toBeTruthy();
+    fireEvent.press(screen.getByText('Use this WiFi'));
+
+    expect(await screen.findByText('This phone is now on Cabin')).toBeTruthy();
+    expect(registration.claimThisWifi).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks for WiFi when claiming without one', async () => {
+    registration.claimThisWifi.mockResolvedValue({kind: 'no-wifi'});
+    render(
+      <Providers>
+        <SettingsScreen />
+      </Providers>,
+    );
+
+    fireEvent.press(await screen.findByText('Use this WiFi as my network'));
+    fireEvent.press(screen.getByText('Use this WiFi'));
+
+    expect(await screen.findByText(/Connect to WiFi/)).toBeTruthy();
+  });
+
+  it('shows the server error when claiming fails', async () => {
+    registration.claimThisWifi.mockRejectedValue([
+      {code: 'SYS_001', message: 'An unexpected error occurred'},
+    ]);
+    render(
+      <Providers>
+        <SettingsScreen />
+      </Providers>,
+    );
+
+    fireEvent.press(await screen.findByText('Use this WiFi as my network'));
+    fireEvent.press(screen.getByText('Use this WiFi'));
+
+    expect(
+      (await screen.findAllByText(/An unexpected error occurred/)).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it('opens the members screen', async () => {
+    render(
+      <Providers>
+        <SettingsScreen />
+      </Providers>,
+    );
+
+    fireEvent.press(await screen.findByText('Network members'));
+
+    expect(mockNavigate).toHaveBeenCalledWith('Members');
   });
 });
 

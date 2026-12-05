@@ -1,5 +1,11 @@
 import React from 'react';
-import {act, render, renderHook, screen, waitFor} from '@testing-library/react-native';
+import {
+  act,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from '@testing-library/react-native';
 
 import {useDeviceRegistration} from '../src/hooks/useDeviceRegistration';
 import {usePushNotifications} from '../src/hooks/usePushNotifications';
@@ -46,9 +52,10 @@ const authService = require('../src/services/auth') as jest.Mocked<
 const deviceService = require('../src/services/device') as jest.Mocked<
   typeof import('../src/services/device')
 >;
-const notificationService = require('../src/services/notification') as jest.Mocked<
-  typeof import('../src/services/notification')
->;
+const notificationService =
+  require('../src/services/notification') as jest.Mocked<
+    typeof import('../src/services/notification')
+  >;
 const websocketService = require('../src/services/websocket') as jest.Mocked<
   typeof import('../src/services/websocket')
 >;
@@ -72,7 +79,9 @@ beforeEach(() => {
   });
   deviceService.detectDeviceType.mockReturnValue('android');
   deviceService.sendHeartbeat.mockResolvedValue(undefined);
-  notificationService.requestPermissionAndGetToken.mockResolvedValue('push-token');
+  notificationService.requestPermissionAndGetToken.mockResolvedValue(
+    'push-token',
+  );
   notificationService.onTokenRefresh.mockReturnValue(jest.fn());
   websocketService.onStatusUpdate.mockReturnValue(jest.fn());
   websocketService.onConnectionChange.mockReturnValue(jest.fn());
@@ -117,7 +126,9 @@ describe('useDeviceRegistration', () => {
   it('registers this device and starts heartbeating', async () => {
     jest.useFakeTimers();
 
-    const {result} = renderHook(() => useDeviceRegistration('push-token', true, 'user-1', true));
+    const {result} = renderHook(() =>
+      useDeviceRegistration('push-token', true, 'user-1', true),
+    );
 
     await waitFor(() => expect(result.current.deviceId).toBe('device-1'));
     expect(deviceService.registerDevice).toHaveBeenCalledWith(
@@ -140,7 +151,9 @@ describe('useDeviceRegistration', () => {
   it('re-registers when the WiFi underneath it changes', async () => {
     jest.useFakeTimers();
 
-    const {result} = renderHook(() => useDeviceRegistration('push-token', true, 'user-1', true));
+    const {result} = renderHook(() =>
+      useDeviceRegistration('push-token', true, 'user-1', true),
+    );
     await waitFor(() => expect(result.current.deviceId).toBe('device-1'));
     expect(deviceService.registerDevice).toHaveBeenCalledTimes(1);
 
@@ -171,7 +184,9 @@ describe('useDeviceRegistration', () => {
       {code: 'SYS_001', message: 'offline'},
     ]);
 
-    const {result} = renderHook(() => useDeviceRegistration('push-token', true, 'user-1', true));
+    const {result} = renderHook(() =>
+      useDeviceRegistration('push-token', true, 'user-1', true),
+    );
     await waitFor(() => expect(result.current.deviceId).toBe('device-1'));
     await waitFor(() =>
       expect(deviceService.registerDevice).toHaveBeenCalledTimes(1),
@@ -189,7 +204,9 @@ describe('useDeviceRegistration', () => {
   it('keeps heartbeating while the WiFi stays the same', async () => {
     jest.useFakeTimers();
 
-    const {result} = renderHook(() => useDeviceRegistration('push-token', true, 'user-1', true));
+    const {result} = renderHook(() =>
+      useDeviceRegistration('push-token', true, 'user-1', true),
+    );
     await waitFor(() => expect(result.current.deviceId).toBe('device-1'));
 
     await act(async () => {
@@ -208,7 +225,9 @@ describe('useDeviceRegistration', () => {
       {code: 'INVITE_002', message: 'needs an invite', field: 'invite_code'},
     ]);
 
-    const {result} = renderHook(() => useDeviceRegistration('push-token', true, null, true));
+    const {result} = renderHook(() =>
+      useDeviceRegistration('push-token', true, null, true),
+    );
 
     await waitFor(() => expect(result.current.needsInvite).toBe(true));
     expect(result.current.deviceId).toBeNull();
@@ -218,7 +237,9 @@ describe('useDeviceRegistration', () => {
     deviceService.registerDevice.mockRejectedValueOnce([
       {code: 'INVITE_002', message: 'needs an invite'},
     ]);
-    const {result} = renderHook(() => useDeviceRegistration('push-token', true, null, true));
+    const {result} = renderHook(() =>
+      useDeviceRegistration('push-token', true, null, true),
+    );
     await waitFor(() => expect(result.current.needsInvite).toBe(true));
     deviceService.registerDevice.mockResolvedValueOnce({
       device_id: 'guest-1',
@@ -236,13 +257,81 @@ describe('useDeviceRegistration', () => {
     expect(deviceService.registerDevice).toHaveBeenLastCalledWith(
       expect.objectContaining({invite_code: 'ABCDE-FGHJK'}),
     );
-    expect(outcome).toEqual({kind: 'joined', networkName: 'Friends-WiFi', isHome: true});
+    expect(outcome).toEqual({
+      kind: 'joined',
+      networkName: 'Friends-WiFi',
+      isHome: true,
+    });
     expect(result.current.needsInvite).toBe(false);
     expect(result.current.deviceId).toBe('guest-1');
   });
 
+  it('claims this WiFi as a network of its own on request', async () => {
+    const {result} = renderHook(() =>
+      useDeviceRegistration('push-token', true, 'user-1', true),
+    );
+    await waitFor(() => expect(result.current.deviceId).toBe('device-1'));
+    deviceService.registerDevice.mockResolvedValueOnce({
+      device_id: 'device-1',
+      is_guest: false,
+      device_token: null,
+      network_name: 'Cabin',
+      status: 'ONLINE',
+    });
+
+    let outcome: unknown;
+    await act(async () => {
+      outcome = await result.current.claimThisWifi();
+    });
+
+    expect(deviceService.registerDevice).toHaveBeenLastCalledWith(
+      expect.objectContaining({new_network: true}),
+    );
+    expect(deviceService.registerDevice).not.toHaveBeenLastCalledWith(
+      expect.objectContaining({invite_code: expect.anything()}),
+    );
+    expect(outcome).toEqual({
+      kind: 'joined',
+      networkName: 'Cabin',
+      isHome: true,
+    });
+  });
+
+  it('forgets its row and registers afresh after leaving a network', async () => {
+    const AsyncStorage =
+      require('@react-native-async-storage/async-storage').default;
+    const {result} = renderHook(() =>
+      useDeviceRegistration('push-token', true, 'user-1', true),
+    );
+    await waitFor(() => expect(result.current.deviceId).toBe('device-1'));
+    await AsyncStorage.setItem(
+      STORAGE_KEYS.DEVICE_ID,
+      JSON.stringify('device-1'),
+    );
+    deviceService.registerDevice.mockResolvedValueOnce({
+      device_id: 'device-2',
+      is_guest: false,
+      device_token: null,
+      network_name: 'Home-WiFi',
+      status: 'ONLINE',
+    });
+
+    await act(async () => {
+      await result.current.reregister();
+    });
+
+    expect(deviceService.registerDevice).toHaveBeenCalledTimes(2);
+    expect(deviceService.registerDevice).toHaveBeenLastCalledWith(
+      expect.not.objectContaining({new_network: true}),
+    );
+    expect(result.current.deviceId).toBe('device-2');
+    expect(await AsyncStorage.getItem(STORAGE_KEYS.DEVICE_ID)).toBeNull();
+  });
+
   it('reports no WiFi instead of joining when the BSSID is unreadable', async () => {
-    const {result} = renderHook(() => useDeviceRegistration('push-token', true, null, true));
+    const {result} = renderHook(() =>
+      useDeviceRegistration('push-token', true, null, true),
+    );
     await waitFor(() => expect(result.current.deviceId).toBe('device-1'));
     deviceService.getWifiMacAddress.mockResolvedValue(null);
 
@@ -257,7 +346,9 @@ describe('useDeviceRegistration', () => {
   it('asks for location permission when the BSSID cannot be read', async () => {
     deviceService.getWifiMacAddress.mockResolvedValue(null);
 
-    const {result} = renderHook(() => useDeviceRegistration('push-token', true, 'user-1', true));
+    const {result} = renderHook(() =>
+      useDeviceRegistration('push-token', true, 'user-1', true),
+    );
 
     await waitFor(() =>
       expect(result.current.needsLocationPermission).toBe(true),
@@ -277,7 +368,9 @@ describe('useDeviceRegistration', () => {
     );
 
     rerender({ready: true});
-    await waitFor(() => expect(deviceService.registerDevice).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(deviceService.registerDevice).toHaveBeenCalled(),
+    );
     expect(deviceService.registerDevice).toHaveBeenCalledTimes(1);
   });
 
@@ -288,7 +381,9 @@ describe('useDeviceRegistration', () => {
       {initialProps: {uid: null as string | null}},
     );
 
-    await waitFor(() => expect(deviceService.registerDevice).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(deviceService.registerDevice).toHaveBeenCalled(),
+    );
     expect(deviceService.registerDevice).toHaveBeenCalledTimes(1);
 
     rerender({uid: 'user-1'});
@@ -310,7 +405,9 @@ describe('useDeviceRegistration', () => {
         useDeviceRegistration('push-token', true, uid, true),
       {initialProps: {uid: null as string | null}},
     );
-    await waitFor(() => expect(deviceService.registerDevice).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(deviceService.registerDevice).toHaveBeenCalled(),
+    );
 
     rerender({uid: 'user-1'});
     await waitFor(() =>
@@ -329,12 +426,16 @@ describe('useDeviceRegistration', () => {
     const {rerender} = renderHook(
       ({uid}: {uid: string | null}) =>
         useDeviceRegistration('push-token', true, uid, true),
-      {initialProps: {uid: 'user-1' as string | null},
-    });
-    await waitFor(() => expect(deviceService.registerDevice).toHaveBeenCalled());
+      {initialProps: {uid: 'user-1' as string | null}},
+    );
+    await waitFor(() =>
+      expect(deviceService.registerDevice).toHaveBeenCalled(),
+    );
 
     rerender({uid: null});
-    await waitFor(() => expect(deviceService.registerDevice).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(deviceService.registerDevice).toHaveBeenCalled(),
+    );
     expect(deviceService.removeDevice).not.toHaveBeenCalled();
   });
 
@@ -355,16 +456,23 @@ describe('useDeviceRegistration', () => {
 
     // Session restores: auth becomes ready and the user appears together.
     rerender({uid: 'user-1', ready: true});
-    await waitFor(() => expect(deviceService.registerDevice).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(deviceService.registerDevice).toHaveBeenCalled(),
+    );
     expect(deviceService.removeDevice).not.toHaveBeenCalled();
   });
 
   it('reuses the device ID a previous launch stored', async () => {
     const AsyncStorage =
       require('@react-native-async-storage/async-storage').default;
-    await AsyncStorage.setItem(STORAGE_KEYS.DEVICE_ID, JSON.stringify('old-id'));
+    await AsyncStorage.setItem(
+      STORAGE_KEYS.DEVICE_ID,
+      JSON.stringify('old-id'),
+    );
 
-    const {result} = renderHook(() => useDeviceRegistration(null, true, 'user-1', true));
+    const {result} = renderHook(() =>
+      useDeviceRegistration(null, true, 'user-1', true),
+    );
 
     await waitFor(() => expect(result.current.deviceId).toBeTruthy());
   });

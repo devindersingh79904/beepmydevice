@@ -50,6 +50,7 @@ export const ERROR_PREFIX = {
   ALERT: 'ALERT_',
   VALIDATION: 'VAL_',
   INVITE: 'INVITE_',
+  NETWORK: 'NETWORK_',
 } as const;
 
 /**
