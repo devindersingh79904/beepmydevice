@@ -44,7 +44,7 @@ export function usePushNotifications(): UsePushNotificationsResult {
     requestPermission().catch(error =>
       logger.error('Could not set up push notifications', error),
     );
-    return () => notificationService.stopListening();
+    return (): void => notificationService.stopListening();
   }, [requestPermission]);
 
   // A stale token fails silently: alerts just stop arriving.

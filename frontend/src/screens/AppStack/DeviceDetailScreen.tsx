@@ -132,7 +132,7 @@ export function DeviceDetailScreen(): React.JSX.Element {
 
   if (device === undefined) {
     return (
-      <Screen edges={['top']}>
+      <Screen>
         <ScreenHeader title="Device" onBack={navigation.goBack} />
         <Text style={styles.missing}>
           This device is no longer on the network.
@@ -157,7 +157,7 @@ export function DeviceDetailScreen(): React.JSX.Element {
   };
 
   return (
-    <Screen edges={['top']}>
+    <Screen>
       <ScreenHeader title={name} onBack={navigation.goBack} />
       <View style={styles.body}>
         <ErrorAlert errors={errors} onDismiss={clearErrors} />

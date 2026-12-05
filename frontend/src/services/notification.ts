@@ -1,8 +1,16 @@
 /** Push notification setup and the foreground alert reaction. */
 
 import {PermissionsAndroid, Platform, Vibration} from 'react-native';
-import messaging from '@react-native-firebase/messaging';
-import type {FirebaseMessagingTypes} from '@react-native-firebase/messaging';
+import {
+  AuthorizationStatus,
+  getMessaging,
+  getToken,
+  onMessage,
+  onTokenRefresh as onFcmTokenRefresh,
+  requestPermission,
+  setBackgroundMessageHandler,
+} from '@react-native-firebase/messaging';
+import type {RemoteMessage} from '@react-native-firebase/messaging';
 import Sound from 'react-native-sound';
 
 import {
@@ -18,7 +26,7 @@ let foregroundUnsubscribe: (() => void) | null = null;
 let alertSound: Sound | null = null;
 
 /**
- * Android 13+ POST_NOTIFICATIONS. `messaging().requestPermission()` returns
+ * Android 13+ POST_NOTIFICATIONS. Firebase's `requestPermission` returns
  * AUTHORIZED on Android without asking, and the OS would drop every alert.
  */
 async function ensureAndroidNotificationPermission(): Promise<boolean> {
@@ -45,10 +53,10 @@ export async function requestPermissionAndGetToken(): Promise<string | null> {
       return null;
     }
 
-    const status = await messaging().requestPermission();
+    const status = await requestPermission(getMessaging());
     const granted =
-      status === messaging.AuthorizationStatus.AUTHORIZED ||
-      status === messaging.AuthorizationStatus.PROVISIONAL;
+      status === AuthorizationStatus.AUTHORIZED ||
+      status === AuthorizationStatus.PROVISIONAL;
 
     if (!granted) {
       logger.warn(
@@ -58,7 +66,7 @@ export async function requestPermissionAndGetToken(): Promise<string | null> {
     }
 
     // An FCM token on iOS too; Firebase forwards through APNs.
-    return await messaging().getToken();
+    return await getToken(getMessaging());
   } catch (error) {
     logger.error('Could not obtain a push token', error);
     return null;
@@ -98,9 +106,7 @@ interface AlertStyle {
 }
 
 /** FCM data values are strings; anything but 'false' means on. */
-function styleOf(
-  data: FirebaseMessagingTypes.RemoteMessage['data'],
-): AlertStyle {
+function styleOf(data: RemoteMessage['data']): AlertStyle {
   return {
     sound: data?.sound !== 'false',
     vibration: data?.vibration !== 'false',
@@ -110,8 +116,9 @@ function styleOf(
 export function startListening(): void {
   stopListening();
 
-  foregroundUnsubscribe = messaging().onMessage(
-    async (message: FirebaseMessagingTypes.RemoteMessage) => {
+  foregroundUnsubscribe = onMessage(
+    getMessaging(),
+    async (message: RemoteMessage) => {
       if (message.data?.type === 'alert') {
         logger.info('Alert received');
         ring(styleOf(message.data));
@@ -121,7 +128,7 @@ export function startListening(): void {
 
   // Must not ring: Android plays background alerts from the channel. This only
   // acknowledges the message.
-  messaging().setBackgroundMessageHandler(async () => undefined);
+  setBackgroundMessageHandler(getMessaging(), async () => undefined);
 }
 
 /** Called on logout. */
@@ -135,5 +142,5 @@ export function stopListening(): void {
 
 /** A rotated token must reach the backend or alerts silently stop. */
 export function onTokenRefresh(callback: (token: string) => void): () => void {
-  return messaging().onTokenRefresh(callback);
+  return onFcmTokenRefresh(getMessaging(), callback);
 }

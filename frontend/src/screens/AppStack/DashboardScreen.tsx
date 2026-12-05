@@ -118,7 +118,7 @@ export function DashboardScreen(): React.JSX.Element {
   };
 
   return (
-    <Screen edges={['top']}>
+    <Screen>
       <ScreenHeader
         leading={
           <NetworkSummary

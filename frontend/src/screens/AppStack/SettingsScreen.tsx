@@ -79,7 +79,7 @@ export function SettingsScreen(): React.JSX.Element {
   };
 
   return (
-    <Screen edges={['top']}>
+    <Screen>
       <ScreenHeader title="Settings" onBack={navigation.goBack} />
       <View style={styles.body}>
         <ErrorAlert errors={errors} onDismiss={clearErrors} />
@@ -111,7 +111,7 @@ export function SettingsScreen(): React.JSX.Element {
             label="Manage devices"
             icon="smartphone"
             count={devices.length}
-            onPress={() => navigation.navigate('Dashboard')}
+            onPress={() => navigation.popTo('Dashboard')}
           />
           <SettingsRow
             label={INVITE_STRINGS.SETTINGS_INVITE}

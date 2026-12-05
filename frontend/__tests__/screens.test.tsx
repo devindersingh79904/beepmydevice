@@ -18,7 +18,11 @@ jest.mock('../src/services/websocket');
 jest.mock('../src/services/notification');
 
 jest.mock('@react-navigation/native', () => ({
-  useNavigation: () => ({navigate: jest.fn(), goBack: jest.fn()}),
+  useNavigation: () => ({
+    navigate: jest.fn(),
+    popTo: jest.fn(),
+    goBack: jest.fn(),
+  }),
   useRoute: () => ({params: {}}),
 }));
 

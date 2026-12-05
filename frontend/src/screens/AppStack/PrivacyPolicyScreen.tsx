@@ -38,7 +38,7 @@ export function PrivacyPolicyScreen(): React.JSX.Element {
   };
 
   return (
-    <Screen edges={['top']}>
+    <Screen>
       <ScreenHeader title="Privacy policy" onBack={navigation.goBack} />
       <ScrollView contentContainerStyle={styles.content}>
         <Text style={styles.updated}>

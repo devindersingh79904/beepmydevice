@@ -46,7 +46,7 @@ export function Toast({
     }).start();
 
     const timeout = setTimeout(onDismiss, TOAST_DURATION_MS);
-    return () => clearTimeout(timeout);
+    return (): void => clearTimeout(timeout);
   }, [onDismiss, slide, toastId]);
 
   if (toast === null) {

@@ -48,7 +48,7 @@ export function ErrorProvider({
       return;
     }
     dismissTimer.current = setTimeout(clearErrors, ERROR_AUTO_CLOSE_MS);
-    return () => {
+    return (): void => {
       if (dismissTimer.current !== null) {
         clearTimeout(dismissTimer.current);
       }

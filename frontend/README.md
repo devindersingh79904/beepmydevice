@@ -93,13 +93,13 @@ two disagree, the canvas is right.
 
 | Concern | Choice |
 |---|---|
-| Framework | React Native 0.73 |
+| Framework | React Native 0.88 (New Architecture), React 19 |
 | Language | TypeScript 5.3, `strict` |
-| Navigation | React Navigation v6 (native stack) |
+| Navigation | React Navigation v7 (native stack) |
 | State | React Context API |
 | HTTP | axios — one shared instance |
 | Storage | AsyncStorage, behind a typed wrapper |
-| Push | `@react-native-firebase/messaging`, `react-native-push-notification` |
+| Push | `@react-native-firebase/messaging` |
 | Device info | `react-native-device-info`, `react-native-network-info` |
 | Tests | Jest + `@testing-library/react-native` |
 

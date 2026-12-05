@@ -33,7 +33,7 @@ function LatestCode({invite}: {invite: InviteCreated}): React.JSX.Element {
           invite.code,
         ),
       });
-    } catch (error) {
+    } catch {
       logger.warn('Could not open the share sheet');
     }
   };
@@ -64,7 +64,7 @@ export function InviteScreen(): React.JSX.Element {
   const {invites, latest, isCreating, create, revoke} = useInvites();
 
   return (
-    <Screen edges={['top']}>
+    <Screen>
       <ScreenHeader title={T.INVITE_TITLE} onBack={navigation.goBack} />
       <View style={styles.body}>
         <ErrorAlert errors={errors} onDismiss={clearErrors} />

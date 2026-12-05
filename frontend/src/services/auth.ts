@@ -50,7 +50,7 @@ export async function login(payload: LoginRequest): Promise<AuthToken> {
 export async function logout(): Promise<void> {
   try {
     await post<Record<string, never>, unknown>(API_ROUTES.LOGOUT, {});
-  } catch (error) {
+  } catch {
     logger.warn('Logout call failed; clearing local session anyway');
   } finally {
     await clearAll();

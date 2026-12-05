@@ -75,21 +75,19 @@ jest.mock('react-native-zeroconf', () => ({
   })),
 }));
 
-jest.mock('@react-native-firebase/messaging', () => {
-  // One shared instance, so a test can steer it with
-  // messaging().requestPermission.mockResolvedValue(...) instead of having to
-  // re-mock the module.
-  const instance = {
-    requestPermission: jest.fn(async () => 1),
-    getToken: jest.fn(async () => 'push-token'),
-    onMessage: jest.fn(() => jest.fn()),
-    onTokenRefresh: jest.fn(() => jest.fn()),
-    setBackgroundMessageHandler: jest.fn(),
-  };
-  const messaging = () => instance;
-  messaging.AuthorizationStatus = {AUTHORIZED: 1, PROVISIONAL: 2, DENIED: 0};
-  return {__esModule: true, default: messaging};
-});
+jest.mock('@react-native-firebase/messaging', () => ({
+  // The modular API: every call takes the instance getMessaging() returns. A
+  // test steers one with requestPermission.mockResolvedValueOnce(...) instead
+  // of having to re-mock the module.
+  __esModule: true,
+  AuthorizationStatus: {AUTHORIZED: 1, PROVISIONAL: 2, DENIED: 0},
+  getMessaging: jest.fn(() => ({})),
+  requestPermission: jest.fn(async () => 1),
+  getToken: jest.fn(async () => 'push-token'),
+  onMessage: jest.fn(() => jest.fn()),
+  onTokenRefresh: jest.fn(() => jest.fn()),
+  setBackgroundMessageHandler: jest.fn(),
+}));
 
 jest.mock('react-native-sound', () => {
   const Sound = jest.fn(function MockSound(_file, _bundle, callback) {

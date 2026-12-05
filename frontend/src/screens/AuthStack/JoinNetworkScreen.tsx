@@ -104,7 +104,7 @@ export function JoinNetworkScreen(): React.JSX.Element {
     useJoinNetwork();
 
   return (
-    <Screen edges={['top']}>
+    <Screen>
       <ScreenHeader title={T.JOIN_TITLE} onBack={navigation.goBack} />
       <View style={styles.body}>
         <ErrorAlert errors={errors} onDismiss={clearErrors} />

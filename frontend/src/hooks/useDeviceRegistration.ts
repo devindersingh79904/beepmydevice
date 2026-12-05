@@ -162,7 +162,7 @@ export function useDeviceRegistration(
         if (stored !== null && previous === null && userId !== null) {
           try {
             await deviceService.removeDevice(stored);
-          } catch (error) {
+          } catch {
             logger.warn('Could not retire the guest device row');
           }
         }
@@ -204,7 +204,7 @@ export function useDeviceRegistration(
           battery_level: await deviceService.getBatteryLevel(),
           wifi_mac: wifiMac,
         });
-      } catch (error) {
+      } catch {
         logger.debug('Heartbeat failed');
       }
     };
@@ -216,7 +216,7 @@ export function useDeviceRegistration(
     runBeat();
     heartbeatTimer.current = setInterval(runBeat, HEARTBEAT_INTERVAL_MS);
 
-    return () => {
+    return (): void => {
       if (heartbeatTimer.current !== null) {
         clearInterval(heartbeatTimer.current);
       }

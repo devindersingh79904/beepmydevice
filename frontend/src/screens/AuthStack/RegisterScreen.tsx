@@ -194,7 +194,7 @@ export function RegisterScreen(): React.JSX.Element {
             <Text style={styles.footerText}>Already have an account? </Text>
             <Pressable
               accessibilityRole="link"
-              onPress={() => navigation.navigate('Login')}>
+              onPress={() => navigation.popTo('Login')}>
               <Text style={styles.link}>Sign in</Text>
             </Pressable>
           </View>

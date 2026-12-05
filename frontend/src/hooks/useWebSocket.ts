@@ -23,7 +23,7 @@ export function useWebSocket(enabled: boolean): UseWebSocketResult {
     const unsubscribeConnection =
       websocketService.onConnectionChange(setConnected);
 
-    return () => {
+    return (): void => {
       unsubscribeStatus();
       unsubscribeConnection();
     };

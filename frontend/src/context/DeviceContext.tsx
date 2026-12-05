@@ -149,7 +149,7 @@ export function DeviceProvider({
       },
     );
 
-    return () => {
+    return (): void => {
       unsubscribe();
       websocketService.disconnect();
     };

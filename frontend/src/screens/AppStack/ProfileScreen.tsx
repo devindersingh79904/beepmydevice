@@ -79,7 +79,7 @@ export function ProfileScreen(): React.JSX.Element {
   };
 
   return (
-    <Screen edges={['top']}>
+    <Screen>
       <ScreenHeader title="Profile" onBack={navigation.goBack} />
       <View style={styles.body}>
         <ErrorAlert errors={errors} onDismiss={clearErrors} />

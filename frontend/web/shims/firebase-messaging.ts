@@ -17,28 +17,24 @@ export const AuthorizationStatus = {
 
 type Unsubscribe = () => void;
 
+/** Stands in for the native instance; the modular calls below ignore it. */
+type Messaging = Record<string, never>;
+
 const noop: Unsubscribe = () => undefined;
 
-const messagingInstance = {
-  /** Empty, not fake: a fake token would register an unreachable device. */
-  getToken: async (): Promise<string> => {
-    logger.warn('Push is not available in a browser build; no token minted');
-    return '';
-  },
+export const getMessaging = (): Messaging => ({});
 
-  requestPermission: async (): Promise<number> => AuthorizationStatus.DENIED,
-
-  onTokenRefresh: (): Unsubscribe => noop,
-
-  onMessage: (): Unsubscribe => noop,
-
-  setBackgroundMessageHandler: (): void => undefined,
+/** Empty, not fake: a fake token would register an unreachable device. */
+export const getToken = async (_messaging: Messaging): Promise<string> => {
+  logger.warn('Push is not available in a browser build; no token minted');
+  return '';
 };
 
-function messaging(): typeof messagingInstance {
-  return messagingInstance;
-}
+export const requestPermission = async (_messaging: Messaging): Promise<number> =>
+  AuthorizationStatus.DENIED;
 
-messaging.AuthorizationStatus = AuthorizationStatus;
+export const onTokenRefresh = (_messaging: Messaging): Unsubscribe => noop;
 
-export default messaging;
+export const onMessage = (_messaging: Messaging): Unsubscribe => noop;
+
+export const setBackgroundMessageHandler = (_messaging: Messaging): void => undefined;

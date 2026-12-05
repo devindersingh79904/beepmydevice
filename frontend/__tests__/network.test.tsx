@@ -33,7 +33,11 @@ jest.mock('../src/hooks/useAuth', () => ({
 }));
 
 jest.mock('@react-navigation/native', () => ({
-  useNavigation: () => ({navigate: jest.fn(), goBack: jest.fn()}),
+  useNavigation: () => ({
+    navigate: jest.fn(),
+    popTo: jest.fn(),
+    goBack: jest.fn(),
+  }),
 }));
 
 const api = require('../src/services/api') as {
@@ -177,7 +181,7 @@ describe('InviteScreen', () => {
     api.post.mockResolvedValue(CREATED);
     const share = jest
       .spyOn(Share, 'share')
-      .mockResolvedValue({action: 'sharedAction'});
+      .mockResolvedValue({action: 'sharedAction', activityType: undefined});
     render(
       <ErrorProvider>
         <InviteScreen />

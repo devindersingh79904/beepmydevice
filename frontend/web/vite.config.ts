@@ -115,10 +115,6 @@ export default defineConfig({
       {find: /^react-native-network-info$/, replacement: fromHere('shims/network-info.ts')},
       {find: /^react-native-sound$/, replacement: fromHere('shims/sound.ts')},
       {find: /^react-native-device-info$/, replacement: fromHere('shims/device-info.ts')},
-      {
-        find: /^react-native-push-notification$/,
-        replacement: fromHere('shims/push-notification.ts'),
-      },
 
       // The app's own path aliases, mirrored from tsconfig.json. Vite does not
       // read tsconfig `paths`, so they have to be repeated here — and they

@@ -41,7 +41,7 @@ export function ErrorAlert({
     }).start();
 
     const timeout = setTimeout(onDismiss, autoCloseMs ?? ERROR_AUTO_CLOSE_MS);
-    return () => clearTimeout(timeout);
+    return (): void => clearTimeout(timeout);
   }, [autoCloseMs, hasErrors, onDismiss, slide]);
 
   if (!hasErrors) {

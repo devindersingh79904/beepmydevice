@@ -1,13 +1,17 @@
 buildscript {
     ext {
-        buildToolsVersion = "34.0.0"
-        // Firebase BoM 33+ dropped API 21. Android 6.0 is a ~2015 floor and
-        // covers essentially every device still in use.
-        minSdkVersion = 23
-        compileSdkVersion = 34
-        targetSdkVersion = 34
-        ndkVersion = "25.1.8937393"
-        kotlinVersion = "1.8.0"
+        buildToolsVersion = "36.0.0"
+        // React Native 0.88's own floor (Android 7.0). Firebase needs 23.
+        minSdkVersion = 24
+        // Google Play requires target API 36 for new apps and updates. Target
+        // 35+ also makes every screen edge-to-edge, which components/Screen.tsx
+        // handles.
+        compileSdkVersion = 36
+        targetSdkVersion = 36
+        // r27+ links native code with 16 KB page alignment, which Play requires
+        // of apps targeting 35+ (from 2027-02 for updates).
+        ndkVersion = "27.1.12297006"
+        kotlinVersion = "2.2.0"
     }
     repositories {
         google()

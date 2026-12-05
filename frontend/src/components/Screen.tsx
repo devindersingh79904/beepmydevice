@@ -1,30 +1,31 @@
-/** Screen shell: safe-area insets plus the app background. */
+/**
+ * Screen shell: safe-area insets, the app background and the status bar style.
+ *
+ * Android draws every app edge-to-edge from target API 35, behind a
+ * transparent status bar and navigation bar, so the insets on all four sides
+ * are this component's job rather than the system's. The background fills the
+ * inset areas, which is what keeps the bars legible over the design.
+ */
 
 import React from 'react';
-import {StyleSheet, View} from 'react-native';
+import {StatusBar, StyleSheet, View} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
-import type {Edge} from 'react-native-safe-area-context';
 
 import {colors} from '@styles/theme';
 
 interface ScreenProps {
   children: React.ReactNode;
-  /** Defaults to top and bottom. */
-  edges?: readonly Edge[];
+  /** The primary-colour background, with light status bar icons over it. */
   accent?: boolean;
 }
 
-const DEFAULT_EDGES: readonly Edge[] = ['top', 'bottom'];
-
 export function Screen({
   children,
-  edges = DEFAULT_EDGES,
   accent = false,
 }: ScreenProps): React.JSX.Element {
   return (
-    <SafeAreaView
-      edges={edges}
-      style={[styles.screen, accent ? styles.accent : null]}>
+    <SafeAreaView style={[styles.screen, accent ? styles.accent : null]}>
+      <StatusBar barStyle={accent ? 'light-content' : 'dark-content'} />
       <View style={styles.content}>{children}</View>
     </SafeAreaView>
   );

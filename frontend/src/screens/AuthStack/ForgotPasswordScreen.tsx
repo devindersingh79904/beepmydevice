@@ -100,7 +100,7 @@ export function ForgotPasswordScreen(): React.JSX.Element {
 
           <Pressable
             accessibilityRole="link"
-            onPress={() => navigation.navigate('Login')}
+            onPress={() => navigation.popTo('Login')}
             style={styles.back}>
             <Text style={styles.link}>Back to sign in</Text>
           </Pressable>

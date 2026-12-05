@@ -1,6 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {Platform} from 'react-native';
-import messaging from '@react-native-firebase/messaging';
+import {
+  AuthorizationStatus,
+  requestPermission,
+} from '@react-native-firebase/messaging';
 import {NetworkInfo} from 'react-native-network-info';
 
 import {API_ROUTES, STORAGE_KEYS} from '../src/utils/constants';
@@ -151,9 +154,9 @@ describe('notification service', () => {
   });
 
   it('returns null when the user declines', async () => {
-    messaging().requestPermission.mockResolvedValueOnce(
-      messaging.AuthorizationStatus.DENIED,
-    );
+    jest
+      .mocked(requestPermission)
+      .mockResolvedValueOnce(AuthorizationStatus.DENIED);
 
     await expect(
       notificationService.requestPermissionAndGetToken(),

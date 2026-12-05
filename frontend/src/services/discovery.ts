@@ -125,7 +125,7 @@ export async function sweepSubnet(): Promise<Observation[]> {
 
   const hosts = Array.from({length: SWEEP_LAST_HOST}, (_, index) => index + 1);
   const answered = await pooled(
-    hosts.map(host => async () => {
+    hosts.map(host => async (): Promise<string | null> => {
       const ip = `${prefix}.${host}`;
       return (await probe(ip)) ? ip : null;
     }),
@@ -147,7 +147,7 @@ export async function scanMdns(): Promise<Observation[]> {
   let Zeroconf;
   try {
     // Lazy: a static import would throw at load where the native module is missing.
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     Zeroconf = require('react-native-zeroconf').default;
   } catch {
     logger.warn('Zeroconf is unavailable; scanning by sweep only');

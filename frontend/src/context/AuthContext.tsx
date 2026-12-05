@@ -78,7 +78,7 @@ export function AuthProvider({children}: AuthProviderProps): React.JSX.Element {
       logger.warn('Session rejected by the server; signing out');
       forgetSession();
     });
-    return () => setUnauthorizedHandler(null);
+    return (): void => setUnauthorizedHandler(null);
   }, [forgetSession]);
 
   const attempt = useCallback(

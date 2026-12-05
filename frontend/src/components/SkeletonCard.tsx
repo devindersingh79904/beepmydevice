@@ -35,7 +35,7 @@ export function SkeletonCard(): React.JSX.Element {
       ]),
     );
     loop.start();
-    return () => loop.stop();
+    return (): void => loop.stop();
   }, [pulse]);
 
   return (
