@@ -28,6 +28,10 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         case_sensitive=True,
         extra="ignore",
+        # A validation error otherwise repeats the input it rejected, which for
+        # a model-level check is the whole settings dict (DATABASE_URL,
+        # SECRET_KEY, FIREBASE_PRIVATE_KEY): straight into the deploy log.
+        hide_input_in_errors=True,
     )
 
     # --- Database ----------------------------------------------------------

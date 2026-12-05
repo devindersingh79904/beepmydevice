@@ -19,6 +19,18 @@
 
 set -eu
 
+# Configuration first, once, without the database. A bad setting (production
+# missing SMTP, localhost in CORS_ORIGINS, ...) fails every attempt the same
+# way, so the migration retry below would only print ten identical tracebacks
+# and crash-loop. check_config prints pydantic's messages, never the rejected
+# input, which would be the whole settings dict with its secrets (DEP-020).
+# It runs on both paths, so Uvicorn never starts on settings that cannot load.
+if ! problems=$(python -m src.check_config 2>&1); then
+    echo "[entrypoint] configuration invalid; not retrying" >&2
+    echo "$problems" >&2
+    exit 1
+fi
+
 # Off by default, and that default is deliberate: docs/DEPLOYMENT.md chose to
 # run migrations as an explicit step rather than on boot, because a container
 # that crash-loops would otherwise retry the same migration on every restart.
@@ -39,6 +51,8 @@ echo "[entrypoint] running database migrations"
 # Retry briefly: on a compose start or a platform deploy the database can
 # accept TCP before it is ready for queries, and a hard failure here would
 # crash-loop the container for a condition that resolves itself in seconds.
+# Configuration is already known good (above), so what is left to retry is,
+# in practice, the database not being ready yet.
 attempt=1
 max_attempts=10
 

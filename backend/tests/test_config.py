@@ -1,5 +1,9 @@
 """Settings: production refuses to boot half-configured (PLAY-012, SEC-005, SEC-017, DEP-006)."""
 
+import os
+import subprocess
+import sys
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -9,6 +13,7 @@ from src.config import Settings
 from src.utils.constants import MIN_SECRET_KEY_BYTES, Environment
 
 STRONG_KEY = "k" * MIN_SECRET_KEY_BYTES
+BACKEND_DIR = Path(__file__).resolve().parent.parent
 
 
 def _settings(**overrides: Any) -> Settings:
@@ -118,3 +123,91 @@ class TestEnvironmentValues:
     @pytest.mark.parametrize("environment", [Environment.DEVELOPMENT, Environment.TEST])
     def test_development_and_test_are_not_production(self, environment: Environment) -> None:
         assert not _settings(ENVIRONMENT=environment.value).is_production
+
+
+SECRETS = {
+    "DATABASE_URL": "postgresql://app:DBPW-LEAK@db:5432/app",
+    "SECRET_KEY": "SECRET-KEY-LEAK-" + "k" * MIN_SECRET_KEY_BYTES,
+    "FIREBASE_PRIVATE_KEY": "-----BEGIN PRIVATE KEY-----FBKEY-LEAK-----END PRIVATE KEY-----",
+    "SMTP_PASSWORD": "SMTPPW-LEAK",
+}
+LEAK_MARKERS = ("DBPW-LEAK", "SECRET-KEY-LEAK", "FBKEY-LEAK", "SMTPPW-LEAK")
+
+
+class TestErrorsKeepSecretsOut:
+    """DEP-020: a refusal names the problems and never repeats the input it rejected."""
+
+    def test_production_refusal_omits_every_input_value(self) -> None:
+        # SMTP_PASSWORD last and DATABASE_URL first: the ends pydantic would show.
+        message = _refusal(
+            DATABASE_URL=SECRETS["DATABASE_URL"],
+            SMTP_HOST="",
+            **{key: value for key, value in SECRETS.items() if key != "DATABASE_URL"},
+            CORS_ORIGINS=["http://localhost:3000"],
+        )
+
+        assert "SMTP is not configured" in message
+        assert "CORS_ORIGINS has origins not allowed in production" in message
+        assert "input_value" not in message
+        assert not [marker for marker in LEAK_MARKERS if marker in message]
+
+    def test_field_refusal_omits_the_rejected_value(self) -> None:
+        placeholder = "your-super-secret-key-SECRET-KEY-LEAK"
+
+        message = _refusal(SECRET_KEY=placeholder)
+
+        assert ".env.example placeholder" in message
+        assert "SECRET-KEY-LEAK" not in message
+
+
+class TestCheckConfigEntryPoint:
+    """``python -m src.check_config``: the entrypoint's one-shot check, no database."""
+
+    @staticmethod
+    def _run(**overrides: str) -> subprocess.CompletedProcess[str]:
+        env = {**os.environ, **_valid_env(), **overrides}
+        return subprocess.run(
+            [sys.executable, "-m", "src.check_config"],
+            cwd=BACKEND_DIR,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+
+    def test_invalid_production_settings_exit_1_with_one_clean_line(self) -> None:
+        result = self._run(SMTP_HOST="")
+
+        assert result.returncode == 1
+        assert result.stderr.strip().splitlines() == [
+            "Value error, ENVIRONMENT=production refuses to start: "
+            "SMTP is not configured (SMTP_HOST, SMTP_FROM_ADDRESS)"
+        ]
+        assert not [marker for marker in LEAK_MARKERS if marker in result.stderr + result.stdout]
+
+    def test_field_errors_name_the_field(self) -> None:
+        result = self._run(DB_POOL_SIZE="not-a-number")
+
+        assert result.returncode == 1
+        assert result.stderr.startswith("DB_POOL_SIZE: ")
+        assert "Traceback" not in result.stderr
+
+    def test_valid_settings_exit_0_silently(self) -> None:
+        result = self._run()
+
+        assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
+
+
+def _valid_env() -> dict[str, str]:
+    """A complete production environment, carrying the leak markers as its secrets."""
+    return {
+        **SECRETS,
+        "ENVIRONMENT": Environment.PRODUCTION.value,
+        "FIREBASE_PROJECT_ID": "a-real-project",
+        "SMTP_HOST": "smtp.mail.test",
+        "SMTP_FROM_ADDRESS": "no-reply@mail.test",
+        "CORS_ORIGINS": '["https://app.mail.test"]',
+        "LOG_LEVEL": "INFO",
+        "APPLE_TEAM_ID": "",
+    }
