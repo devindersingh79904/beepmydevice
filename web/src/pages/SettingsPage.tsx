@@ -8,6 +8,8 @@ import type {FormEvent, ReactElement} from 'react';
 
 
 import {PolicyDates, PolicySections} from '@/components/PolicyDocument';
+import {INVITE_STRINGS} from '@/constants/strings';
+import {InvitesSection} from '@/pages/InvitesSection';
 import {
   Button,
   ErrorBanner,
@@ -31,6 +33,7 @@ type Section =
   | 'password'
   | 'notifications'
   | 'guests'
+  | 'invites'
   | 'network'
   | 'about'
   | 'privacy';
@@ -40,6 +43,7 @@ const SECTIONS: {id: Section; label: string}[] = [
   {id: 'password', label: 'Password'},
   {id: 'notifications', label: 'Notifications'},
   {id: 'guests', label: 'Manage guests'},
+  {id: 'invites', label: INVITE_STRINGS.NAV_LABEL},
   {id: 'network', label: 'WiFi networks'},
   {id: 'about', label: 'About'},
   {id: 'privacy', label: 'Privacy'},
@@ -69,6 +73,7 @@ export function SettingsPage(): ReactElement {
         {section === 'password' && <PasswordSection />}
         {section === 'notifications' && <NotificationsSection />}
         {section === 'guests' && <GuestsSection />}
+        {section === 'invites' && <InvitesSection />}
         {section === 'network' && <NetworkSection />}
         {section === 'about' && <AboutSection onOpenPrivacy={() => setSection('privacy')} />}
         {section === 'privacy' && <PrivacySection />}
@@ -330,10 +335,10 @@ function GuestsSection(): ReactElement {
       )}
 
       <p className="setting-note">
-        A guest joined without an account. It receives alerts and reports its
-        status, and can do nothing else — it holds a token scoped to its own
-        heartbeat, so it cannot list this network or send an alert. Removing it
-        here is the control that makes open joining safe.
+        A guest joined with an invite code and no account. It receives alerts
+        and reports its status, and can do nothing else — it holds a token
+        scoped to its own heartbeat, so it cannot list this network or send an
+        alert. A removed guest cannot come back without a new invite.
       </p>
     </section>
   );
@@ -361,8 +366,9 @@ function NetworkSection(): ReactElement {
       </div>
 
       <p className="setting-note">
-        The network is claimed by whoever registers the first device on it, and
-        its router MAC is the boundary every alert is authorized against.
+        A network belongs to the account that registered on its router first,
+        and to nobody else: another account on the same router gets a network
+        of its own. Others join yours only with an invite code.
       </p>
     </section>
   );

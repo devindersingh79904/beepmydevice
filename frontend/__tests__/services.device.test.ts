@@ -37,14 +37,14 @@ describe('device service', () => {
       device_token: null,
     });
 
-    const deviceId = await deviceService.registerDevice({
+    const result = await deviceService.registerDevice({
       device_name: 'Pixel 8',
       device_type: 'android',
       push_token: 'push-token',
       wifi_mac: '00:1A:2B:3C:4D:5E',
     });
 
-    expect(deviceId).toBe('device-1');
+    expect(result.device_id).toBe('device-1');
     expect(api.post).toHaveBeenCalledWith(
       API_ROUTES.DEVICE_REGISTER,
       expect.objectContaining({device_name: 'Pixel 8'}),

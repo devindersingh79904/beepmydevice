@@ -6,6 +6,7 @@ from datetime import datetime
 from pydantic import BaseModel, Field, field_validator
 
 from src.utils.constants import (
+    INVITE_CODE_INPUT_MAX_LENGTH,
     MAX_BATTERY_LEVEL,
     MIN_BATTERY_LEVEL,
     DeviceStatus,
@@ -34,6 +35,8 @@ class DeviceRegisterRequest(BaseModel):
     network_name: str | None = Field(default=None, max_length=255)
     # Stable across reinstalls and token rotations, which the push token is not.
     install_id: str | None = Field(default=None, max_length=255)
+    # Required of a guest without a device token; lets anyone join another's network.
+    invite_code: str | None = Field(default=None, max_length=INVITE_CODE_INPUT_MAX_LENGTH)
 
     _check_mac = field_validator("wifi_mac")(_validate_mac)
 
@@ -72,3 +75,6 @@ class DeviceRegisterResponse(BaseModel):
     device_id: uuid.UUID
     is_guest: bool
     device_token: str | None = None
+    # The network joined, so the app can say where it now rings.
+    network_name: str | None = None
+    status: DeviceStatus

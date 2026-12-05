@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 
 import {Button, ErrorAlert, Logo, Screen, TextField} from '@components/index';
+import {INVITE_STRINGS} from '@/constants/strings';
 import {useAuth} from '@hooks/useAuth';
 import {useErrors} from '@hooks/useErrors';
 import type {AuthStackParamList} from '@/navigation/AuthNavigator';
@@ -111,6 +112,15 @@ export function LoginScreen(): React.JSX.Element {
               accessibilityRole="link"
               onPress={() => navigation.navigate('Register')}>
               <Text style={styles.link}>Sign up</Text>
+            </Pressable>
+          </View>
+
+          <View style={styles.footer}>
+            <Text style={styles.footerText}>{INVITE_STRINGS.LOGIN_PROMPT}</Text>
+            <Pressable
+              accessibilityRole="link"
+              onPress={() => navigation.navigate('JoinNetwork')}>
+              <Text style={styles.link}>{INVITE_STRINGS.LOGIN_LINK}</Text>
             </Pressable>
           </View>
         </ScrollView>

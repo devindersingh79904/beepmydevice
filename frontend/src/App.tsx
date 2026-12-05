@@ -3,13 +3,17 @@
  * render; DeviceProvider is innermost because it needs auth.
  */
 
-import React from 'react';
+import React, {useMemo} from 'react';
 import {StatusBar} from 'react-native';
 import {SafeAreaProvider} from 'react-native-safe-area-context';
 
 import {AuthProvider} from '@context/AuthContext';
 import {DeviceProvider} from '@context/DeviceContext';
 import {ErrorProvider} from '@context/ErrorContext';
+import {
+  RegistrationContext,
+  type RegistrationContextValue,
+} from '@context/RegistrationContext';
 import {useAuth} from '@hooks/useAuth';
 import {useDeviceRegistration} from '@hooks/useDeviceRegistration';
 import {usePushNotifications} from '@hooks/usePushNotifications';
@@ -20,13 +24,26 @@ import {colors} from '@styles/theme';
 function DeviceSession(): React.JSX.Element {
   const {pushToken, isReady} = usePushNotifications();
   const {user, isLoading: isAuthLoading} = useAuth();
-  useDeviceRegistration(
-    pushToken,
-    isReady,
-    user?.user_id ?? null,
-    !isAuthLoading,
+  const {needsInvite, needsLocationPermission, joinWithCode} =
+    useDeviceRegistration(
+      pushToken,
+      isReady,
+      user?.user_id ?? null,
+      !isAuthLoading,
+    );
+  const registration = useMemo(
+    (): RegistrationContextValue => ({
+      needsInvite,
+      needsLocationPermission,
+      joinWithCode,
+    }),
+    [joinWithCode, needsInvite, needsLocationPermission],
   );
-  return <RootNavigator />;
+  return (
+    <RegistrationContext.Provider value={registration}>
+      <RootNavigator />
+    </RegistrationContext.Provider>
+  );
 }
 
 export default function App(): React.JSX.Element {

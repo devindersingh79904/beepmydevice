@@ -18,6 +18,7 @@ import {
   Toast,
   Toggle,
 } from '@components/index';
+import {INVITE_STRINGS} from '@/constants/strings';
 import {useAuth} from '@hooks/useAuth';
 import {useDevices} from '@hooks/useDevices';
 import {useErrors} from '@hooks/useErrors';
@@ -111,6 +112,18 @@ export function SettingsScreen(): React.JSX.Element {
             icon="smartphone"
             count={devices.length}
             onPress={() => navigation.navigate('Dashboard')}
+          />
+          <SettingsRow
+            label={INVITE_STRINGS.SETTINGS_INVITE}
+            subLabel={INVITE_STRINGS.SETTINGS_INVITE_SUB}
+            icon="user-plus"
+            onPress={() => navigation.navigate('Invite')}
+          />
+          <SettingsRow
+            label={INVITE_STRINGS.SETTINGS_JOIN}
+            subLabel={INVITE_STRINGS.SETTINGS_JOIN_SUB}
+            icon="wifi"
+            onPress={() => navigation.navigate('JoinNetwork')}
           />
           <SettingsRow
             label="Manage guests"

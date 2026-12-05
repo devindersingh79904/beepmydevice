@@ -30,6 +30,8 @@ export interface DeviceRegisterRequest {
   network_name?: string;
   /** Survives reinstalls, unlike the push token; the backend matches on it. */
   install_id?: string;
+  /** Needed to join a network this phone has no row in, and always for a new guest. */
+  invite_code?: string;
 }
 
 /**
@@ -40,6 +42,9 @@ export interface DeviceRegisterResponse {
   device_id: string;
   is_guest: boolean;
   device_token: string | null;
+  /** The network joined, so the app can say where it now rings. */
+  network_name: string | null;
+  status: DeviceStatus;
 }
 
 export interface HeartbeatRequest {

@@ -22,10 +22,19 @@ from src.schemas.device import (
     HeartbeatRequest,
 )
 from src.schemas.discovery import DiscoveredDeviceResponse, ScanSubmission
-from src.services.device_service import DeviceService, current_network_id, effective_status
+from src.routes.networks import invite_error
+from src.services.device_service import DeviceService, effective_status
 from src.services.discovery_service import DiscoveryService, UnknownScanNetworkError
+from src.services.invite_service import InvalidInviteError, InviteRequiredError
+from src.services.network_service import current_network_id
 from src.utils.concurrency import run_blocking
-from src.utils.constants import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, MIN_PAGE_NUMBER, ErrorCode
+from src.utils.constants import (
+    DEFAULT_PAGE_SIZE,
+    MAX_PAGE_SIZE,
+    MIN_PAGE_NUMBER,
+    DeviceStatus,
+    ErrorCode,
+)
 from src.utils.logger import get_logger
 from src.utils.responses import build_pagination, single_error_response, success_response
 
@@ -86,35 +95,29 @@ async def register_device(
 ) -> dict[str, Any]:
     """Register the calling device on its WiFi network.
 
-    Without a user token it is a guest and receives a heartbeat-only device token.
+    Without a user token it is a guest: it needs an invite code (or its own
+    device token) and receives a heartbeat-only device token.
     """
     service = DeviceService(db)
     try:
-        device_id, device_token = await run_blocking(
+        device, device_token = await run_blocking(
             service.register_device,
             registrant.user_id,
             payload.model_dump(mode="json"),
             registrant.guest_device_id,
         )
-    except LookupError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=single_error_response(
-                ErrorCode.DEVICE_NOT_FOUND,
-                status.HTTP_404_NOT_FOUND,
-                field="wifi_mac",
-                message=(
-                    "No account has claimed this WiFi network yet. The network "
-                    "owner must register a device before guests can join."
-                ),
-            ),
-        ) from exc
+    except InviteRequiredError as exc:
+        raise invite_error(ErrorCode.INVITE_REQUIRED, status.HTTP_403_FORBIDDEN) from exc
+    except InvalidInviteError as exc:
+        raise invite_error(ErrorCode.INVITE_INVALID, status.HTTP_403_FORBIDDEN) from exc
 
     return success_response(
         DeviceRegisterResponse(
-            device_id=device_id,
+            device_id=device.device_id,
             is_guest=registrant.user_id is None,
             device_token=device_token,
+            network_name=device.wifi_network.network_name,
+            status=DeviceStatus(device.status),
         ).model_dump(mode="json"),
         message="Device registered",
         status_code=status.HTTP_201_CREATED,
@@ -259,7 +262,11 @@ async def remove_device(
     user_id: uuid.UUID = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Unregister a device. The network admin may remove any device on it, guests included."""
+    """Unregister a device. The network admin may remove any device on it, guests included.
+
+    Removing an invited member's device revokes their membership; rejoining
+    takes a new invite.
+    """
     service = DeviceService(db)
     try:
         device = await run_blocking(service.get_device, device_id)

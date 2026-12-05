@@ -11,7 +11,7 @@ from sqlalchemy import engine_from_config, pool
 
 from src.config import settings
 from src.database import Base
-from src.models import AlertLog, Device, User, WiFiNetwork  # noqa: F401
+import src.models  # noqa: F401  (registers every table)
 
 config = context.config
 # ConfigParser treats "%" as interpolation, and it is legal in a URL-encoded

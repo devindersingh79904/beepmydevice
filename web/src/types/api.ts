@@ -49,6 +49,7 @@ export const ERROR_PREFIX = {
   DEVICE: 'DEVICE_',
   ALERT: 'ALERT_',
   VALIDATION: 'VAL_',
+  INVITE: 'INVITE_',
 } as const;
 
 /**

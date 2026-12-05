@@ -182,13 +182,18 @@ domain exceptions (`LookupError`, `PermissionError`, `ValueError`) that routes
 translate into error codes — that is what keeps the domain reusable and
 testable without an HTTP client. On the frontend, a screen never imports axios.
 
-Six tables, UUID PKs: `users` → `wifi_networks` → `devices`, plus `alert_logs`,
-`discovered_devices` and `wifi_aliases`. `wifi_networks.mac_address` is unique,
-so one router maps to one alert group; the router's other BSSIDs (second band,
-mesh nodes) are `wifi_aliases` of it, adopted when a device already on the
-network registers from one with the same SSID. The device list, the
+Tables: `users` → `wifi_networks` → `devices`, plus `alert_logs`,
+`discovered_devices`, `network_bssids`, `network_members` and
+`network_invites`. A network is identified by its **admin plus its BSSID**
+(`UNIQUE (user_id, mac_address)`), never by the BSSID alone: two accounts on
+one router get two separate groups. Every BSSID of a network (second band, mesh
+nodes, adopted when a member device registers from one with the same SSID) is a
+`network_bssids` row keyed `(user_id, mac_address)`. **Joining a network you do
+not administer needs a single-use invite from its admin** (decision D1 in
+`docs/AUDIT.md`); a guest cannot register without one. The device list, the
 whole-network alert and discovery all resolve the caller's network through
-`current_network_id`, so they never disagree.
+`current_network_id` (their oldest administered network), so they never
+disagree.
 
 **A `discovered_device` is not a `Device`.** It is something a phone reported
 seeing on the network — a TV, a printer, a router — with no push token, no

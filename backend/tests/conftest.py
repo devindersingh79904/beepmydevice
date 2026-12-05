@@ -237,3 +237,22 @@ def register_device(
     )
     assert response.status_code == 201, response.text
     return response.json()["data"]["content"]
+
+
+def create_invite(client: TestClient, headers: dict[str, str]) -> str:
+    """Issue an invite to the caller's current network and return its code."""
+    response = client.post("/networks/invites", headers=headers)
+    assert response.status_code == 201, response.text
+    code: str = response.json()["data"]["content"]["code"]
+    return code
+
+
+def register_guest(
+    client: TestClient,
+    admin_headers: dict[str, str],
+    **overrides: Any,
+) -> dict[str, Any]:
+    """Register a guest on the admin's current network with a fresh invite."""
+    return register_device(
+        client, None, invite_code=create_invite(client, admin_headers), **overrides
+    )

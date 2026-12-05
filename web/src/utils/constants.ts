@@ -21,7 +21,13 @@ export const API_ROUTES = {
   ALERT_SEND: '/alerts/send',
   ALERT_LOGS: '/alerts/logs',
   ALERT_LOGS_FOR_DEVICE: (id: string): string => `/alerts/logs/device/${id}`,
+  NETWORK_INVITES: '/networks/invites',
+  NETWORK_INVITE_DETAIL: (id: string): string => `/networks/invites/${id}`,
+  NETWORK_JOIN: '/networks/join',
 } as const;
+
+/** Symbols in an invite code, separators excluded. Must match INVITE_CODE_LENGTH on the backend. */
+export const INVITE_CODE_LENGTH = 10;
 
 /** Client-side routes. */
 export const ROUTES = {

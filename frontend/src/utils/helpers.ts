@@ -161,3 +161,15 @@ export function normalizeMacAddress(macAddress: string): string {
   }
   return (hex.match(new RegExp(`.{${MAC_GROUP_SIZE}}`, 'g')) ?? []).join(':');
 }
+
+/** "14:05"-style local time, e.g. when an invite expires. */
+export function formatClockTime(isoTimestamp: string): string {
+  const parsed = new Date(isoTimestamp);
+  if (Number.isNaN(parsed.getTime())) {
+    return '';
+  }
+  return parsed.toLocaleTimeString(undefined, {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}

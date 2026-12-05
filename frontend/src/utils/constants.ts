@@ -69,8 +69,17 @@ export const API_ROUTES = {
   ALERT_SEND: '/alerts/send',
   ALERT_LOGS: '/alerts/logs',
   ALERT_LOGS_FOR_DEVICE: (id: string): string => `/alerts/logs/device/${id}`,
+  NETWORK_INVITES: '/networks/invites',
+  NETWORK_INVITE_DETAIL: (id: string): string => `/networks/invites/${id}`,
+  NETWORK_JOIN: '/networks/join',
   WS_STATUS: '/ws/status',
 } as const;
+
+// --- Network invites (must match backend) -----------------------------------
+/** Symbols in a code, separators excluded. Must match INVITE_CODE_LENGTH. */
+export const INVITE_CODE_LENGTH = 10;
+/** Room for spaces and dashes typed around a code. Must match INVITE_CODE_INPUT_MAX_LENGTH. */
+export const INVITE_CODE_INPUT_MAX_LENGTH = 32;
 
 // --- UI timings (presentation only) -----------------------------------------
 export const TOAST_DURATION_MS = 3_000;

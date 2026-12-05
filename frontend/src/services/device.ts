@@ -32,9 +32,10 @@ const NO_BATTERY = -1;
 /** What Android reports as the SSID when it will not reveal it. */
 const UNKNOWN_SSID = '<unknown ssid>';
 
+/** Resolves with the whole result, so a join screen can name the network. */
 export async function registerDevice(
   payload: DeviceRegisterRequest,
-): Promise<string> {
+): Promise<DeviceRegisterResponse> {
   const result = await post<DeviceRegisterRequest, DeviceRegisterResponse>(
     API_ROUTES.DEVICE_REGISTER,
     payload,
@@ -46,7 +47,7 @@ export async function registerDevice(
     await setItem(STORAGE_KEYS.AUTH_TOKEN, result.device_token);
   }
   logger.info(`Registered as ${result.is_guest ? 'guest' : 'owned'} device`);
-  return result.device_id;
+  return result;
 }
 
 export async function listDevices(

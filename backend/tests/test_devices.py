@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from src.models.device import Device
-from src.models.wifi_alias import WiFiAlias
+from src.models.network_bssid import NetworkBssid
 from src.models.wifi_network import WiFiNetwork
 from src.routes import websocket as websocket_routes
 from src.utils.constants import (
@@ -22,10 +22,19 @@ from src.utils.constants import (
 from tests.conftest import (
     OTHER_MAC,
     VALID_MAC,
+    create_invite,
     device_payload,
     register_device,
+    register_guest,
     register_user,
 )
+
+
+def _bssid_networks(db: Session, mac: str) -> set[uuid.UUID]:
+    """Every network holding this BSSID, as first MAC or alias."""
+    return set(
+        db.execute(select(NetworkBssid.wifi_id).where(NetworkBssid.mac_address == mac)).scalars()
+    )
 
 
 def _codes(response: object) -> list[str]:
@@ -89,9 +98,9 @@ class TestDeviceRegistration:
         )
 
         assert second["device_id"] == first["device_id"]
-        alias = db.get(WiFiAlias, OTHER_MAC)
-        assert alias is not None
-        assert db.get(Device, uuid.UUID(first["device_id"])).wifi_id == alias.wifi_id
+        wifi_id = db.get(Device, uuid.UUID(first["device_id"])).wifi_id
+        assert _bssid_networks(db, OTHER_MAC) == {wifi_id}
+        assert _bssid_networks(db, VALID_MAC) == {wifi_id}
         assert db.execute(select(func.count()).select_from(WiFiNetwork)).scalar_one() == 1
 
     def test_a_different_ssid_is_a_different_network(
@@ -99,6 +108,7 @@ class TestDeviceRegistration:
     ) -> None:
         """Not adopted as an alias; the row moves to a new network."""
         first = register_device(client, auth_headers, install_id="android-id-1")
+        home = db.get(Device, uuid.UUID(first["device_id"])).wifi_id
         register_device(
             client,
             auth_headers,
@@ -107,7 +117,7 @@ class TestDeviceRegistration:
             network_name="Office",
         )
 
-        assert db.get(WiFiAlias, OTHER_MAC) is None
+        assert home not in _bssid_networks(db, OTHER_MAC)
         network = db.execute(
             select(WiFiNetwork).where(WiFiNetwork.mac_address == OTHER_MAC)
         ).scalar_one()
@@ -116,7 +126,8 @@ class TestDeviceRegistration:
     def test_a_missing_ssid_is_never_adopted(
         self, client: TestClient, auth_headers: dict[str, str], db: Session
     ) -> None:
-        register_device(client, auth_headers, install_id="android-id-1", network_name=None)
+        first = register_device(client, auth_headers, install_id="android-id-1", network_name=None)
+        home = db.get(Device, uuid.UUID(first["device_id"])).wifi_id
         register_device(
             client,
             auth_headers,
@@ -125,15 +136,15 @@ class TestDeviceRegistration:
             network_name=None,
         )
 
-        assert db.get(WiFiAlias, OTHER_MAC) is None
+        assert home not in _bssid_networks(db, OTHER_MAC)
 
     def test_another_phone_on_the_other_band_joins_the_same_network(
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:
         register_device(client, auth_headers, install_id="android-id-1")
         register_device(client, auth_headers, install_id="android-id-1", wifi_mac=OTHER_MAC)
-        register_device(client, headers=None, wifi_mac=VALID_MAC, device_name="Visitor")
-        register_device(client, headers=None, wifi_mac=OTHER_MAC, device_name="Upstairs")
+        register_guest(client, auth_headers, wifi_mac=VALID_MAC, device_name="Visitor")
+        register_guest(client, auth_headers, wifi_mac=OTHER_MAC, device_name="Upstairs")
 
         response = client.get("/devices/list", headers=auth_headers)
 
@@ -157,7 +168,7 @@ class TestDeviceRegistration:
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:
         register_device(client, auth_headers)
-        guest = register_device(client, install_id="guest-install")
+        guest = register_guest(client, auth_headers, install_id="guest-install")
 
         moved = register_device(
             client,
@@ -170,41 +181,45 @@ class TestDeviceRegistration:
         assert moved["is_guest"] is True
         assert moved["device_token"]
 
-    def test_a_guest_cannot_adopt_a_bssid_with_another_ssid(
-        self, client: TestClient, auth_headers: dict[str, str]
+    def test_a_guest_away_from_the_network_stays_in_it_as_unknown(
+        self, client: TestClient, auth_headers: dict[str, str], db: Session
     ) -> None:
+        """Another SSID is not adopted; the guest keeps its row and reads as away."""
         register_device(client, auth_headers)
-        guest = register_device(client, install_id="guest-install")
+        guest = register_guest(client, auth_headers, install_id="guest-install")
 
-        response = client.post(
-            "/devices/register",
-            json=device_payload(
-                install_id="guest-install", wifi_mac=OTHER_MAC, network_name="Elsewhere"
-            ),
-            headers={"Authorization": f"Bearer {guest['device_token']}"},
+        moved = register_device(
+            client,
+            {"Authorization": f"Bearer {guest['device_token']}"},
+            install_id="guest-install",
+            wifi_mac=OTHER_MAC,
+            network_name="Elsewhere",
         )
 
-        assert response.status_code == 404
+        assert moved["device_id"] == guest["device_id"]
+        assert moved["status"] == DeviceStatus.UNKNOWN.value
+        assert _bssid_networks(db, OTHER_MAC) == set()
 
     def test_a_guest_without_its_token_cannot_adopt_a_bssid(
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:
         """The install id alone never moves a guest; only its device token does."""
         register_device(client, auth_headers)
-        register_device(client, install_id="guest-install")
+        register_guest(client, auth_headers, install_id="guest-install")
 
         response = client.post(
             "/devices/register",
             json=device_payload(install_id="guest-install", wifi_mac=OTHER_MAC),
         )
 
-        assert response.status_code == 404
+        assert response.status_code == 403
+        assert _codes(response) == [ErrorCode.INVITE_REQUIRED.value]
 
     def test_a_returning_guest_may_send_its_device_token(
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:
         register_device(client, auth_headers)
-        guest = register_device(client, install_id="guest-install")
+        guest = register_guest(client, auth_headers, install_id="guest-install")
 
         again = register_device(
             client,
@@ -264,20 +279,21 @@ class TestDeviceRegistration:
         adopted = db.get(Device, uuid.UUID(old["device_id"]))
         assert adopted.install_id == "android-id-1"
 
-    def test_a_guest_row_cannot_be_claimed_from_another_network(
-        self, client: TestClient, db: Session
+    def test_a_guest_row_cannot_be_taken_over_by_its_install_id(
+        self, client: TestClient, auth_headers: dict[str, str], db: Session
     ) -> None:
-        """A guest's install id is its only credential, so matching on it is network-scoped."""
-        owner = register_user(client, "owner@example.com")
-        register_device(client, owner, wifi_mac=VALID_MAC, install_id="owner-install")
-        neighbour = register_user(client, "neighbour@example.com")
-        register_device(client, neighbour, wifi_mac=OTHER_MAC, install_id="neighbour-install")
+        """BE-021: an install id is a client claim; only the device token finds a guest row."""
+        register_device(client, auth_headers)
+        victim = register_guest(
+            client, auth_headers, install_id="guest-install", push_token="victim-token"
+        )
 
-        here = register_device(client, wifi_mac=VALID_MAC, install_id="guest-install")
-        there = register_device(client, wifi_mac=OTHER_MAC, install_id="guest-install")
+        attacker = register_guest(
+            client, auth_headers, install_id="guest-install", push_token="attacker-token"
+        )
 
-        assert there["device_id"] != here["device_id"]
-        assert db.get(Device, uuid.UUID(there["device_id"])).user_id is None
+        assert attacker["device_id"] != victim["device_id"]
+        assert db.get(Device, uuid.UUID(victim["device_id"])).push_token == "victim-token"
 
     def test_registers_device_and_returns_id(
         self, client: TestClient, auth_headers: dict[str, str]
@@ -338,7 +354,7 @@ class TestDeviceRegistration:
     ) -> None:
         register_device(client, auth_headers)
 
-        content = register_device(client, headers=None, device_name="Visitor")
+        content = register_guest(client, auth_headers, device_name="Visitor")
 
         assert content["is_guest"] is True
 
@@ -347,7 +363,7 @@ class TestDeviceRegistration:
     ) -> None:
         register_device(client, auth_headers)
 
-        content = register_device(client, headers=None, device_name="Visitor")
+        content = register_guest(client, auth_headers, device_name="Visitor")
 
         assert content["device_token"]
 
@@ -374,17 +390,33 @@ class TestDeviceRegistration:
         assert _codes(response) == [ErrorCode.TOKEN_INVALID.value]
 
     def test_guest_cannot_register_against_unclaimed_network(self, client: TestClient) -> None:
-        """A guest joins an existing network; it never creates an ownerless one."""
+        """A guest joins only by invite; it never creates an ownerless network."""
         response = client.post("/devices/register", json=device_payload())
 
-        assert response.status_code == 404
-        assert _codes(response) == [ErrorCode.DEVICE_NOT_FOUND.value]
+        assert response.status_code == 403
+        assert _codes(response) == [ErrorCode.INVITE_REQUIRED.value]
+
+    def test_guest_cannot_join_a_claimed_network_by_bssid_alone(
+        self, client: TestClient, auth_headers: dict[str, str], db: Session
+    ) -> None:
+        """SEC-003: naming a claimed BSSID no longer adds a device to someone's network."""
+        register_device(client, auth_headers)
+
+        response = client.post("/devices/register", json=device_payload(device_name="Intruder"))
+
+        assert response.status_code == 403
+        assert _codes(response) == [ErrorCode.INVITE_REQUIRED.value]
+        assert response.json()["errors"][0]["field"] == "invite_code"
+        names = {
+            d["device_name"] for d in _content(client.get("/devices/list", headers=auth_headers))
+        }
+        assert "Intruder" not in names
 
     def test_guest_device_has_null_user_id(
         self, client: TestClient, auth_headers: dict[str, str], db: Session
     ) -> None:
         register_device(client, auth_headers)
-        guest = register_device(client, headers=None, device_name="Visitor")
+        guest = register_guest(client, auth_headers, device_name="Visitor")
 
         device = db.get(Device, uuid.UUID(guest["device_id"]))
         assert device.user_id is None
@@ -399,7 +431,7 @@ class TestDeviceList:
     ) -> None:
         """Scoped by network, not owner."""
         register_device(client, auth_headers, device_name="Mine")
-        register_device(client, headers=None, device_name="Visitor")
+        register_guest(client, auth_headers, device_name="Visitor")
 
         response = client.get("/devices/list", headers=auth_headers)
 
@@ -423,7 +455,12 @@ class TestDeviceList:
     ) -> None:
         register_device(client, auth_headers, device_name="Admin phone")
         member = register_user(client, "member@example.com")
-        register_device(client, member, device_name="Member phone")
+        register_device(
+            client,
+            member,
+            device_name="Member phone",
+            invite_code=create_invite(client, auth_headers),
+        )
 
         response = client.get("/devices/list", headers=member)
 
@@ -433,7 +470,7 @@ class TestDeviceList:
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:
         register_device(client, auth_headers, device_name="Mine")
-        register_device(client, headers=None, device_name="Visitor")
+        register_guest(client, auth_headers, device_name="Visitor")
 
         response = client.get("/devices/list", headers=auth_headers)
 
@@ -444,7 +481,7 @@ class TestDeviceList:
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:
         register_device(client, auth_headers)
-        guest = register_device(client, headers=None, device_name="Visitor")
+        guest = register_guest(client, auth_headers, device_name="Visitor")
 
         response = client.get(
             "/devices/list",
@@ -573,7 +610,7 @@ class TestHeartbeat:
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:
         register_device(client, auth_headers)
-        guest = register_device(client, headers=None, device_name="Visitor")
+        guest = register_guest(client, auth_headers, device_name="Visitor")
 
         response = client.put(
             f"/devices/{guest['device_id']}/heartbeat",
@@ -587,7 +624,7 @@ class TestHeartbeat:
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:
         owned = register_device(client, auth_headers, device_name="Mine")
-        guest = register_device(client, headers=None, device_name="Visitor")
+        guest = register_guest(client, auth_headers, device_name="Visitor")
 
         response = client.put(
             f"/devices/{owned['device_id']}/heartbeat",
@@ -628,7 +665,7 @@ class TestDeviceRemoval:
         self, client: TestClient, auth_headers: dict[str, str], db: Session
     ) -> None:
         register_device(client, auth_headers)
-        guest = register_device(client, headers=None, device_name="Visitor")
+        guest = register_guest(client, auth_headers, device_name="Visitor")
 
         response = client.delete(f"/devices/{guest['device_id']}", headers=auth_headers)
 

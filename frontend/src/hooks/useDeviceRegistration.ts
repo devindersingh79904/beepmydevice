@@ -3,7 +3,10 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import DeviceInfo from 'react-native-device-info';
 
+import {isApiErrorArray} from '@services/api';
 import * as deviceService from '@services/device';
+import {INVITE_ERROR_CODES} from '@/types/api';
+import type {DeviceRegisterRequest} from '@/types/device';
 import {HEARTBEAT_INTERVAL_MS, STORAGE_KEYS} from '@utils/constants';
 import {getLogger} from '@utils/logger';
 import {getItem, removeItem} from '@utils/storage';
@@ -13,10 +16,42 @@ const logger = getLogger('use-device-registration');
 /** Distinct from both a user ID and null, which means signed out. */
 const UNSET_USER = Symbol('unset-user');
 
+/** What came of entering an invite code. Failures from the API are thrown as ApiError[]. */
+export type JoinResult =
+  | {kind: 'joined'; networkName: string | null; isHome: boolean}
+  | {kind: 'no-wifi'};
+
 export interface UseDeviceRegistrationResult {
   deviceId: string | null;
   /** True when the WiFi BSSID could not be read; the UI must ask for location. */
   needsLocationPermission: boolean;
+  /** True when the server refused a guest without an invite (INVITE_002). */
+  needsInvite: boolean;
+  /** Register this phone with an admin's invite code. */
+  joinWithCode: (code: string) => Promise<JoinResult>;
+}
+
+function isInviteRequired(error: unknown): boolean {
+  return (
+    isApiErrorArray(error) &&
+    error.some(item => item.code === INVITE_ERROR_CODES.REQUIRED)
+  );
+}
+
+async function buildPayload(
+  wifiMac: string,
+  pushToken: string | null,
+): Promise<DeviceRegisterRequest> {
+  return {
+    device_name: await DeviceInfo.getDeviceName(),
+    device_type: deviceService.detectDeviceType(),
+    device_os_version: DeviceInfo.getSystemVersion(),
+    // Survives a reinstall, which the push token does not.
+    install_id: await DeviceInfo.getUniqueId(),
+    push_token: pushToken ?? '',
+    wifi_mac: wifiMac,
+    network_name: (await deviceService.getWifiNetworkName()) ?? undefined,
+  };
 }
 
 /**
@@ -33,6 +68,7 @@ export function useDeviceRegistration(
 ): UseDeviceRegistrationResult {
   const [deviceId, setDeviceId] = useState<string | null>(null);
   const [needsLocationPermission, setNeedsLocationPermission] = useState(false);
+  const [needsInvite, setNeedsInvite] = useState(false);
   const heartbeatTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   // A ref, not state: two calls in one render would both read stale state.
   const isRegistering = useRef(false);
@@ -52,24 +88,56 @@ export function useDeviceRegistration(
       }
       setNeedsLocationPermission(false);
 
-      const registeredId = await deviceService.registerDevice({
-        device_name: await DeviceInfo.getDeviceName(),
-        device_type: deviceService.detectDeviceType(),
-        device_os_version: DeviceInfo.getSystemVersion(),
-        // Survives a reinstall, which the push token does not.
-        install_id: await DeviceInfo.getUniqueId(),
-        push_token: pushToken ?? '',
-        wifi_mac: wifiMac,
-        network_name: (await deviceService.getWifiNetworkName()) ?? undefined,
-      });
-      setDeviceId(registeredId);
+      const result = await deviceService.registerDevice(
+        await buildPayload(wifiMac, pushToken),
+      );
+      setDeviceId(result.device_id);
+      setNeedsInvite(false);
       registeredMac.current = wifiMac;
     } catch (error) {
-      logger.error('Could not register this device', error);
+      if (isInviteRequired(error)) {
+        // Expected for a new guest: joining takes the admin's code.
+        // Also what a removed guest hears: its row is gone, so stop beating for it.
+        logger.info('Joining a network needs an invite code');
+        setNeedsInvite(true);
+        setDeviceId(null);
+        registeredMac.current = null;
+        await removeItem(STORAGE_KEYS.DEVICE_ID);
+      } else {
+        logger.error('Could not register this device', error);
+      }
     } finally {
       isRegistering.current = false;
     }
   }, [pushToken]);
+
+  const joinWithCode = useCallback(
+    async (code: string): Promise<JoinResult> => {
+      const wifiMac = await deviceService.getWifiMacAddress();
+      if (wifiMac === null) {
+        setNeedsLocationPermission(true);
+        return {kind: 'no-wifi'};
+      }
+      isRegistering.current = true;
+      try {
+        const result = await deviceService.registerDevice({
+          ...(await buildPayload(wifiMac, pushToken)),
+          invite_code: code.trim(),
+        });
+        setDeviceId(result.device_id);
+        setNeedsInvite(false);
+        registeredMac.current = wifiMac;
+        return {
+          kind: 'joined',
+          networkName: result.network_name,
+          isHome: result.status !== 'UNKNOWN',
+        };
+      } finally {
+        isRegistering.current = false;
+      }
+    },
+    [pushToken],
+  );
 
   useEffect(() => {
     if (!isPushReady || !isAuthReady) {
@@ -155,5 +223,5 @@ export function useDeviceRegistration(
     };
   }, [deviceId]);
 
-  return {deviceId, needsLocationPermission};
+  return {deviceId, needsLocationPermission, needsInvite, joinWithCode};
 }

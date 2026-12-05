@@ -8,11 +8,8 @@ from sqlalchemy.orm import Session
 from src.models.alert_log import AlertLog
 from src.models.device import Device
 from src.models.wifi_network import WiFiNetwork
-from src.services.device_service import (
-    current_network_id,
-    effective_status,
-    is_alertable,
-)
+from src.services.device_service import effective_status, is_alertable
+from src.services.network_service import current_network_id
 from src.utils.constants import DeviceStatus
 from src.utils.logger import get_logger
 
@@ -183,7 +180,9 @@ class AlertService:
     ) -> tuple[list[AlertLog], int]:
         """List the alerts that targeted one device, newest first.
 
-        Scoped by network admin, not ownership, so guests are covered.
+        Scoped by network admin, not ownership, so guests are covered; and to
+        the device's current network, so a device that moved does not carry the
+        old network's alerts (and its other device IDs) to its new admin.
 
         Raises:
             LookupError: If no such device exists.
@@ -195,7 +194,9 @@ class AlertService:
         self._require_admin(user_id, device.wifi_id)
 
         # target_devices holds IDs as text, which is how log_alert wrote them.
-        targeted = AlertLog.target_devices.contains([str(device_id)])
+        targeted = AlertLog.target_devices.contains([str(device_id)]) & (
+            AlertLog.wifi_id == device.wifi_id
+        )
         total = self._db.execute(
             select(func.count()).select_from(AlertLog).where(targeted)
         ).scalar_one()

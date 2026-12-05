@@ -119,3 +119,12 @@ export function initials(email: string): string {
 export function count(n: number, noun: string, plural?: string): string {
   return n === 1 ? `1 ${noun}` : `${n} ${plural ?? `${noun}s`}`;
 }
+
+/** "14:05", local; when an invite expires. */
+export function clockTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return 'Unknown';
+  }
+  return date.toLocaleTimeString(undefined, {hour: '2-digit', minute: '2-digit'});
+}

@@ -200,54 +200,58 @@ in the body, so a client cannot ask to be an owner.
 }
 ```
 
+`invite_code` (optional) redeems an admin's invite: required for a guest with
+no device token, optional for a signed-in user joining someone else's network.
+
 **With a user token — owned device**
 
 ```json
-{ "device_id": "uuid", "is_guest": false, "device_token": null }
+{ "device_id": "uuid", "is_guest": false, "device_token": null,
+  "network_name": "Home-WiFi", "status": "ONLINE" }
 ```
 
 **Without a token — guest device**
 
 ```json
-{ "device_id": "uuid", "is_guest": true, "device_token": "…" }
+{ "device_id": "uuid", "is_guest": true, "device_token": "…",
+  "network_name": "Home-WiFi", "status": "ONLINE" }
 ```
 
-A guest belongs to the WiFi network but to no account. It appears in the
-admin's device list immediately, with no approval step, and can be alerted
-straight away. `device_token` authorises only that device's own heartbeat —
-never listing, never alerting — so a guest can stay visible without holding an
-account or gaining any ability to act on the network.
+**A BSSID alone never admits anyone to another account's network** (decision
+D1 in `docs/AUDIT.md`). A network is identified by its admin plus its BSSID, so
+two accounts on the same router have two separate networks.
 
-An owned registration finds or creates the `wifi_networks` row for the MAC. A
-**guest registration requires the network to already exist**: otherwise the
-first device on an unknown MAC would create an ownerless network that nobody
-could ever administer. A guest naming an unclaimed MAC gets **404** with
-`DEVICE_001`.
+- **Guest (no token):** needs an `invite_code`; it is placed in the invite's
+  network. Without one: **403** `INVITE_002`. A returning guest presents its
+  `device_token` as the Bearer token and keeps its row; nothing else (not
+  `install_id`) finds a guest row. A guest whose row was removed needs a new
+  invite.
+- **Signed-in user:** joins, in order, a network they administer that has this
+  BSSID, a network they were admitted to by invite that has it, the network
+  their device is already in if this BSSID has the same SSID (another band or
+  mesh node, at most 16 BSSIDs per network), or else a new network of their own
+  on this BSSID. With an `invite_code` they become a member of the invite's
+  network and the device is placed there.
+- `status` is `ONLINE` when `wifi_mac` is one of the network's BSSIDs, else
+  `UNKNOWN` (e.g. an invite redeemed away from home).
 
-Registering again **updates the existing row** rather than adding one. An
-owned device is matched on `install_id` across every network, and its row moves
-to the network it registers from. A guest is matched on the `device_token` it
-sends back as its Bearer token, and otherwise on `install_id` within this
-network only. Older clients fall back to a non-empty push token. Ownership has
-to match, so a re-registration never converts an owned device into a guest or
-the reverse.
-
-A `wifi_mac` no network has claimed is added to the device's current network
-when the `network_name` (SSID) matches it — the router's other band or a mesh
-node. Otherwise an owned device gets a new network, and a guest gets 404.
+An owned device's row is matched on `install_id` among the user's own devices,
+else on a non-empty push token. Two simultaneous first registrations on one
+BSSID end in one network, not an error.
 
 Errors: `VAL_002` malformed or placeholder `wifi_mac` (`02:00:00:00:00:00` is
 what Android reports without location access) · `DEVICE_003` unsupported
 `device_type` · `AUTH_003` a user token was supplied but is invalid (an expired
-session must not silently downgrade a device into a guest) · `DEVICE_001` a
-guest naming a `wifi_mac` no network has claimed.
+session must not silently downgrade a device into a guest) · `INVITE_002` a
+guest without an invite · `INVITE_001` the invite is unknown, expired, revoked
+or used (both 403, `field: "invite_code"`).
 
 ### GET /devices/list
 
 Query: `page`, `limit`, `sort`. Returns **every device on the network the
 caller administers**, guests included, each flagged with `is_guest`. For a user
-with several networks that is the one their devices last heartbeated on; the
-whole-network alert and `GET /devices/discovered` resolve the same network. A
+with several networks that is the oldest one they administer, fixed regardless
+of heartbeats; the whole-network alert and `GET /devices/discovered` resolve the same network. A
 user who administers none gets an empty list. Scoped by network
 rather than by owner — guest devices are precisely the ones an admin may need
 to find. Push tokens are never included.
@@ -281,8 +285,9 @@ credential belongs to a different device.
 ### DELETE /devices/{device_id}
 
 Unregisters a device and clears its push token. The network admin may remove
-any device on their network, guests included — that control is what makes open
-guest registration acceptable.
+any device on their network, guests included. Removing an invited member's
+device also revokes that member's membership (and removes their other devices
+on the network). Either way the device cannot rejoin without a new invite.
 
 ---
 
@@ -411,9 +416,55 @@ Query: `page`, `limit`. Returns the caller's alert history, newest first.
 
 Query: `page`, `limit`. Returns the alerts that targeted one device, newest
 first. Scoped by network administration rather than ownership, so an admin can
-read a guest device's history — a guest has no owner.
+read a guest device's history — a guest has no owner — and to the device's
+current network, so alerts sent on a network it has since left are not shown.
 
 Errors: `DEVICE_001` not found · `AUTH_004` device on another network.
+
+---
+
+## Networks
+
+Invites are how anyone joins a network they do not administer. A code is
+10 symbols shown as `ABCDE-FGHJK`, single-use, valid for 30 minutes, and stored
+only as a keyed hash; at most 10 are open per network. All four endpoints need a
+user token; a guest device token gets `AUTH_003`.
+
+### POST /networks/invites
+
+Issues an invite to the caller's network (the same one `GET /devices/list`
+shows). **201**:
+
+```json
+{ "invite_id": "uuid", "code": "ABCDE-FGHJK", "network_name": "Home-WiFi",
+  "expires_at": "…", "created_at": "…" }
+```
+
+The code is returned only here. Errors: `INVITE_003` the caller administers no
+network (404) · `INVITE_004` too many open invites (409).
+
+### GET /networks/invites
+
+The open invites on the caller's network, newest first, as
+`{invite_id, expires_at, created_at}` — never the code. Empty when the caller
+has no network.
+
+### DELETE /networks/invites/{invite_id}
+
+Revokes an open invite. Errors: `INVITE_005` no open invite with that ID on a
+network the caller administers (404).
+
+### POST /networks/join
+
+```json
+{ "code": "ABCDE-FGHJK" }
+```
+
+Redeems an invite as the signed-in user, who becomes a member: their devices
+then join that network when they register on one of its BSSIDs. Returns
+`{wifi_id, network_name}`. Case, spaces and dashes in the code are ignored.
+Errors: `INVITE_001` unknown, expired, revoked or used (403,
+`field: "invite_code"`).
 
 ---
 
@@ -456,6 +507,11 @@ user.
 | `ALERT_003` | Permission denied | Banner |
 | `ALERT_004` | Push notification failed | Banner |
 | `ALERT_005` | Guest cannot send alerts | Banner |
+| `INVITE_001` | Invite code invalid, expired, revoked or used | Show under the code field |
+| `INVITE_002` | Joining needs an invite code | Show under the code field |
+| `INVITE_003` | No network to invite to | Banner |
+| `INVITE_004` | Too many open invites | Banner |
+| `INVITE_005` | Invite not found | Banner |
 | `VAL_001` | Missing required field | Highlight field |
 | `VAL_002` | Invalid field format | Highlight field |
 | `VAL_003` | Invalid email format | Highlight field |

@@ -19,9 +19,11 @@ from src.utils.constants import (
 )
 from tests.conftest import (
     OTHER_MAC,
+    create_invite,
     VALID_MAC,
     PushRecorder,
     register_device,
+    register_guest,
     register_user,
 )
 
@@ -68,8 +70,8 @@ class TestAlertAuthorization:
     ) -> None:
         """Ownership is not required of targets -- guests have no owner at all."""
         register_device(client, auth_headers, device_name="Mine")
-        guest = register_device(
-            client, headers=None, device_name="Visitor", push_token="guest-token"
+        guest = register_guest(
+            client, auth_headers, device_name="Visitor", push_token="guest-token"
         )
 
         response = client.post(
@@ -86,7 +88,7 @@ class TestAlertAuthorization:
     ) -> None:
         """A guest holds no user token, so it fails authentication."""
         register_device(client, auth_headers)
-        guest = register_device(client, headers=None, device_name="Visitor")
+        guest = register_guest(client, auth_headers, device_name="Visitor")
 
         response = client.post(
             "/alerts/send",
@@ -101,7 +103,7 @@ class TestAlertAuthorization:
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:
         register_device(client, auth_headers)
-        guest = register_device(client, headers=None, device_name="Visitor")
+        guest = register_guest(client, auth_headers, device_name="Visitor")
 
         response = client.post(
             "/alerts/send",
@@ -185,6 +187,107 @@ class TestAlertAuthorization:
         assert _codes(response) == [ErrorCode.NO_TARGET_DEVICES.value]
         assert mock_push.all_tokens == []
 
+    # -- D1: a reported BSSID alone never puts anyone in another's group ----
+
+    def test_pre_claiming_a_bssid_gains_the_attacker_nothing(
+        self, client: TestClient, mock_push: PushRecorder
+    ) -> None:
+        """SEC-001: the attacker registers the victim's BSSID first; the victim is unaffected."""
+        attacker = register_user(client, "attacker@example.com")
+        register_device(client, attacker, device_name="Attacker phone", push_token="atk")
+        victim = register_user(client, "victim@example.com")
+        target = register_device(client, victim, device_name="Victim phone", push_token="vic")
+
+        # Reads first: a rejected request rolls back the test's shared session.
+        attacker_list = client.get("/devices/list", headers=attacker).json()["data"]["content"]
+        victim_list = client.get("/devices/list", headers=victim).json()["data"]["content"]
+        everyone = client.post("/alerts/send", json={"device_ids": []}, headers=attacker)
+        named = client.post(
+            "/alerts/send", json={"device_ids": [target["device_id"]]}, headers=attacker
+        )
+
+        assert {d["device_name"] for d in attacker_list} == {"Attacker phone"}
+        assert {d["device_name"] for d in victim_list} == {"Victim phone"}
+        assert named.status_code == 403
+        assert _codes(named) == [ErrorCode.PERMISSION_DENIED.value]
+        assert everyone.status_code == 200
+        assert "vic" not in mock_push.all_tokens
+
+    def test_the_victim_still_alerts_their_own_devices_after_a_pre_claim(
+        self, client: TestClient, mock_push: PushRecorder
+    ) -> None:
+        attacker = register_user(client, "attacker@example.com")
+        register_device(client, attacker, push_token="atk")
+        victim = register_user(client, "victim@example.com")
+        target = register_device(client, victim, push_token="vic")
+
+        response = client.post(
+            "/alerts/send", json={"device_ids": [target["device_id"]]}, headers=victim
+        )
+
+        assert response.status_code == 200
+        assert mock_push.all_tokens == ["vic"]
+
+    def test_a_visitor_does_not_join_the_hosts_network(
+        self, client: TestClient, auth_headers: dict[str, str], mock_push: PushRecorder
+    ) -> None:
+        """BE-006: a signed-in visitor at a friend's BSSID gets no view of the friend's group."""
+        host_phone = register_device(client, auth_headers, device_name="Host", push_token="host")
+        visitor = register_user(client, "visitor@example.com")
+        register_device(client, visitor, device_name="Home", install_id="v", wifi_mac=OTHER_MAC)
+        register_device(client, visitor, device_name="Home", install_id="v", wifi_mac=VALID_MAC)
+
+        host_list = client.get("/devices/list", headers=auth_headers).json()["data"]["content"]
+        response = client.post(
+            "/alerts/send", json={"device_ids": [host_phone["device_id"]]}, headers=visitor
+        )
+
+        assert _codes(response) == [ErrorCode.PERMISSION_DENIED.value]
+        assert {d["device_name"] for d in host_list} == {"Host"}
+        assert mock_push.all_tokens == []
+
+    def test_an_invited_member_is_alertable_but_cannot_alert(
+        self, client: TestClient, auth_headers: dict[str, str], mock_push: PushRecorder
+    ) -> None:
+        admin_phone = register_device(client, auth_headers, push_token="admin")
+        member = register_user(client, "member@example.com")
+        member_phone = register_device(
+            client, member, push_token="member", invite_code=create_invite(client, auth_headers)
+        )
+
+        by_admin = client.post(
+            "/alerts/send", json={"device_ids": [member_phone["device_id"]]}, headers=auth_headers
+        )
+        by_member = client.post(
+            "/alerts/send", json={"device_ids": [admin_phone["device_id"]]}, headers=member
+        )
+
+        assert by_admin.status_code == 200
+        assert _codes(by_member) == [ErrorCode.PERMISSION_DENIED.value]
+        assert mock_push.all_tokens == ["member"]
+
+    def test_a_removed_member_is_no_longer_alertable(
+        self, client: TestClient, auth_headers: dict[str, str], mock_push: PushRecorder
+    ) -> None:
+        register_device(client, auth_headers, push_token="admin")
+        member = register_user(client, "member@example.com")
+        phone = register_device(
+            client,
+            member,
+            push_token="member",
+            install_id="m",
+            invite_code=create_invite(client, auth_headers),
+        )
+        client.delete(f"/devices/{phone['device_id']}", headers=auth_headers)
+        again = register_device(client, member, push_token="member", install_id="m")
+
+        response = client.post(
+            "/alerts/send", json={"device_ids": [again["device_id"]]}, headers=auth_headers
+        )
+
+        assert _codes(response) == [ErrorCode.PERMISSION_DENIED.value]
+        assert mock_push.all_tokens == []
+
 
 class TestSendAlert:
     """POST /alerts/send."""
@@ -228,7 +331,7 @@ class TestSendAlert:
         self, client: TestClient, auth_headers: dict[str, str], mock_push: PushRecorder
     ) -> None:
         register_device(client, auth_headers, push_token="owner-token")
-        register_device(client, headers=None, device_name="Visitor", push_token="guest-token")
+        register_guest(client, auth_headers, device_name="Visitor", push_token="guest-token")
 
         client.post("/alerts/send", json={"device_ids": []}, headers=auth_headers)
 

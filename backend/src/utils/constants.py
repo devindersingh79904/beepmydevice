@@ -46,6 +46,30 @@ PLACEHOLDER_MACS: Final[frozenset[str]] = frozenset(
 )
 PLACEHOLDER_SSIDS: Final[frozenset[str]] = frozenset({"<unknown ssid>"})
 
+# Bound on the BSSIDs one network may hold (bands plus mesh nodes); a member's
+# phone can add one by roaming, so the number must not be open-ended.
+MAX_BSSIDS_PER_NETWORK: Final[int] = 16
+
+# ---------------------------------------------------------------------------
+# Network invites: joining a network you do not administer needs one.
+# Shared with the frontends (INVITE_CODE_LENGTH, the alphabet).
+# ---------------------------------------------------------------------------
+INVITE_EXPIRE_MINUTES: Final[int] = 30
+MAX_ACTIVE_INVITES_PER_NETWORK: Final[int] = 10
+# 10 symbols from 30 is about 49 bits: out of reach online within the lifetime.
+INVITE_CODE_LENGTH: Final[int] = 10
+INVITE_CODE_GROUP_SIZE: Final[int] = 5
+# No 0/O, 1/I/L or U, so a code read aloud or off a screen survives the trip.
+INVITE_CODE_ALPHABET: Final[str] = "ABCDEFGHJKMNPQRSTVWXYZ23456789"
+INVITE_CODE_SEPARATOR: Final[str] = "-"
+# Typed codes may carry spaces and dashes; anything longer is not a code.
+INVITE_CODE_INPUT_MAX_LENGTH: Final[int] = 32
+# Success messages of the /networks endpoints.
+MSG_INVITE_CREATED: Final[str] = "Invite created"
+MSG_INVITES_RETRIEVED: Final[str] = "Invites retrieved"
+MSG_INVITE_REVOKED: Final[str] = "Invite revoked"
+MSG_NETWORK_JOINED: Final[str] = "Joined network"
+
 # ---------------------------------------------------------------------------
 # Push notifications
 # ---------------------------------------------------------------------------
@@ -137,6 +161,13 @@ class ErrorCode(str, Enum):
     DEVICE_ALREADY_REGISTERED = "DEVICE_004"
     UNKNOWN_SCAN_NETWORK = "DEVICE_005"
 
+    # Network invites
+    INVITE_INVALID = "INVITE_001"
+    INVITE_REQUIRED = "INVITE_002"
+    NO_NETWORK_TO_INVITE = "INVITE_003"
+    TOO_MANY_INVITES = "INVITE_004"
+    INVITE_NOT_FOUND = "INVITE_005"
+
     # Alert
     DIFFERENT_WIFI_NETWORKS = "ALERT_001"
     NO_TARGET_DEVICES = "ALERT_002"
@@ -166,6 +197,11 @@ ERROR_MESSAGES: Final[dict[ErrorCode, str]] = {
     ErrorCode.INVALID_DEVICE_TYPE: "Unsupported device type",
     ErrorCode.DEVICE_ALREADY_REGISTERED: "This device is already registered",
     ErrorCode.UNKNOWN_SCAN_NETWORK: "You do not administer this WiFi network",
+    ErrorCode.INVITE_INVALID: "This invite code is not valid. It may have expired or been used.",
+    ErrorCode.INVITE_REQUIRED: ("Joining this network needs an invite code from its owner."),
+    ErrorCode.NO_NETWORK_TO_INVITE: "You do not administer a WiFi network yet",
+    ErrorCode.TOO_MANY_INVITES: "Too many open invites. Revoke one or wait for it to expire.",
+    ErrorCode.INVITE_NOT_FOUND: "Invite not found",
     ErrorCode.DIFFERENT_WIFI_NETWORKS: "All devices must be on the same WiFi network",
     ErrorCode.NO_TARGET_DEVICES: "No devices available to alert",
     ErrorCode.PERMISSION_DENIED: "You do not have permission to alert this device",

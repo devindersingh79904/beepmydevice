@@ -59,7 +59,13 @@ beforeEach(() => {
   deviceService.getWifiMacAddress.mockResolvedValue('00:1A:2B:3C:4D:5E');
   deviceService.getWifiNetworkName.mockResolvedValue('Home-WiFi');
   deviceService.getBatteryLevel.mockResolvedValue(80);
-  deviceService.registerDevice.mockResolvedValue('device-1');
+  deviceService.registerDevice.mockResolvedValue({
+    device_id: 'device-1',
+    is_guest: false,
+    device_token: null,
+    network_name: 'Home-WiFi',
+    status: 'ONLINE',
+  });
   deviceService.detectDeviceType.mockReturnValue('android');
   deviceService.sendHeartbeat.mockResolvedValue(undefined);
   notificationService.requestPermissionAndGetToken.mockResolvedValue('push-token');
@@ -191,6 +197,57 @@ describe('useDeviceRegistration', () => {
     expect(deviceService.sendHeartbeat).toHaveBeenCalled();
 
     jest.useRealTimers();
+  });
+
+  it('asks a new guest for an invite when the server requires one', async () => {
+    deviceService.registerDevice.mockRejectedValueOnce([
+      {code: 'INVITE_002', message: 'needs an invite', field: 'invite_code'},
+    ]);
+
+    const {result} = renderHook(() => useDeviceRegistration('push-token', true, null, true));
+
+    await waitFor(() => expect(result.current.needsInvite).toBe(true));
+    expect(result.current.deviceId).toBeNull();
+  });
+
+  it('joins with an invite code and clears the invite prompt', async () => {
+    deviceService.registerDevice.mockRejectedValueOnce([
+      {code: 'INVITE_002', message: 'needs an invite'},
+    ]);
+    const {result} = renderHook(() => useDeviceRegistration('push-token', true, null, true));
+    await waitFor(() => expect(result.current.needsInvite).toBe(true));
+    deviceService.registerDevice.mockResolvedValueOnce({
+      device_id: 'guest-1',
+      is_guest: true,
+      device_token: 'device-token',
+      network_name: 'Friends-WiFi',
+      status: 'ONLINE',
+    });
+
+    let outcome: unknown;
+    await act(async () => {
+      outcome = await result.current.joinWithCode(' ABCDE-FGHJK ');
+    });
+
+    expect(deviceService.registerDevice).toHaveBeenLastCalledWith(
+      expect.objectContaining({invite_code: 'ABCDE-FGHJK'}),
+    );
+    expect(outcome).toEqual({kind: 'joined', networkName: 'Friends-WiFi', isHome: true});
+    expect(result.current.needsInvite).toBe(false);
+    expect(result.current.deviceId).toBe('guest-1');
+  });
+
+  it('reports no WiFi instead of joining when the BSSID is unreadable', async () => {
+    const {result} = renderHook(() => useDeviceRegistration('push-token', true, null, true));
+    await waitFor(() => expect(result.current.deviceId).toBe('device-1'));
+    deviceService.getWifiMacAddress.mockResolvedValue(null);
+
+    let outcome: unknown;
+    await act(async () => {
+      outcome = await result.current.joinWithCode('ABCDE-FGHJK');
+    });
+
+    expect(outcome).toEqual({kind: 'no-wifi'});
   });
 
   it('asks for location permission when the BSSID cannot be read', async () => {

@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from src.models.discovered_device import DiscoveredDevice
 from src.models.wifi_network import WiFiNetwork
 from src.schemas.discovery import DiscoveredDeviceInput
-from src.services.device_service import network_for_mac
+from src.services.network_service import admin_network_for_bssid
 from src.utils.constants import DISCOVERY_RETENTION_HOURS
 from src.utils.logger import get_logger
 from src.utils.validators import normalize_mac_address
@@ -115,8 +115,9 @@ class DiscoveryService:
 
     def _require_admin(self, user_id: uuid.UUID, wifi_mac: str) -> uuid.UUID:
         """Resolve a reported MAC to a network this user administers."""
-        network = network_for_mac(self._db, wifi_mac)
-        if network is None or network.user_id != user_id:
+        # Only this user's own networks: another admin may hold the same BSSID.
+        network = admin_network_for_bssid(self._db, user_id, wifi_mac)
+        if network is None:
             logger.warning(
                 f"User {user_id} submitted a scan for unowned network "
                 f"{normalize_mac_address(wifi_mac)}"

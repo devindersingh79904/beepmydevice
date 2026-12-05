@@ -11,7 +11,14 @@ from sqlalchemy.orm import Session
 from src.models.device import Device
 from src.models.user import User
 from src.utils.constants import ErrorCode
-from tests.conftest import PushRecorder, register_device, register_user
+from tests.conftest import (
+    OTHER_MAC,
+    PushRecorder,
+    create_invite,
+    register_device,
+    register_guest,
+    register_user,
+)
 
 PASSWORD = "CorrectHorse9"
 NEW_PASSWORD = "FreshHorse42"
@@ -300,7 +307,7 @@ class TestNotificationPreferences:
         headers = register_user(client)
         client.put("/auth/preferences", json={"alert_on_silent": True}, headers=headers)
         register_device(client, headers, push_token="owner-token")
-        guest = register_device(client, headers=None, push_token="guest-token")
+        guest = register_guest(client, headers, push_token="guest-token")
 
         client.post(
             "/alerts/send",
@@ -316,9 +323,7 @@ class TestNotificationPreferences:
     ) -> None:
         headers = register_user(client)
         register_device(client, headers, push_token="owner-token")
-        guest = register_device(
-            client, headers=None, device_name="Visitor", push_token="guest-token"
-        )
+        guest = register_guest(client, headers, device_name="Visitor", push_token="guest-token")
         client.put(
             "/auth/preferences",
             json={"notifications_enabled": False},
@@ -339,6 +344,32 @@ class TestNotificationPreferences:
 
 class TestDeviceAlertHistory:
     """GET /alerts/logs/device/{device_id}."""
+
+    def test_a_moved_device_does_not_bring_its_old_networks_history(
+        self, client: TestClient, mock_push: PushRecorder
+    ) -> None:
+        """SEC-014: the new admin must not read alerts sent on the device's old network."""
+        admin = register_user(client)
+        register_device(client, admin, push_token="admin-token")
+        member = register_user(client)
+        phone = register_device(
+            client, member, install_id="m", push_token="m", invite_code=create_invite(client, admin)
+        )
+        client.post("/alerts/send", json={"device_ids": [phone["device_id"]]}, headers=admin)
+        moved = register_device(
+            client,
+            member,
+            install_id="m",
+            push_token="m",
+            wifi_mac=OTHER_MAC,
+            network_name="Office",
+        )
+
+        response = client.get(f"/alerts/logs/device/{moved['device_id']}", headers=member)
+
+        assert moved["device_id"] == phone["device_id"]
+        assert response.status_code == 200
+        assert _content(response) == []
 
     def test_returns_alerts_that_targeted_the_device(
         self, client: TestClient, mock_push: PushRecorder
@@ -373,9 +404,7 @@ class TestDeviceAlertHistory:
     ) -> None:
         headers = register_user(client)
         register_device(client, headers, push_token="owner-token")
-        guest = register_device(
-            client, headers=None, device_name="Visitor", push_token="guest-token"
-        )
+        guest = register_guest(client, headers, device_name="Visitor", push_token="guest-token")
         client.post(
             "/alerts/send",
             json={"device_ids": [guest["device_id"]]},

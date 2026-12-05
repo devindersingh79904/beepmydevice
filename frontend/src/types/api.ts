@@ -44,6 +44,16 @@ export const ERROR_PREFIX = {
   DEVICE: 'DEVICE_',
   ALERT: 'ALERT_',
   VALIDATION: 'VAL_',
+  INVITE: 'INVITE_',
+} as const;
+
+/** Invite failures. Must match the INVITE_* codes in `backend/src/utils/constants.py`. */
+export const INVITE_ERROR_CODES = {
+  INVALID: 'INVITE_001',
+  REQUIRED: 'INVITE_002',
+  NO_NETWORK: 'INVITE_003',
+  TOO_MANY: 'INVITE_004',
+  NOT_FOUND: 'INVITE_005',
 } as const;
 
 /**

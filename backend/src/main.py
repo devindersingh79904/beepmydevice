@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse
 
 from src.config import settings
 from src.middleware.logging_middleware import LoggingMiddleware
-from src.routes import alerts, auth, devices, websocket
+from src.routes import alerts, auth, devices, networks, websocket
 from src.utils.constants import ErrorCode
 from src.utils.logger import get_logger, log_exception
 from src.utils.responses import build_error, error_response, single_error_response
@@ -101,6 +101,7 @@ app.add_middleware(LoggingMiddleware)
 app.include_router(auth.router)
 app.include_router(devices.router)
 app.include_router(alerts.router)
+app.include_router(networks.router)
 app.include_router(websocket.router)
 
 
