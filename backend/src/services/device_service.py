@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from jose import ExpiredSignatureError, JWTError, jwt
+import jwt
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
@@ -155,10 +155,7 @@ class DeviceService:
         vacated = self._identity.retire(kept, found, device_info) | self._network_of(kept)
         device = self._write(kept, user_id, device_info)
         self._settle(device, network, mac_address)
-        if kept is None:
-            self._db.add(device)
-            self._db.flush()
-            vacated |= self._identity.retire_lookalikes(device)
+        vacated |= self._insert_if_new(device, kept)
         self._db.flush()
         logger.info(
             f"{'Re-registered' if kept is not None else 'Registered'} "
@@ -167,6 +164,14 @@ class DeviceService:
         )
         vacated.discard(network.wifi_id)
         return Registration(device, self._issue_token_if_guest(device), frozenset(vacated))
+
+    def _insert_if_new(self, device: Device, kept: Device | None) -> set[uuid.UUID]:
+        """Insert a fresh row and retire its look-alikes; a kept row is already tracked."""
+        if kept is not None:
+            return set()
+        self._db.add(device)
+        self._db.flush()
+        return self._identity.retire_lookalikes(device)
 
     @staticmethod
     def _network_of(device: Device | None) -> set[uuid.UUID]:
@@ -295,9 +300,9 @@ class DeviceService:
         """
         try:
             claims = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
-        except ExpiredSignatureError as exc:
+        except jwt.ExpiredSignatureError as exc:
             raise TokenExpiredError("Device token has expired") from exc
-        except JWTError as exc:
+        except jwt.InvalidTokenError as exc:
             raise TokenInvalidError("Invalid device token") from exc
 
         if claims.get("type") != "device":

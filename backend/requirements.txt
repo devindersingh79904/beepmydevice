@@ -1,8 +1,8 @@
 # --- Web framework -----------------------------------------------------------
-fastapi==0.104.1
-uvicorn[standard]==0.24.0
-python-multipart==0.0.6
-websockets==12.0
+# FastAPI pins Starlette; it is upgraded through this line (SEC-012).
+fastapi==0.165.2
+uvicorn[standard]==0.55.0
+websockets==17.4
 
 # --- Database ----------------------------------------------------------------
 sqlalchemy==2.0.23
@@ -10,12 +10,14 @@ psycopg2-binary==2.9.9
 alembic==1.13.0
 
 # --- Validation & settings ---------------------------------------------------
-pydantic==2.5.0
-pydantic-settings==2.1.0
+pydantic==2.14.4
+pydantic-settings==2.16.4
 email-validator==2.1.0
 
 # --- Authentication ----------------------------------------------------------
-python-jose[cryptography]==3.3.0
+# PyJWT, which firebase-admin needs anyway; [crypto] adds ES256 for APNs.
+# python-jose was dropped: unmaintained, with advisories that have no fix.
+PyJWT[crypto]==2.15.1
 passlib[bcrypt]==1.7.4
 bcrypt==4.1.1
 
@@ -24,18 +26,20 @@ firebase-admin==6.2.0
 # APNs is called over plain HTTP/2 rather than through a client library.
 # apns2 pins PyJWT<2.0 while firebase-admin requires PyJWT>=2.5, so the two
 # cannot coexist; Apple's token-authenticated API is a signed JWT and one POST,
-# which python-jose and httpx already cover.
+# which PyJWT and httpx already cover.
 httpx[http2]==0.25.2
 
 # --- Configuration -----------------------------------------------------------
-python-dotenv==1.0.0
+python-dotenv==1.2.4
 
 # --- Testing -----------------------------------------------------------------
-pytest==7.4.3
-pytest-asyncio==0.21.1
-pytest-cov==4.1.0
+pytest==9.2.0
+pytest-asyncio==1.5.0
+pytest-cov==7.1.0
+# Starlette's TestClient prefers it to httpx (deprecated there).
+httpx2==2.18.0
 
 # --- Tooling -----------------------------------------------------------------
-black==23.11.0
-pylint==3.0.2
+black==26.10.1
+pylint==4.1.5
 mypy==1.7.1

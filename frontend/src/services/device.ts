@@ -17,6 +17,7 @@ import type {
 } from '@/types/device';
 import type {Observation} from './discovery';
 import {API_ROUTES, PLACEHOLDER_MACS, STORAGE_KEYS} from '@utils/constants';
+import {saveDeviceToken} from '@utils/credentials';
 import {normalizeMacAddress} from '@utils/helpers';
 import {getLogger} from '@utils/logger';
 import {setItem} from '@utils/storage';
@@ -46,7 +47,7 @@ export async function registerDevice(
     // A guest's only credential; it authorises just this device's heartbeat.
     // Its own key: a guest response that lands after a sign-in must never
     // replace the session token (FE-002).
-    await setItem(STORAGE_KEYS.DEVICE_TOKEN, result.device_token);
+    await saveDeviceToken(result.device_token);
   }
   logger.info(`Registered as ${result.is_guest ? 'guest' : 'owned'} device`);
   return result;

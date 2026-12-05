@@ -246,7 +246,15 @@ password change and reset, and account deletion delete rows and close the
 sockets those sessions opened; a 30-second periodic check closes any other
 socket whose session ended. On the web the tokens stay in `localStorage`
 (D5): an XSS could still read them, a risk reduced by the short access token,
-rotation, server-side revocation and the CSP, not removed.
+rotation, server-side revocation and the CSP, not removed. The CSP (SEC-008)
+allows script only from the dashboard's own origin -- no inline script, no
+`eval`, no third-party host -- so an injected `<script>` or `onerror=` does not
+run. What remains: a bug in the dashboard's own bundle, or in a dependency
+inside it, that executes attacker-controlled data as code, or a compromise of
+the origin that serves the bundle. Either can read `localStorage` and replay
+the tokens for up to the refresh token's 7 days, until sign-out or a password
+change ends the session. On the phone the tokens are in the Android Keystore /
+iOS Keychain (FE-008), not in AsyncStorage.
 
 ---
 

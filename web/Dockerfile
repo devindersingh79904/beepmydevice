@@ -8,8 +8,13 @@
 #   docker build -t beepmydevice-web ./web
 #   docker run -p 8080:80 beepmydevice-web
 
+# Base images are pinned by digest, so two builds of one commit are the same
+# (DEP-007); bump the tag and digest together, deliberately:
+#   docker pull node:24-alpine && docker image inspect node:24-alpine --format '{{index .RepoDigests 0}}'
+
 # --- build ------------------------------------------------------------------
-FROM node:20.11-alpine AS build
+# Node 24, the active LTS.
+FROM node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54 AS build
 
 WORKDIR /app
 
@@ -43,7 +48,8 @@ ENV VITE_API_BASE_URL=$VITE_API_BASE_URL \
 RUN npm run build
 
 # --- serve ------------------------------------------------------------------
-FROM nginx:1.25-alpine AS serve
+# nginx 1.30, the stable branch.
+FROM nginx:1.30-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3 AS serve
 
 COPY --from=build /app/dist /usr/share/nginx/html
 
@@ -57,8 +63,17 @@ ENV API_UPSTREAM=api:8000
 ENV API_SCHEME=http
 ENV API_HOST=api
 
-# Only substitute API_*, or envsubst blanks nginx's own $-variables.
-ENV NGINX_ENVSUBST_FILTER="^API_"
+# Extra Content-Security-Policy connect-src origins (templates/snippets/
+# security-headers.conf.template). Empty is right for the default build, whose
+# API and socket are this origin, proxied above. A build with an absolute
+# VITE_API_BASE_URL or VITE_WS_URL must list those origins here, space
+# separated, or the browser blocks every request:
+#   CSP_CONNECT_SRC="https://api.example.com wss://api.example.com"
+ENV CSP_CONNECT_SRC=""
+
+# Only substitute API_* and CSP_*, or envsubst blanks nginx's own $-variables.
+# (A variable must be defined to be substituted, hence the empty default above.)
+ENV NGINX_ENVSUBST_FILTER="^(API_|CSP_)"
 
 EXPOSE 80
 

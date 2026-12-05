@@ -3,9 +3,9 @@
 import uuid
 from typing import Any
 
+import jwt
 import pytest
 from fastapi.testclient import TestClient
-from jose import jwt
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
@@ -40,7 +40,7 @@ def _delete(client: TestClient, headers: dict[str, str], password: str = PASSWOR
 def _user_id(headers: dict[str, str]) -> uuid.UUID:
     """The user ID these headers authenticate as."""
     token = headers["Authorization"].removeprefix("Bearer ")
-    return uuid.UUID(jwt.get_unverified_claims(token)["sub"])
+    return uuid.UUID(jwt.decode(token, options={"verify_signature": False})["sub"])
 
 
 def _count(db: Session, model: Any, *conditions: Any) -> int:

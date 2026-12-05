@@ -15,6 +15,7 @@ import pytest
 from fastapi import BackgroundTasks
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from src.middleware.rate_limit import limiter
 from src.routes import auth as auth_routes
@@ -386,3 +387,43 @@ class TestNoEmailsInLogs:
             dependency.throw(HTTPException(status_code=409, detail="private@example.com"))
 
         assert not log_lines
+
+
+# backend/docker/docker-compose.yml: the API trusts its own compose network,
+# where the dashboard's nginx (and the host's edge proxy, via the gateway) live.
+COMPOSE_NETWORK = "172.28.0.0/24"
+PROXY_PEER = ("172.28.0.3", 40000)
+ALICE = "203.0.113.7"
+BOB = "198.51.100.9"
+
+
+def _through_proxy(client: TestClient, trusted: str) -> TestClient:
+    """The app as uvicorn serves it with ``--forwarded-allow-ips=trusted``."""
+    proxied = ProxyHeadersMiddleware(client.app, trusted_hosts=trusted)
+    return TestClient(proxied, client=PROXY_PEER)
+
+
+def _login_from(client: TestClient, address: str) -> Any:
+    return client.post(
+        "/auth/login",
+        json={"email": "nobody@example.com", "password": PASSWORD},
+        headers={"X-Forwarded-For": address},
+    )
+
+
+class TestBehindTheProxy:
+    """SEC-019: behind a trusted proxy, each client has its own counters."""
+
+    def test_clients_behind_a_trusted_proxy_count_apart(self, client: TestClient) -> None:
+        proxied = _through_proxy(client, COMPOSE_NETWORK)
+        _exhaust(LOGIN_IP_LIMIT, ALICE)
+
+        _assert_limited(_login_from(proxied, ALICE))
+        assert _login_from(proxied, BOB).status_code != 429
+
+    def test_an_untrusted_peer_cannot_pick_its_address(self, client: TestClient) -> None:
+        """Uvicorn's default trusts only 127.0.0.1; a forged header changes nothing."""
+        proxied = _through_proxy(client, "127.0.0.1")
+        _exhaust(LOGIN_IP_LIMIT, PROXY_PEER[0])
+
+        _assert_limited(_login_from(proxied, BOB))

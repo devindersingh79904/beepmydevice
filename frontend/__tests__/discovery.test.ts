@@ -8,6 +8,7 @@ import {
   MDNS_TIMEOUT_MS,
   SWEEP_CONCURRENCY,
   SWEEP_LAST_HOST,
+  SWEEP_PORT,
   SWEEP_TIMEOUT_MS,
 } from '../src/utils/constants';
 
@@ -147,6 +148,39 @@ describe('sweepSubnet', () => {
 
     expect(await sweepSubnet()).toEqual([]);
     expect(global.fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe('sweepSubnet on Android (FE-017)', () => {
+  const {NativeModules} = jest.requireActual('react-native');
+  const originalFetch = global.fetch;
+
+  afterEach(() => {
+    delete NativeModules.LanProbe;
+    global.fetch = originalFetch;
+  });
+
+  it('probes with sockets, never http, so release builds need no cleartext', async () => {
+    const reachable = jest.fn(async (ip: string) => ip === '192.168.1.9');
+    NativeModules.LanProbe = {reachable};
+    global.fetch = jest.fn() as unknown as typeof fetch;
+
+    const found = await sweepSubnet();
+
+    expect(found.map(item => item.ip_address)).toEqual(['192.168.1.9']);
+    expect(reachable).toHaveBeenCalledTimes(SWEEP_LAST_HOST);
+    expect(reachable).toHaveBeenCalledWith('192.168.1.1', SWEEP_PORT, SWEEP_TIMEOUT_MS);
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it('counts a refused probe as nothing there', async () => {
+    NativeModules.LanProbe = {
+      reachable: jest.fn(async () => {
+        throw new Error('E_NOT_PRIVATE');
+      }),
+    };
+
+    expect(await sweepSubnet()).toEqual([]);
   });
 });
 

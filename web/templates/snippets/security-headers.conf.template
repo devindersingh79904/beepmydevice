@@ -1,0 +1,26 @@
+# Security headers for every response (SEC-008). Included by each location in
+# default.conf, never set at server level: nginx drops every inherited
+# add_header in a location that has one of its own (Cache-Control, say), which
+# is how index.html and /assets/ used to go out with none of these.
+#
+# Lives under templates/ so CSP_CONNECT_SRC is substituted at start. The
+# entrypoint writes it to conf.d/snippets/, which nginx.conf's conf.d/*.conf
+# does not reach, so it is only ever read where it is included.
+
+# Scripts, styles, fonts and images from this origin only: no inline script or
+# style, no eval, nothing from a CDN. React's `style` props go through the
+# CSSOM, which style-src does not govern. connect-src adds the API and status
+# socket origins when they are not this one (CSP_CONNECT_SRC, see the Dockerfile).
+add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self' ${CSP_CONNECT_SRC}; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" always;
+
+# Browsers honour HSTS only over HTTPS, so this is inert on plain http (local
+# runs) and takes effect behind the TLS edge that serves the dashboard. A
+# browser that has seen it refuses http for this host, and its subdomains, for
+# a year: serve the dashboard only over HTTPS once it is deployed.
+add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+
+add_header X-Content-Type-Options "nosniff" always;
+# frame-ancestors above, for browsers that predate it.
+add_header X-Frame-Options "DENY" always;
+add_header Referrer-Policy "no-referrer" always;
+add_header Permissions-Policy "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()" always;

@@ -23,7 +23,7 @@ engine = create_engine(
     echo=settings.DB_ECHO,
 )
 
-SessionLocal = sessionmaker(bind=engine, autocommit=False, autoflush=False)
+session_factory = sessionmaker(bind=engine, autocommit=False, autoflush=False)
 
 
 class Base(DeclarativeBase):
@@ -40,7 +40,7 @@ def session_scope(expected: tuple[type[Exception], ...] = ()) -> Iterator[Sessio
 
     An ``expected`` error rolls back without a traceback in the log.
     """
-    db = SessionLocal()
+    db = session_factory()
     try:
         yield db
         db.commit()

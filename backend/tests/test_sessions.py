@@ -171,7 +171,7 @@ class TestRefresh:
 
     def test_an_access_token_from_before_sessions_is_refused(self, client: TestClient) -> None:
         """Tokens of the old scheme name no session; their holders sign in again."""
-        from jose import jwt  # pylint: disable=import-outside-toplevel
+        import jwt  # pylint: disable=import-outside-toplevel
 
         legacy = jwt.encode(
             {
@@ -246,9 +246,10 @@ class TestRevocationPaths:
 
     def test_password_change_ends_every_other_session(self, client: TestClient) -> None:
         _email, first, second = _two_sessions(client)
-        with client.websocket_connect(STATUS_PATH) as own, client.websocket_connect(
-            STATUS_PATH
-        ) as other:
+        with (
+            client.websocket_connect(STATUS_PATH) as own,
+            client.websocket_connect(STATUS_PATH) as other,
+        ):
             own.send_text(first["token"])
             own.receive_json()
             other.send_text(second["token"])

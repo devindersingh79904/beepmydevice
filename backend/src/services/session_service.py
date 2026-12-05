@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from jose import ExpiredSignatureError, JWTError, jwt
+import jwt
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
@@ -85,9 +85,9 @@ def _decode(token: str, verify_exp: bool = True) -> dict[str, Any]:
             algorithms=[settings.JWT_ALGORITHM],
             options={"verify_exp": verify_exp},
         )
-    except ExpiredSignatureError as exc:
+    except jwt.ExpiredSignatureError as exc:
         raise TokenExpiredError("Token has expired") from exc
-    except JWTError as exc:
+    except jwt.InvalidTokenError as exc:
         raise TokenInvalidError("Invalid token") from exc
     # A device token authorises only its own heartbeat.
     if claims.get("type") != USER_TOKEN_TYPE:

@@ -12,8 +12,9 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+import jwt
+import pytest
 from fastapi.testclient import TestClient
-from jose import jwt
 from sqlalchemy import delete, func, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
@@ -70,7 +71,7 @@ def _rows(db: Session, **where: Any) -> list[Device]:
 def _user_id(headers: dict[str, str]) -> uuid.UUID:
     """The user ID these headers authenticate as."""
     token = headers["Authorization"].removeprefix("Bearer ")
-    return uuid.UUID(jwt.get_unverified_claims(token)["sub"])
+    return uuid.UUID(jwt.decode(token, options={"verify_signature": False})["sub"])
 
 
 def _join(client: TestClient, admin: dict[str, str], member: dict[str, str]) -> Any:
@@ -195,6 +196,27 @@ class TestOneRowPerInstall:
 
         stored = db.get(Device, uuid.UUID(device["device_id"]))
         assert stored is not None and stored.push_token is None
+
+    @pytest.mark.parametrize("token", ["../../x", "a/b", "a.b", "a%2Fb", "tok\n", "t" * 501])
+    def test_a_malformed_push_token_is_refused(
+        self, client: TestClient, auth_headers: dict[str, str], token: str
+    ) -> None:
+        """SEC-016: only the FCM/APNs charset; a '/' or '.' could steer the APNs path."""
+        response = client.post(
+            "/devices/register", json=device_payload(push_token=token), headers=auth_headers
+        )
+
+        assert response.status_code == 422
+        assert [error["field"] for error in response.json()["errors"]] == ["push_token"]
+
+    def test_an_fcm_shaped_push_token_is_accepted(
+        self, client: TestClient, auth_headers: dict[str, str], db: Session
+    ) -> None:
+        token = "dQw4w9WgXcQ:APA91bH-x_Y" + "z" * 120
+        device = register_device(client, auth_headers, push_token=token)
+
+        stored = db.get(Device, uuid.UUID(device["device_id"]))
+        assert stored is not None and stored.push_token == token
 
     def test_a_relaunch_without_a_push_token_keeps_the_row(
         self, client: TestClient, auth_headers: dict[str, str]

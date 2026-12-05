@@ -17,6 +17,10 @@
 #     API_SCHEME=https             API_HOST=api.example.com
 #
 # The proxy_ssl_* directives are ignored when API_SCHEME is http.
+#
+# Every location includes the security headers (snippets/security-headers.conf)
+# itself; there are none at server level, because nginx would drop them in any
+# location that adds a header of its own.
 upstream beepmydevice_api {
     server ${API_UPSTREAM};
 }
@@ -24,6 +28,8 @@ upstream beepmydevice_api {
 server {
     listen 80;
     server_name _;
+    # No nginx version in the Server header or error pages.
+    server_tokens off;
 
     root /usr/share/nginx/html;
     index index.html;
@@ -32,14 +38,11 @@ server {
     gzip_types text/css application/javascript application/json image/svg+xml;
     gzip_min_length 1024;
 
-    add_header X-Content-Type-Options nosniff always;
-    add_header X-Frame-Options DENY always;
-    add_header Referrer-Policy no-referrer always;
-
     # Hashed assets are immutable.
     location /assets/ {
         expires 1y;
         add_header Cache-Control "public, immutable";
+        include /etc/nginx/conf.d/snippets/security-headers.conf;
         try_files $uri =404;
     }
 
@@ -47,6 +50,7 @@ server {
     location /fonts/ {
         expires 30d;
         add_header Cache-Control "public";
+        include /etc/nginx/conf.d/snippets/security-headers.conf;
         try_files $uri =404;
     }
 
@@ -62,6 +66,7 @@ server {
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
+        include /etc/nginx/conf.d/snippets/security-headers.conf;
     }
 
     location /ws/ {
@@ -72,20 +77,20 @@ server {
         proxy_set_header Host ${API_HOST};
         proxy_ssl_server_name on;
         proxy_ssl_name ${API_HOST};
+        # The client's address, as for /api/v1/: the API keys limits on it (SEC-019).
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
         # The status socket is long-lived and mostly idle; nginx's 60s default would drop it.
         proxy_read_timeout 1h;
         proxy_send_timeout 1h;
+        include /etc/nginx/conf.d/snippets/security-headers.conf;
     }
-
-    # An add_header inside a location drops every server-level one, so the
-    # locations below that set Cache-Control repeat the security headers.
 
     # Never cache index.html, or browsers request asset names that no longer exist.
     location = /index.html {
         add_header Cache-Control "no-store";
-        add_header X-Content-Type-Options nosniff always;
-        add_header X-Frame-Options DENY always;
-        add_header Referrer-Policy no-referrer always;
+        include /etc/nginx/conf.d/snippets/security-headers.conf;
     }
 
     # The legal pages: static HTML rendered at build time from
@@ -93,14 +98,20 @@ server {
     # visit, since the Terms version changes them in place.
     location ~ ^/(privacy|terms|delete-account)(\.html)?$ {
         add_header Cache-Control "no-cache";
-        add_header X-Content-Type-Options nosniff always;
-        add_header X-Frame-Options DENY always;
-        add_header Referrer-Policy no-referrer always;
+        include /etc/nginx/conf.d/snippets/security-headers.conf;
         try_files /$1.html =404;
+    }
+
+    # Their stylesheet: not content-hashed, changed in place like them.
+    location = /legal.css {
+        add_header Cache-Control "no-cache";
+        include /etc/nginx/conf.d/snippets/security-headers.conf;
+        try_files $uri =404;
     }
 
     # Client-side routing fallback. $uri.html also serves any other static page.
     location / {
+        include /etc/nginx/conf.d/snippets/security-headers.conf;
         try_files $uri $uri.html $uri/ /index.html;
     }
 }

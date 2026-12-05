@@ -33,13 +33,15 @@ import {
 import type {SessionTokens} from './credentials';
 import {
   accessTokenNeedsRefresh,
+  clearDeviceToken,
   clearSessionTokens,
   getAccessToken,
+  getDeviceToken,
   getRefreshToken,
   saveSessionTokens,
 } from './credentials';
 import {getCorrelationId, getLogger} from './logger';
-import {getItem, removeItem} from './storage';
+import {removeItem} from './storage';
 
 declare module 'axios' {
   interface AxiosRequestConfig {
@@ -73,7 +75,7 @@ async function clearCredentials(): Promise<void> {
     await removeItem(STORAGE_KEYS.USER);
     return;
   }
-  await removeItem(STORAGE_KEYS.DEVICE_TOKEN);
+  await clearDeviceToken();
 }
 
 async function endSession(): Promise<void> {
@@ -180,7 +182,7 @@ export function createApiClient(): AxiosInstance {
     const token = config.skipSessionRefresh
       ? null
       : ((await getFreshAccessToken(instance)) ??
-        (await getItem<string>(STORAGE_KEYS.DEVICE_TOKEN)));
+        (await getDeviceToken()));
     if (token !== null) {
       config.headers[AUTHORIZATION_HEADER] = `Bearer ${token}`;
     }

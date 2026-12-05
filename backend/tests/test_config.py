@@ -82,6 +82,25 @@ class TestProductionBootChecks:
         assert "CORS_ORIGINS" in message
         assert origin in message
 
+    @pytest.mark.parametrize("level", ["DEBUG", "debug"])
+    def test_refuses_debug_logging(self, level: str) -> None:
+        assert "LOG_LEVEL is DEBUG" in _refusal(LOG_LEVEL=level)
+
+    def test_refuses_sandbox_apns_once_apns_is_configured(self) -> None:
+        apns = {"APPLE_TEAM_ID": "TEAM123456", "APPLE_KEY_ID": "KEY1234567"}
+
+        message = _refusal(**apns, APPLE_KEY_PATH="/run/secrets/apns.p8", APPLE_USE_SANDBOX=True)
+
+        assert "APPLE_USE_SANDBOX" in message
+        assert _settings(**apns, APPLE_KEY_PATH="/run/secrets/apns.p8", APPLE_USE_SANDBOX=False)
+
+    def test_sandbox_default_is_harmless_while_apns_is_unconfigured(self) -> None:
+        assert _settings(APPLE_USE_SANDBOX=True).is_production
+
+    def test_logs_to_stdout_only_by_default(self) -> None:
+        """DEP-008: a file inside a container grows unseen and is lost on redeploy."""
+        assert _settings().LOG_FILE_PATH == ""
+
     def test_names_every_problem_at_once(self) -> None:
         message = _refusal(SMTP_HOST="", SECRET_KEY="short")
 

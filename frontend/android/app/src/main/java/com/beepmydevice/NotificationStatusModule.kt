@@ -101,6 +101,7 @@ class AppNativePackage : BaseReactPackage() {
       mapOf(
           NotificationStatusModule.NAME to ::NotificationStatusModule,
           AlertAlarmModule.NAME to ::AlertAlarmModule,
+          LanProbeModule.NAME to ::LanProbeModule,
       )
 
   override fun getModule(name: String, reactContext: ReactApplicationContext): NativeModule? =
@@ -110,6 +111,7 @@ class AppNativePackage : BaseReactPackage() {
     mapOf(
         NotificationStatusModule.NAME to info(NotificationStatusModule.NAME, NotificationStatusModule::class.java),
         AlertAlarmModule.NAME to info(AlertAlarmModule.NAME, AlertAlarmModule::class.java),
+        LanProbeModule.NAME to info(LanProbeModule.NAME, LanProbeModule::class.java),
     )
   }
 

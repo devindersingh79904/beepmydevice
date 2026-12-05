@@ -26,6 +26,12 @@ const COPY = {
 /** The sign-in page; the dashboard's `ROUTES.LOGIN`. */
 const SIGN_IN_PATH = '/login';
 
+/**
+ * The pages' one stylesheet, served beside them. Linked, not inlined: the
+ * Content-Security-Policy allows styles from this origin only (SEC-008).
+ */
+export const LEGAL_STYLESHEET_PATH = '/legal.css';
+
 const HTML_ESCAPES: Record<string, string> = {
   '&': '&amp;',
   '<': '&lt;',
@@ -126,12 +132,8 @@ function renderArticle(id: LegalDocumentId, source: LegalSource): string {
   );
 }
 
-/** A complete, script-free HTML page for one document. `css` is inlined. */
-export function renderLegalPage(
-  id: LegalDocumentId,
-  css: string,
-  source: LegalSource = LEGAL,
-): string {
+/** A complete, script-free HTML page for one document, styled by {@link LEGAL_STYLESHEET_PATH}. */
+export function renderLegalPage(id: LegalDocumentId, source: LegalSource = LEGAL): string {
   const doc = source.documents[id];
   return `<!doctype html>
 <html lang="en">
@@ -141,7 +143,7 @@ export function renderLegalPage(
 <meta name="color-scheme" content="light">
 <meta name="description" content="${escapeHtml(doc.summary)}">
 <title>${escapeHtml(doc.title)} · ${COPY.BRAND}</title>
-<style>${css}</style>
+<link rel="stylesheet" href="${LEGAL_STYLESHEET_PATH}">
 </head>
 <body>
 <header class="legal-bar"><a class="legal-brand" href="${SIGN_IN_PATH}">${COPY.BRAND}</a><a class="legal-signin" href="${SIGN_IN_PATH}">${COPY.SIGN_IN}</a></header>
@@ -156,11 +158,10 @@ ${renderArticle(id, source)}
 
 /** Every page, keyed by the file it is served from (`/privacy` → `privacy.html`). */
 export function renderLegalPages(
-  css: string,
   source: LegalSource = LEGAL,
 ): {fileName: string; path: string; html: string}[] {
   return LEGAL_DOCUMENT_IDS.map(id => {
     const {path} = source.documents[id];
-    return {fileName: `${path.replace(/^\//, '')}.html`, path, html: renderLegalPage(id, css, source)};
+    return {fileName: `${path.replace(/^\//, '')}.html`, path, html: renderLegalPage(id, source)};
   });
 }

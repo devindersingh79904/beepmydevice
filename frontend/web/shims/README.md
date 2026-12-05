@@ -11,6 +11,7 @@ implementation.
 | `firebase-app.ts` | `@react-native-firebase/app` | Nothing; only satisfies the import |
 | `device-info.ts` | `react-native-device-info` | Device name is the browser; battery is Chromium-only |
 | `react-native-config.ts` | `react-native-config` | Nothing; reads `import.meta.env` instead of `.env` |
+| `keychain.ts` | `react-native-keychain` | The Keystore/Keychain: the session sits in the tab's `sessionStorage` and ends with it |
 
 ## The thing to understand before using this build
 

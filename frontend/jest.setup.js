@@ -40,6 +40,31 @@ jest.mock('@react-native-async-storage/async-storage', () => {
   };
 });
 
+jest.mock('react-native-keychain', () => {
+  // The Keystore/Keychain as an in-memory map keyed by service, emptied before
+  // every test (jest.after-env.js) so no test inherits another's session.
+  const entries = new Map();
+  return {
+    __esModule: true,
+    ACCESSIBLE: {
+      AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 'AccessibleAfterFirstUnlockThisDeviceOnly',
+    },
+    STORAGE_TYPE: {AES_GCM_NO_AUTH: 'KeystoreAESGCM_NoAuth'},
+    setGenericPassword: jest.fn(async (username, password, options) => {
+      entries.set(options.service, {username, password, options});
+      return {service: options.service, storage: options.storage};
+    }),
+    getGenericPassword: jest.fn(async options => {
+      const entry = entries.get(options.service);
+      return entry === undefined
+        ? false
+        : {service: options.service, username: entry.username, password: entry.password};
+    }),
+    resetGenericPassword: jest.fn(async options => entries.delete(options.service)),
+    __entries: entries,
+  };
+});
+
 jest.mock('react-native-device-info', () => ({
   __esModule: true,
   default: {

@@ -113,7 +113,12 @@ session code are not the same thing: a guest at the alert endpoint gets 403
 protection across the API. The risk that any script on the origin can read
 them is reduced, not removed: access tokens live 15 minutes, refresh tokens
 rotate and reuse ends the session, sessions are revoked server-side (sign-out,
-password change or reset), and the CSP (SEC-008) limits what script can run.
+password change or reset), and the CSP (SEC-008) allows script only from
+this origin, so injected inline script does not run. The residual risk, a bug
+in the bundle itself executing attacker data or a compromised origin, is
+recorded in docs/ARCHITECTURE.md. The headers live in
+`templates/snippets/security-headers.conf.template`, included by every
+location; see docs/DEPLOYMENT.md for HSTS and `CSP_CONNECT_SRC`.
 
 **Zero corner radius.** The design system is square-cornered; the flat corner
 is the look, not an oversight. Colours, spacing and radii come from

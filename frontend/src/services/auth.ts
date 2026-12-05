@@ -15,18 +15,29 @@ import type {
   User,
 } from '@/types/user';
 import {API_ROUTES, STORAGE_KEYS} from '@utils/constants';
-import {getAccessToken, saveSessionTokens} from '@utils/credentials';
+import {
+  clearAllCredentials,
+  clearDeviceToken,
+  getAccessToken,
+  saveSessionTokens,
+} from '@utils/credentials';
 import {getLogger} from '@utils/logger';
-import {clearAll, getItem, removeItem, setItem} from '@utils/storage';
+import {clearAll, getItem, setItem} from '@utils/storage';
 
 import {get, post, put, remove} from './api';
 
 const logger = getLogger('auth-service');
 
+/** Signed out or deleted: no credential and no account data stay on the phone. */
+async function clearLocalSession(): Promise<void> {
+  await clearAllCredentials();
+  await clearAll();
+}
+
 async function persist(token: AuthToken, email: string): Promise<void> {
   await saveSessionTokens(token);
   // The guest row it authorised is replaced by this account's registration.
-  await removeItem(STORAGE_KEYS.DEVICE_TOKEN);
+  await clearDeviceToken();
   await setItem<User>(STORAGE_KEYS.USER, {
     user_id: token.user_id,
     email,
@@ -68,7 +79,7 @@ export async function logout(): Promise<void> {
   } catch {
     logger.warn('Logout call failed; clearing local session anyway');
   } finally {
-    await clearAll();
+    await clearLocalSession();
   }
 }
 
@@ -91,7 +102,7 @@ export async function acceptTerms(version: string): Promise<User | null> {
 /** Deletes the account and everything it owns; needs the password again. */
 export async function deleteAccount(password: string): Promise<void> {
   await remove<DeleteAccountRequest>(API_ROUTES.ACCOUNT, {password});
-  await clearAll();
+  await clearLocalSession();
   logger.info('Account deleted');
 }
 

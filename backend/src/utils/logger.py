@@ -2,6 +2,7 @@
 
 import logging
 import sys
+from logging.handlers import RotatingFileHandler
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
@@ -9,6 +10,8 @@ from typing import Any
 from src.config import settings
 from src.utils.constants import (
     LOG_DATE_FORMAT,
+    LOG_FILE_BACKUP_COUNT,
+    LOG_FILE_MAX_BYTES,
     LOG_FORMAT,
     NO_CORRELATION_ID,
 )
@@ -67,7 +70,12 @@ def get_logger(service_name: str) -> logging.Logger:
     if settings.LOG_FILE_PATH:
         log_path = Path(settings.LOG_FILE_PATH)
         log_path.parent.mkdir(parents=True, exist_ok=True)
-        file_handler = logging.FileHandler(log_path, encoding="utf-8")
+        file_handler = RotatingFileHandler(
+            log_path,
+            maxBytes=LOG_FILE_MAX_BYTES,
+            backupCount=LOG_FILE_BACKUP_COUNT,
+            encoding="utf-8",
+        )
         file_handler.setFormatter(formatter)
         file_handler.addFilter(correlation_filter)
         logger.addHandler(file_handler)

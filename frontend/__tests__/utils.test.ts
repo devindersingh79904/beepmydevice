@@ -210,12 +210,12 @@ describe('storage', () => {
   });
 
   it('clears only this app namespaced keys on logout', async () => {
-    await setItem(STORAGE_KEYS.AUTH_TOKEN, 'jwt');
+    await setItem(STORAGE_KEYS.USER, {email: 'a@b.c'});
     await AsyncStorage.setItem('some-library-key', 'keep-me');
 
     await clearAll();
 
-    await expect(getItem(STORAGE_KEYS.AUTH_TOKEN)).resolves.toBeNull();
+    await expect(getItem(STORAGE_KEYS.USER)).resolves.toBeNull();
     // AsyncStorage.clear() would have taken this too.
     await expect(AsyncStorage.getItem('some-library-key')).resolves.toBe(
       'keep-me',

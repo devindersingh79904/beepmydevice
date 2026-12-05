@@ -33,6 +33,7 @@ import {
   requestLocationPermission,
 } from '../src/services/device';
 import * as websocketService from '../src/services/websocket';
+import * as credentials from '../src/utils/credentials';
 import {API_STRINGS} from '../src/constants/strings';
 
 jest.mock('../src/services/api', () => ({
@@ -74,20 +75,21 @@ function issuedTokens(access: string, refresh = `${access}-refresh`): AuthToken 
 
 /** A signed-in session whose access token expires `expiresInMs` from now. */
 async function storeSession(access: string, expiresInMs: number): Promise<void> {
-  const expiresAt = new Date(Date.now() + expiresInMs).toISOString();
-  await AsyncStorage.setItem(STORAGE_KEYS.AUTH_TOKEN, JSON.stringify(access));
-  await AsyncStorage.setItem(
-    STORAGE_KEYS.AUTH_TOKEN_EXPIRES_AT,
-    JSON.stringify(expiresAt),
-  );
-  await AsyncStorage.setItem(
-    STORAGE_KEYS.REFRESH_TOKEN,
-    JSON.stringify('refresh-1'),
-  );
+  await credentials.saveSessionTokens({
+    token: access,
+    expires_at: new Date(Date.now() + expiresInMs).toISOString(),
+    refresh_token: 'refresh-1',
+    refresh_expires_at: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+  });
   await AsyncStorage.setItem(
     STORAGE_KEYS.USER,
     JSON.stringify({user_id: 'user-1'}),
   );
+}
+
+/** A session whose access token is good for an hour. */
+async function signIn(access: string): Promise<void> {
+  await storeSession(access, 3_600_000);
 }
 
 async function stored(key: string): Promise<unknown> {
@@ -155,10 +157,7 @@ describe('api client', () => {
   });
 
   it('attaches the Bearer token to every request', async () => {
-    await AsyncStorage.setItem(
-      STORAGE_KEYS.AUTH_TOKEN,
-      JSON.stringify('jwt-123'),
-    );
+    await signIn('jwt-123');
     const client = createApiClient();
     const {adapter, seen} = respondWith(envelope({ok: true}));
     client.defaults.adapter = adapter;
@@ -244,10 +243,7 @@ describe('api client', () => {
 
   it('keeps the session when the server denies permission', async () => {
     // AUTH_004 is a 403 from a valid token.
-    await AsyncStorage.setItem(
-      STORAGE_KEYS.AUTH_TOKEN,
-      JSON.stringify('jwt-123'),
-    );
+    await signIn('jwt-123');
     const client = createApiClient();
     const failure: ApiResponse<null> = {
       success: false,
@@ -275,15 +271,12 @@ describe('api client', () => {
     await expect(client.get('/devices/list')).rejects.toBeTruthy();
 
     await expect(
-      AsyncStorage.getItem(STORAGE_KEYS.AUTH_TOKEN),
+      credentials.getAccessToken(),
     ).resolves.toContain('jwt-123');
   });
 
   it('clears the stored token when the session has genuinely ended', async () => {
-    await AsyncStorage.setItem(
-      STORAGE_KEYS.AUTH_TOKEN,
-      JSON.stringify('jwt-123'),
-    );
+    await signIn('jwt-123');
     const client = createApiClient();
     const failure: ApiResponse<null> = {
       success: false,
@@ -305,14 +298,11 @@ describe('api client', () => {
 
     await expect(client.get('/devices/list')).rejects.toBeTruthy();
 
-    expect(await AsyncStorage.getItem(STORAGE_KEYS.AUTH_TOKEN)).toBeNull();
+    expect(await credentials.getAccessToken()).toBeNull();
   });
 
   it('keeps DEVICE_ID through a session teardown (FE-001)', async () => {
-    await AsyncStorage.setItem(
-      STORAGE_KEYS.AUTH_TOKEN,
-      JSON.stringify('jwt-123'),
-    );
+    await signIn('jwt-123');
     await AsyncStorage.setItem(
       STORAGE_KEYS.DEVICE_ID,
       JSON.stringify('device-1'),
@@ -337,26 +327,20 @@ describe('api client', () => {
 
     await expect(client.get('/devices/list')).rejects.toBeTruthy();
 
-    expect(await AsyncStorage.getItem(STORAGE_KEYS.AUTH_TOKEN)).toBeNull();
+    expect(await credentials.getAccessToken()).toBeNull();
     expect(await AsyncStorage.getItem(STORAGE_KEYS.DEVICE_ID)).toContain(
       'device-1',
     );
   });
 
   it('sends a guest device token only when no session holds one (FE-002)', async () => {
-    await AsyncStorage.setItem(
-      STORAGE_KEYS.DEVICE_TOKEN,
-      JSON.stringify('device-jwt'),
-    );
+    await credentials.saveDeviceToken('device-jwt');
     const client = createApiClient();
     const {adapter, seen} = respondWith(envelope({ok: true}));
     client.defaults.adapter = adapter;
 
     await client.put('/devices/device-1/heartbeat', {});
-    await AsyncStorage.setItem(
-      STORAGE_KEYS.AUTH_TOKEN,
-      JSON.stringify('user-jwt'),
-    );
+    await signIn('user-jwt');
     await client.get('/devices/list');
 
     expect(seen[0].headers[AUTHORIZATION_HEADER]).toBe('Bearer device-jwt');
@@ -408,7 +392,7 @@ describe('api client session refresh (FEAT-003, D4)', () => {
 
     expect(refreshBodies).toEqual([{refresh_token: 'refresh-1'}]);
     expect(bearers).toEqual(['Bearer new-access']);
-    expect(await stored(STORAGE_KEYS.REFRESH_TOKEN)).toBe('refresh-2');
+    expect(await credentials.getRefreshToken()).toBe('refresh-2');
   });
 
   it('refreshes once on AUTH_002 and replays the request', async () => {
@@ -449,8 +433,8 @@ describe('api client session refresh (FEAT-003, D4)', () => {
     await expect(client.get('/devices/list')).rejects.toEqual([EXPIRED]);
 
     expect(ended).toHaveBeenCalledTimes(1);
-    expect(await stored(STORAGE_KEYS.AUTH_TOKEN)).toBeNull();
-    expect(await stored(STORAGE_KEYS.REFRESH_TOKEN)).toBeNull();
+    expect(await credentials.getAccessToken()).toBeNull();
+    expect(await credentials.getRefreshToken()).toBeNull();
     expect(await stored(STORAGE_KEYS.USER)).toBeNull();
     expect(await stored(STORAGE_KEYS.DEVICE_ID)).toBe('device-1');
   });
@@ -479,7 +463,7 @@ describe('api client session refresh (FEAT-003, D4)', () => {
     await expect(client.get('/devices/list')).rejects.toEqual([EXPIRED]);
 
     expect(ended).not.toHaveBeenCalled();
-    expect(await stored(STORAGE_KEYS.REFRESH_TOKEN)).toBe('refresh-1');
+    expect(await credentials.getRefreshToken()).toBe('refresh-1');
   });
 
   it('ends the session on AUTH_003 without trying to refresh', async () => {
@@ -508,7 +492,7 @@ describe('api client session refresh (FEAT-003, D4)', () => {
     await expect(client.get('/x')).rejects.toEqual([error]);
 
     expect(ended).not.toHaveBeenCalled();
-    expect(await stored(STORAGE_KEYS.AUTH_TOKEN)).toBe('old-access');
+    expect(await credentials.getAccessToken()).toBe('old-access');
   });
 });
 
@@ -660,10 +644,7 @@ describe('websocket service', () => {
   });
 
   it('sends the stored token as the first frame after connecting', async () => {
-    await AsyncStorage.setItem(
-      STORAGE_KEYS.AUTH_TOKEN,
-      JSON.stringify('jwt-123'),
-    );
+    await signIn('jwt-123');
     websocketService.connect();
     FakeSocket.instances[0].onopen?.();
     await flushPromises();

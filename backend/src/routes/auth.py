@@ -87,10 +87,10 @@ def _normalized(email: str) -> str:
 def terms_not_accepted() -> HTTPException:
     """422 VAL_005 on terms_version: the current terms were not accepted."""
     return HTTPException(
-        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         detail=single_error_response(
             ErrorCode.TERMS_NOT_ACCEPTED,
-            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
             field="terms_version",
         ),
     )

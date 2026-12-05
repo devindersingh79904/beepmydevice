@@ -4,9 +4,9 @@ import threading
 import uuid
 from datetime import datetime, timedelta, timezone
 
+import jwt
 import pytest
 from fastapi.testclient import TestClient
-from jose import jwt
 from sqlalchemy import delete, func, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
@@ -448,7 +448,7 @@ class TestNetworkResolution:
 def _user_id(headers: dict[str, str]) -> str:
     """The user ID these headers authenticate as."""
     token = headers["Authorization"].removeprefix("Bearer ")
-    subject: str = jwt.get_unverified_claims(token)["sub"]
+    subject: str = jwt.decode(token, options={"verify_signature": False})["sub"]
     return subject
 
 

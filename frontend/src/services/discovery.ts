@@ -4,6 +4,7 @@
  * what answers on port 80. Neither sees phones or laptops.
  */
 
+import {NativeModules} from 'react-native';
 import {NetworkInfo} from 'react-native-network-info';
 
 import {
@@ -11,6 +12,7 @@ import {
   MDNS_TIMEOUT_MS,
   SWEEP_CONCURRENCY,
   SWEEP_LAST_HOST,
+  SWEEP_PORT,
   SWEEP_TIMEOUT_MS,
 } from '@utils/constants';
 import {getLogger} from '@utils/logger';
@@ -18,6 +20,11 @@ import {getLogger} from '@utils/logger';
 const logger = getLogger('discovery-service');
 
 const IPV4_OCTETS = 4;
+
+/** `LanProbeModule.kt`: a TCP connect, which Android's cleartext policy does not govern. */
+interface LanProbe {
+  reachable: (ip: string, port: number, timeoutMs: number) => Promise<boolean>;
+}
 
 /** Mirrors DiscoverySource on the server. */
 export type DiscoverySource = 'MDNS' | 'SWEEP';
@@ -70,13 +77,33 @@ export async function getSubnetPrefix(): Promise<string | null> {
 }
 
 /**
+ * Whether anything accepts a connection on {@link SWEEP_PORT}. On Android a
+ * socket (FE-017): release builds allow no cleartext http at all, so an
+ * http:// probe would fail on every address. Elsewhere (iOS, the web review
+ * build) there is no such module, and an http request stands in.
+ */
+async function probe(ip: string): Promise<boolean> {
+  const native = NativeModules.LanProbe as LanProbe | undefined;
+  if (native === undefined) {
+    return httpProbe(ip);
+  }
+  try {
+    return await native.reachable(ip, SWEEP_PORT, SWEEP_TIMEOUT_MS);
+  } catch {
+    // Refused as not a private address; not worth logging 254 times.
+    return false;
+  }
+}
+
+/**
  * Any reply counts, even 4xx. fetch ignores a `timeout` option, so the
  * AbortController is what stops a probe hanging on the OS TCP timeout.
  */
-async function probe(ip: string): Promise<boolean> {
+async function httpProbe(ip: string): Promise<boolean> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), SWEEP_TIMEOUT_MS);
   try {
+    // Port 80 is http's default: SWEEP_PORT.
     await fetch(`http://${ip}/`, {
       method: 'HEAD',
       signal: controller.signal,

@@ -136,7 +136,8 @@ MSG_NO_NETWORK: Final[str] = "You do not belong to a WiFi network yet"
 # key. Held in process memory (src.utils.rate_limit), which is correct only
 # while the API runs a single worker -- the same constraint as the WebSocket
 # registry, lifted by Redis in Phase 2. Per-IP limits rely on the client
-# address uvicorn reports; behind a proxy set FORWARDED_ALLOW_IPS to it.
+# address uvicorn reports; behind a proxy FORWARDED_ALLOW_IPS must name it
+# (SEC-019; backend/Dockerfile, docs/DEPLOYMENT.md).
 # ---------------------------------------------------------------------------
 class RateLimit(NamedTuple):
     """One limit: its name keys the counters, so two limits never share one."""
@@ -174,6 +175,8 @@ PUSH_MAX_RETRIES: Final[int] = 3
 PUSH_RETRY_BACKOFF_SECONDS: Final[int] = 2
 PUSH_TIMEOUT_SECONDS: Final[int] = 10
 PUSH_MAX_CONCURRENT_SENDS: Final[int] = 10
+# The width of devices.push_token.
+PUSH_TOKEN_MAX_LENGTH: Final[int] = 500
 # How long FCM/APNs keep trying to deliver an alert to a phone that is off or
 # out of signal. PUSH_TIMEOUT_SECONDS bounds our request; this bounds the
 # provider's queue. Long enough to reach a phone that reconnects within a few
@@ -209,17 +212,23 @@ AUTHORIZATION_HEADER: Final[str] = "Authorization"
 # Logging
 # ---------------------------------------------------------------------------
 SLOW_REQUEST_THRESHOLD_MS: Final[int] = 1000
-LOG_FORMAT: Final[
-    str
-] = "[%(asctime)s] [%(levelname)s] [%(correlation_id)s] [%(service)s] %(message)s"
+LOG_FORMAT: Final[str] = (
+    "[%(asctime)s] [%(levelname)s] [%(correlation_id)s] [%(service)s] %(message)s"
+)
 LOG_DATE_FORMAT: Final[str] = "%Y-%m-%dT%H:%M:%S"
 NO_CORRELATION_ID: Final[str] = "no-correlation-id"
+# Only when LOG_FILE_PATH is set (stdout is the default sink): the file rotates
+# at this size and keeps this many old files, so it cannot fill a disk (DEP-008).
+LOG_FILE_MAX_BYTES: Final[int] = 10 * 1024 * 1024
+LOG_FILE_BACKUP_COUNT: Final[int] = 5
 
 # ---------------------------------------------------------------------------
 # Production boot checks (src.config): what ENVIRONMENT=production refuses.
 # ---------------------------------------------------------------------------
 # 256 bits, the HS256 key size; shorter keys make the JWT signature brute-forceable.
 MIN_SECRET_KEY_BYTES: Final[int] = 32
+# Debug lines carry request detail (BSSIDs, device names) that production must not keep.
+DEBUG_LOG_LEVEL: Final[str] = "DEBUG"
 CORS_WILDCARD: Final[str] = "*"
 # A production API must not trust a browser origin on the developer's machine.
 CORS_FORBIDDEN_HOSTS: Final[frozenset[str]] = frozenset({"localhost", "127.0.0.1", "0.0.0.0"})

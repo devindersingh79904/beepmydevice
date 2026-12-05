@@ -32,6 +32,8 @@ const deviceService =
   require('../src/services/device') as typeof import('../src/services/device');
 const notificationService =
   require('../src/services/notification') as typeof import('../src/services/notification');
+const credentials =
+  require('../src/utils/credentials') as typeof import('../src/utils/credentials');
 
 beforeEach(async () => {
   await AsyncStorage.clear();
@@ -77,17 +79,17 @@ describe('device service', () => {
       wifi_mac: '00:1A:2B:3C:4D:5E',
     });
 
-    await expect(
-      AsyncStorage.getItem(STORAGE_KEYS.DEVICE_TOKEN),
-    ).resolves.toContain('device-jwt');
+    await expect(credentials.getDeviceToken()).resolves.toBe('device-jwt');
   });
 
   it('never lets a late guest response replace a signed-in session (FE-002)', async () => {
     // The user signed in while the guest registration was still out.
-    await AsyncStorage.setItem(
-      STORAGE_KEYS.AUTH_TOKEN,
-      JSON.stringify('user-jwt'),
-    );
+    await credentials.saveSessionTokens({
+      token: 'user-jwt',
+      expires_at: '2099-01-01T00:00:00Z',
+      refresh_token: 'refresh',
+      refresh_expires_at: '2099-01-01T00:00:00Z',
+    });
     api.post.mockResolvedValue({
       device_id: 'device-2',
       is_guest: true,
@@ -101,9 +103,8 @@ describe('device service', () => {
       wifi_mac: '00:1A:2B:3C:4D:5E',
     });
 
-    await expect(
-      AsyncStorage.getItem(STORAGE_KEYS.AUTH_TOKEN),
-    ).resolves.toContain('user-jwt');
+    await expect(credentials.getAccessToken()).resolves.toBe('user-jwt');
+    await expect(credentials.getDeviceToken()).resolves.toBe('device-jwt');
   });
 
   it('routes list, detail, heartbeat and removal to their routes', async () => {

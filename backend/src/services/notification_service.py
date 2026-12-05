@@ -13,9 +13,10 @@ import uuid
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from urllib.parse import quote
 
 import httpx
-from jose import jwt
+import jwt
 from sqlalchemy.orm import Session
 
 from src.config import settings
@@ -34,7 +35,7 @@ from src.utils.constants import (
     DeviceType,
 )
 from src.utils.logger import get_logger, log_exception
-from src.utils.validators import blank_to_none
+from src.utils.validators import APNS_TOKEN_PATTERN, blank_to_none
 
 logger = get_logger("notification_service")
 
@@ -200,6 +201,10 @@ class NotificationService:
         if not settings.apns_enabled:
             logger.warning("APNs is not configured; dropping iOS push")
             return PushOutcome.TRANSIENT_FAILURE
+        # It becomes a URL path segment (SEC-016); APNs would answer BadDeviceToken.
+        if not APNS_TOKEN_PATTERN.fullmatch(push_token):
+            logger.warning(f"Refusing APNs token {push_token[:12]}: not hex")
+            return PushOutcome.TOKEN_INVALID
 
         host = APNS_SANDBOX_HOST if settings.APPLE_USE_SANDBOX else APNS_PRODUCTION_HOST
         try:
@@ -227,7 +232,7 @@ class NotificationService:
             # APNs is HTTP/2 only.
             with httpx.Client(http2=True, timeout=PUSH_TIMEOUT_SECONDS) as client:
                 response = client.post(
-                    f"{host}/3/device/{push_token}",
+                    f"{host}/3/device/{quote(push_token, safe='')}",
                     json=payload,
                     headers={
                         "authorization": f"bearer {provider_token}",

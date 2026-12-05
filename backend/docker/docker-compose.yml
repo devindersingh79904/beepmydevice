@@ -1,16 +1,24 @@
+# Required: POSTGRES_PASSWORD, from the shell or a .env file beside this one
+# (backend/docker/.env, gitignored). There is no default: a known password on
+# a database is how SEC-010 was filed. Compose refuses to start without it.
+#
+# Every port is published on 127.0.0.1 only. Nothing here speaks TLS, so
+# nothing here should face the network; the TLS proxy in docs/DEPLOYMENT.md
+# does, and reaches these over loopback.
 services:
   db:
     # 17 to match the deployed database. The suite was run against
     # PostgreSQL 17.11 -- 98 passed, both migrations applied -- so this is
     # a verified version, not an assumed-compatible one.
-    image: postgres:17-alpine
+    # Pinned by digest (DEP-007); bump tag and digest together.
+    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
     container_name: beepmydevice-db
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-beepmydevice}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-beepmydevice}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD (see the top of this file)}
       POSTGRES_DB: ${POSTGRES_DB:-beepmydevice_dev}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -33,18 +41,25 @@ services:
     env_file:
       - ../.env
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-beepmydevice}:${POSTGRES_PASSWORD:-beepmydevice}@db:5432/${POSTGRES_DB:-beepmydevice_dev}
-      # Empty: log to stdout only, which is where `docker logs` and every
-      # hosting platform read from. A log file inside a container is written to
-      # a layer that is discarded when the container is replaced, so the lines
-      # you most want after a crash are the ones guaranteed to be gone.
+      DATABASE_URL: postgresql://${POSTGRES_USER:-beepmydevice}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-beepmydevice_dev}
+      # Empty: log to stdout only (also the default since DEP-008), which is
+      # where `docker logs` and every hosting platform read from. A log file
+      # inside a container is written to a layer that is discarded when the
+      # container is replaced, so the lines you most want after a crash are
+      # the ones guaranteed to be gone.
       LOG_FILE_PATH: ""
-      # Compose is the "just bring it up" path, so it migrates on start. A
-      # production deploy leaves this unset and runs the step explicitly --
-      # see docs/DEPLOYMENT.md for why that distinction is kept.
-      RUN_MIGRATIONS: "true"
+      # Off unless asked for (DEP-005): production migrates as an explicit
+      # step, never on boot -- see docs/DEPLOYMENT.md. For a local first run
+      # against an empty volume: RUN_MIGRATIONS=true docker compose up --build
+      RUN_MIGRATIONS: ${RUN_MIGRATIONS:-false}
+      # Whose X-Forwarded-For uvicorn believes (SEC-019): this compose network,
+      # where the dashboard's nginx runs and where the host's TLS proxy appears
+      # (as the gateway, through the 127.0.0.1 port below). Nothing else can
+      # reach the API, so every request that names a client came through a
+      # proxy of ours. Never "*": uvicorn would then take a spoofable hop.
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-172.28.0.0/24}
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     depends_on:
       db:
         condition: service_healthy
@@ -69,11 +84,19 @@ services:
     ports:
       # 8080 rather than 80: the host's port 80 is usually taken, and a
       # dashboard that will not start because of that is a confusing first
-      # experience.
-      - "8080:80"
+      # experience. Plain http, so loopback only, like the others.
+      - "127.0.0.1:8080:80"
     depends_on:
       - api
     restart: unless-stopped
+
+# A fixed subnet, so FORWARDED_ALLOW_IPS above can name it. Change both
+# together if it collides with a network on the host.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
 
 volumes:
   postgres_data:

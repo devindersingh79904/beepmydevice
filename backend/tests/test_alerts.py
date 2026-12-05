@@ -744,6 +744,7 @@ class _FakeApnsClient:
     """Stands in for httpx.Client and records the headers APNs would receive."""
 
     sent: list[dict[str, str]] = []
+    urls: list[str] = []
 
     def __init__(self, **_kwargs: Any) -> None:
         pass
@@ -754,8 +755,9 @@ class _FakeApnsClient:
     def __exit__(self, *_exc: object) -> None:
         return None
 
-    def post(self, _url: str, json: object, headers: dict[str, str]) -> httpx.Response:
+    def post(self, url: str, json: object, headers: dict[str, str]) -> httpx.Response:
         assert json
+        self.urls.append(url)
         self.sent.append(headers)
         return httpx.Response(200)
 
@@ -815,7 +817,36 @@ class TestAlertPushLifetime:
         monkeypatch.setattr(notification_service.httpx, "Client", _FakeApnsClient)
         _FakeApnsClient.sent.clear()
 
-        NotificationService().send_apns_message("token", "title", "body")
+        NotificationService().send_apns_message(APNS_TOKEN, "title", "body")
 
         expires_in = int(_FakeApnsClient.sent[0]["apns-expiration"]) - time.time()
         assert ALERT_PUSH_TTL_SECONDS - 5 <= expires_in <= ALERT_PUSH_TTL_SECONDS
+
+
+APNS_TOKEN = "ab" * 32
+
+
+class TestApnsTokenInThePath:
+    """SEC-016: the token is a path segment of an authenticated APNs request."""
+
+    @pytest.fixture(autouse=True)
+    def _apns(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(settings, "APPLE_TEAM_ID", "TEAM123456")
+        monkeypatch.setattr(settings, "APPLE_KEY_ID", "KEY1234567")
+        monkeypatch.setattr(settings, "APPLE_KEY_PATH", "/keys/AuthKey.p8")
+        monkeypatch.setattr(NotificationService, "_apns_provider_token", staticmethod(str))
+        monkeypatch.setattr(notification_service.httpx, "Client", _FakeApnsClient)
+        _FakeApnsClient.urls.clear()
+
+    def test_a_hex_token_is_the_last_path_segment(self) -> None:
+        outcome = NotificationService().send_apns_message(APNS_TOKEN, "title", "body")
+
+        assert outcome is notification_service.PushOutcome.DELIVERED
+        assert _FakeApnsClient.urls[0].endswith(f"/3/device/{APNS_TOKEN}")
+
+    @pytest.mark.parametrize("token", ["../../3/other", "ab/cd", "ab%2Fcd", "not-hex"])
+    def test_a_token_that_is_not_hex_never_reaches_apns(self, token: str) -> None:
+        outcome = NotificationService().send_apns_message(token, "title", "body")
+
+        assert outcome is notification_service.PushOutcome.TOKEN_INVALID
+        assert not _FakeApnsClient.urls

@@ -87,9 +87,27 @@ and store it in your secret manager.
 
 ```bash
 cd backend/docker
+export POSTGRES_PASSWORD='<a generated password>'   # or put it in backend/docker/.env
 docker compose up -d --build
 docker compose exec api python -m alembic upgrade head
 ```
+
+Compose refuses to start without `POSTGRES_PASSWORD`; there is no default
+password (SEC-010). Every port it publishes (5432, 8000, 8080) is bound to
+`127.0.0.1`, so only the TLS proxy on the same host reaches them.
+`RUN_MIGRATIONS` defaults to `false` (DEP-005); for a local first run against
+an empty volume use `RUN_MIGRATIONS=true docker compose up --build`.
+
+**Client addresses behind the proxy (SEC-019).** Per-address rate limits key on
+the client uvicorn reports. Uvicorn believes `X-Forwarded-For` only from the
+addresses in `FORWARDED_ALLOW_IPS` (an address or CIDR, comma separated; the
+image default is `127.0.0.1`). Compose sets it to its own network,
+`172.28.0.0/24`, where the dashboard's nginx runs and where the host's TLS
+proxy appears as the gateway. On a platform (EasyPanel and the like) set it to
+the network your proxy connects from. Never `*`: uvicorn would then believe a
+hop the client wrote itself. If it is wrong, every user shares the proxy's one
+counter and one script locks everyone out of sign-in. Check after deploying:
+the API's access log should show the real client addresses, not the proxy's.
 
 The image builds from `backend/Dockerfile` with `backend/` as its context.
 That is the conventional location on purpose: a platform building from the
@@ -100,12 +118,12 @@ repo (EasyPanel, Railway, Render) is pointed at build path `backend` and finds
 migration on boot means a crash-looping container attempts the same migration
 on every restart.
 
-The image's entrypoint *can* run them, gated behind `RUN_MIGRATIONS=true`. The
-compose file sets it, because a `docker compose up` against an empty volume
-otherwise starts an API with no tables -- which reports healthy and then 500s
-on the first query, with the real cause (`relation "users" does not exist`)
-buried in a stack trace. Leave it unset for a real deploy and keep the explicit
-step above.
+The image's entrypoint *can* run them, gated behind `RUN_MIGRATIONS=true`.
+Compose passes the variable through but defaults it to `false`; set it for a
+local `up` against an empty volume, which otherwise starts an API with no
+tables -- it reports healthy and then 500s on the first query, with the real
+cause (`relation "users" does not exist`) buried in a stack trace. Leave it
+unset for a real deploy and keep the explicit step above.
 
 Both paths run `python -m alembic upgrade head` through `migrations/env.py`, so
 both translate an old revision id. Migration ids were renumbered to `0001` …
@@ -116,7 +134,9 @@ step is needed** — `alembic current` simply reports the number afterwards.
 
 Two container settings worth knowing:
 
-- **`LOG_FILE_PATH` should be empty in a container.** Logs then go to stdout,
+- **`LOG_FILE_PATH` should be empty in a container**, which is now the default
+  in code and in the image (DEP-008); a set path adds a file rotating at 10 MB,
+  five kept. Logs then go to stdout,
   where `docker logs` and every hosting platform read them. A log file inside a
   container is written to a layer discarded when the container is replaced, so
   the lines you most want after a crash are the ones guaranteed to be gone.
@@ -225,7 +245,22 @@ the connection count grows past what `DB_POOL_SIZE` comfortably covers.
 
 ## Dashboard
 
-Its own image, with its own nginx:
+Its own image, with its own nginx. Every response carries the security headers
+in `web/templates/snippets/security-headers.conf.template` (SEC-008): a
+Content-Security-Policy allowing script, style, fonts and images from the
+dashboard's own origin only, `frame-ancestors 'none'`, HSTS, `nosniff`,
+`Referrer-Policy: no-referrer` and a Permissions-Policy. Two things to know:
+
+- **HSTS is only valid behind HTTPS.** Browsers ignore it over plain http, so
+  it does nothing locally; once a browser has seen it over https it refuses
+  http for this host and its subdomains for a year. Serve the dashboard only
+  over HTTPS. (The API's own TLS edge needs HSTS too: DEP-011.)
+- **`CSP_CONNECT_SRC`** (empty by default) adds origins to `connect-src`. The
+  default build talks to `/api/v1` and `/ws/status` on its own origin, which
+  needs nothing. A build with an absolute `VITE_API_BASE_URL` or `VITE_WS_URL`
+  must list those origins, e.g.
+  `-e CSP_CONNECT_SRC="https://api.example.com wss://api.example.com"`, or the
+  browser blocks every request.
 
 ```bash
 docker build -t beepmydevice-web ./web
@@ -233,8 +268,8 @@ docker run -p 8080:80 -e API_UPSTREAM=127.0.0.1:8000 beepmydevice-web
 ```
 
 `API_UPSTREAM` is substituted at container **start**, not baked in, so one
-image serves any environment. Only variables beginning `API_` are substituted
-(`NGINX_ENVSUBST_FILTER`); without that filter envsubst would also replace
+image serves any environment. Only variables beginning `API_` or `CSP_` are
+substituted (`NGINX_ENVSUBST_FILTER`); without that filter envsubst would also replace
 nginx's own `$host` and `$remote_addr` with empty strings, which presents as a
 broken backend rather than a broken config.
 
@@ -317,11 +352,12 @@ npm run build:android
 Sign with your upload key and publish through the Google Play Console. Ship the
 production `google-services.json`, which is gitignored.
 
-**A release build requires HTTPS.** Android 9+ blocks cleartext HTTP, and
-`usesCleartextTraffic` is set only in the *debug* variant
-(`android/app/src/debug/AndroidManifest.xml`). A release APK pointed at an
-`http://` API fails every request; against `https://` it works and that flag
-stops mattering.
+**A release build requires HTTPS.** The release network security config
+allows no cleartext for any host (FE-017), and the release Gradle tasks refuse
+a non-`https` `API_BASE_URL` or non-`wss` `WS_BASE_URL`. Only debug builds
+allow cleartext (`android/app/src/debug/res/xml/network_security_config.xml`),
+for a development API on `http://10.0.2.2:8000`. The WiFi sweep is unaffected:
+it probes local addresses with TCP sockets (`LanProbeModule.kt`), not http.
 
 ### iOS
 

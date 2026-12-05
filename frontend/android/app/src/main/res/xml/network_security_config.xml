@@ -1,27 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Cleartext policy.
+  Cleartext policy for release builds: none, for any host (FE-017).
 
-  The subnet sweep probes http:// on local addresses, and from Android 9
-  cleartext is blocked by default. Without this the probes fail with
-  "Cleartext HTTP not permitted" rather than a connection error, which looks
-  exactly like an empty network: the scan would return nothing, on every
-  device, with no visible reason.
+  The API and the status socket are https/wss only; the release Gradle build
+  also refuses a non-https API_BASE_URL or non-wss WS_BASE_URL. The WiFi sweep
+  needs no exception: it probes local addresses with plain TCP sockets
+  (LanProbeModule.kt), which this policy does not govern, not with http://.
 
-  Android's config cannot express "private ranges only" (a domain-config takes
-  hostnames, not CIDR), so cleartext is allowed as the base and the app's own
-  API is then pinned shut. That ordering matters: the one connection carrying
-  credentials can never silently downgrade to http, whatever a redirect or a
-  misconfigured base URL asks for.
+  Debug builds override this file (src/debug/res/xml) to allow cleartext, for
+  a development API at http://10.0.2.2:8000 or a LAN address.
 -->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="true">
+    <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>
     </base-config>
-
-    <domain-config cleartextTrafficPermitted="false">
-        <domain includeSubdomains="true">beepmydevice.com</domain>
-    </domain-config>
 </network-security-config>

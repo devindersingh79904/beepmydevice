@@ -3,8 +3,8 @@
 import uuid
 from datetime import datetime, timedelta, timezone
 
+import jwt
 from fastapi.testclient import TestClient
-from jose import jwt
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 

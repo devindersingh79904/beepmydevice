@@ -9,10 +9,16 @@ from src.utils.constants import (
     INVITE_CODE_INPUT_MAX_LENGTH,
     MAX_BATTERY_LEVEL,
     MIN_BATTERY_LEVEL,
+    PUSH_TOKEN_MAX_LENGTH,
     DeviceStatus,
     DeviceType,
 )
-from src.utils.validators import MAC_ADDRESS_PATTERN, blank_to_none, is_placeholder_mac
+from src.utils.validators import (
+    MAC_ADDRESS_PATTERN,
+    blank_to_none,
+    is_placeholder_mac,
+    validate_push_token,
+)
 
 
 def _validate_mac(value: str) -> str:
@@ -31,7 +37,7 @@ class DeviceRegisterRequest(BaseModel):
     device_type: DeviceType
     device_os_version: str | None = Field(default=None, max_length=50)
     # Empty when push permission was denied; stored as NULL, never '' (DB-003).
-    push_token: str | None = Field(default=None, max_length=500)
+    push_token: str | None = Field(default=None, max_length=PUSH_TOKEN_MAX_LENGTH)
     wifi_mac: str
     network_name: str | None = Field(default=None, max_length=255)
     # Stable across reinstalls and token rotations, which the push token is not.
@@ -47,7 +53,8 @@ class DeviceRegisterRequest(BaseModel):
     terms_version: str | None = None
 
     _check_mac = field_validator("wifi_mac")(_validate_mac)
-    _blank_ids = field_validator("push_token", "install_id")(blank_to_none)
+    _blank_install_id = field_validator("install_id")(blank_to_none)
+    _check_push_token = field_validator("push_token")(validate_push_token)
 
 
 class HeartbeatRequest(BaseModel):

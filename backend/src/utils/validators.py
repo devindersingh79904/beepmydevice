@@ -6,6 +6,12 @@ from src.utils.constants import PLACEHOLDER_MACS, PLACEHOLDER_SSIDS
 
 MAC_ADDRESS_PATTERN = re.compile(r"^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
 
+# A push token is opaque, but FCM tokens use only letters, digits, '_', ':' and
+# '-', and APNs tokens are hex. Nothing else is accepted: a '/', '.' or '%'
+# could steer the request path of the APNs call it ends up in (SEC-016).
+PUSH_TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_:-]+")
+APNS_TOKEN_PATTERN = re.compile(r"[0-9A-Fa-f]+")
+
 
 def normalize_mac_address(mac_address: str) -> str:
     """Normalise a MAC to uppercase colon-separated form for storage/comparison."""
@@ -17,6 +23,14 @@ def blank_to_none(value: str | None) -> str | None:
     if value is None or not value.strip():
         return None
     return value
+
+
+def validate_push_token(value: str | None) -> str | None:
+    """Blank means none (DB-003); anything else must be a well-formed token."""
+    token = blank_to_none(value)
+    if token is not None and not PUSH_TOKEN_PATTERN.fullmatch(token):
+        raise ValueError("must be a push token: letters, digits, '_', ':' or '-' only")
+    return token
 
 
 def is_placeholder_mac(mac_address: str) -> bool:

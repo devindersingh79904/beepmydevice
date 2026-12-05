@@ -8,9 +8,14 @@ import {describe, expect, it} from 'vitest';
 
 import {LEGAL, LEGAL_DOCUMENT_IDS} from '@/legal/documents';
 import type {LegalSource} from '@/legal/documents';
-import {escapeHtml, renderLegalPage, renderLegalPages, slug, substitute} from '@/legal/render';
-
-const CSS = ':root{--color-accent:#006edc}';
+import {
+  escapeHtml,
+  LEGAL_STYLESHEET_PATH,
+  renderLegalPage,
+  renderLegalPages,
+  slug,
+  substitute,
+} from '@/legal/render';
 
 function withOperator(operator: Partial<LegalSource['operator']>): LegalSource {
   return {...LEGAL, operator: {...LEGAL.operator, ...operator}};
@@ -71,7 +76,7 @@ describe('substitute', () => {
 describe('renderLegalPage', () => {
   it.each(LEGAL_DOCUMENT_IDS)('%s carries the whole document', id => {
     const doc = LEGAL.documents[id];
-    const page = parse(renderLegalPage(id, CSS));
+    const page = parse(renderLegalPage(id));
 
     expect(page.querySelector('h1')?.textContent).toBe(doc.title);
     expect(page.title).toContain(doc.title);
@@ -95,15 +100,17 @@ describe('renderLegalPage', () => {
   });
 
   it.each(LEGAL_DOCUMENT_IDS)('%s needs no JavaScript and may be indexed', id => {
-    const html = renderLegalPage(id, CSS);
+    const html = renderLegalPage(id);
 
     expect(html).not.toMatch(/<script/i);
     expect(html).not.toMatch(/noindex/i);
-    expect(html).toContain(`<style>${CSS}</style>`);
+    // The CSP allows no inline style (SEC-008).
+    expect(html).not.toMatch(/<style|style=/i);
+    expect(html).toContain(`<link rel="stylesheet" href="${LEGAL_STYLESHEET_PATH}">`);
   });
 
   it.each(LEGAL_DOCUMENT_IDS)('%s states its version and date', id => {
-    const page = parse(renderLegalPage(id, CSS));
+    const page = parse(renderLegalPage(id));
 
     expect(page.querySelector('.legal-dates')?.textContent).toBe(
       `Version ${LEGAL.version} · Last updated ${LEGAL.last_updated}`,
@@ -111,7 +118,7 @@ describe('renderLegalPage', () => {
   });
 
   it.each(LEGAL_DOCUMENT_IDS)('%s links the other documents and the sign-in page', id => {
-    const page = parse(renderLegalPage(id, CSS));
+    const page = parse(renderLegalPage(id));
     const hrefs = [...page.querySelectorAll('a')].map(node => node.getAttribute('href'));
 
     for (const other of LEGAL_DOCUMENT_IDS.filter(item => item !== id)) {
@@ -121,7 +128,7 @@ describe('renderLegalPage', () => {
   });
 
   it.each(LEGAL_DOCUMENT_IDS)('%s points every contents entry at a section that exists', id => {
-    const page = parse(renderLegalPage(id, CSS));
+    const page = parse(renderLegalPage(id));
     const links = [...page.querySelectorAll('.legal-toc a')];
 
     expect(links).toHaveLength(LEGAL.documents[id].sections.length);
@@ -134,7 +141,7 @@ describe('renderLegalPage', () => {
 
 describe('renderLegalPages', () => {
   it('names each file after its path', () => {
-    expect(renderLegalPages(CSS).map(page => [page.path, page.fileName])).toEqual([
+    expect(renderLegalPages().map(page => [page.path, page.fileName])).toEqual([
       ['/privacy', 'privacy.html'],
       ['/terms', 'terms.html'],
       ['/delete-account', 'delete-account.html'],

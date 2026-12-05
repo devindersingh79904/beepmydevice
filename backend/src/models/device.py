@@ -9,7 +9,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.database import Base
-from src.utils.constants import TERMS_VERSION_MAX_LENGTH, DeviceStatus
+from src.utils.constants import PUSH_TOKEN_MAX_LENGTH, TERMS_VERSION_MAX_LENGTH, DeviceStatus
 
 if TYPE_CHECKING:
     from src.models.user import User
@@ -61,7 +61,7 @@ class Device(Base):
     device_name: Mapped[str | None] = mapped_column(String(255))
     device_type: Mapped[str] = mapped_column(String(50), nullable=False)
     device_os_version: Mapped[str | None] = mapped_column(String(50))
-    push_token: Mapped[str | None] = mapped_column(String(500))
+    push_token: Mapped[str | None] = mapped_column(String(PUSH_TOKEN_MAX_LENGTH))
     install_id: Mapped[str | None] = mapped_column(String(255))
     battery_level: Mapped[int | None] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String(50), default=DeviceStatus.OFFLINE.value)

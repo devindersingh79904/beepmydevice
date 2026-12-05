@@ -11,6 +11,7 @@ from src.utils.constants import (
     CORS_FORBIDDEN_HOSTS,
     CORS_WILDCARD,
     ACCESS_TOKEN_EXPIRE_MINUTES as DEFAULT_ACCESS_MINUTES,
+    DEBUG_LOG_LEVEL,
     MIN_SECRET_KEY_BYTES,
     REFRESH_TOKEN_EXPIRE_DAYS as DEFAULT_REFRESH_DAYS,
     Environment,
@@ -82,7 +83,9 @@ class Settings(BaseSettings):
 
     # --- Logging -----------------------------------------------------------
     LOG_LEVEL: str = "INFO"
-    LOG_FILE_PATH: str = "./logs/beepmydevice.log"
+    # Empty: stdout only, which containers and platforms collect (DEP-008). A
+    # path adds a rotating file beside it.
+    LOG_FILE_PATH: str = ""
 
     # --- CORS --------------------------------------------------------------
     CORS_ORIGINS: list[str] = Field(default_factory=list)
@@ -114,15 +117,28 @@ class Settings(BaseSettings):
 
     def _production_problems(self) -> list[str]:
         """List what production needs and this configuration lacks."""
-        problems = []
-        if not self.firebase_enabled:
-            problems.append(
-                "Firebase is not configured (FIREBASE_PROJECT_ID, FIREBASE_PRIVATE_KEY)"
-            )
-        if not self.smtp_enabled:
-            problems.append("SMTP is not configured (SMTP_HOST, SMTP_FROM_ADDRESS)")
-        if len(self.SECRET_KEY.encode("utf-8")) < MIN_SECRET_KEY_BYTES:
-            problems.append(f"SECRET_KEY is shorter than {MIN_SECRET_KEY_BYTES} bytes")
+        checks = (
+            (
+                not self.firebase_enabled,
+                "Firebase is not configured (FIREBASE_PROJECT_ID, FIREBASE_PRIVATE_KEY)",
+            ),
+            (not self.smtp_enabled, "SMTP is not configured (SMTP_HOST, SMTP_FROM_ADDRESS)"),
+            (
+                len(self.SECRET_KEY.encode("utf-8")) < MIN_SECRET_KEY_BYTES,
+                f"SECRET_KEY is shorter than {MIN_SECRET_KEY_BYTES} bytes",
+            ),
+            (
+                self.LOG_LEVEL.upper() == DEBUG_LOG_LEVEL,
+                "LOG_LEVEL is DEBUG, which logs request detail; use INFO or higher",
+            ),
+            # Only once APNs is configured: release iOS builds hold production
+            # tokens, which the sandbox rejects, so every iOS alert would fail.
+            (
+                self.apns_enabled and self.APPLE_USE_SANDBOX,
+                "APPLE_USE_SANDBOX is true with APNs configured; set it to false",
+            ),
+        )
+        problems = [message for failed, message in checks if failed]
         rejected = list(filter(self._is_dev_origin, self.CORS_ORIGINS))
         if rejected:
             problems.append(f"CORS_ORIGINS has origins not allowed in production: {rejected}")

@@ -62,19 +62,17 @@ export const AUTHORIZATION_HEADER = 'Authorization';
 
 // --- AsyncStorage keys ------------------------------------------------------
 export const STORAGE_KEYS = {
-  /** The access token. Read and written only through `utils/credentials.ts`. */
-  AUTH_TOKEN: '@beepmydevice/auth_token',
-  /** When the access token expires (ISO 8601), so it is renewed before a 401. */
-  AUTH_TOKEN_EXPIRES_AT: '@beepmydevice/auth_token_expires_at',
-  /** Renews the access token (FEAT-003); only through `utils/credentials.ts`. */
-  REFRESH_TOKEN: '@beepmydevice/refresh_token',
+  /**
+   * Where builds before FE-008 kept the session and a guest's device token.
+   * Credentials now live in the Keystore/Keychain (`KEYCHAIN_SERVICES`);
+   * `utils/credentials.ts` reads these only to move a value across, once.
+   */
+  LEGACY_AUTH_TOKEN: '@beepmydevice/auth_token',
+  LEGACY_AUTH_TOKEN_EXPIRES_AT: '@beepmydevice/auth_token_expires_at',
+  LEGACY_REFRESH_TOKEN: '@beepmydevice/refresh_token',
+  LEGACY_DEVICE_TOKEN: '@beepmydevice/device_token',
   USER: '@beepmydevice/user',
   DEVICE_ID: '@beepmydevice/device_id',
-  /**
-   * A guest's heartbeat credential. Kept apart from AUTH_TOKEN so that a
-   * guest registration can never overwrite a signed-in session (FE-002).
-   */
-  DEVICE_TOKEN: '@beepmydevice/device_token',
   CORRELATION_ID: '@beepmydevice/correlation_id',
   /** The terms version this install accepted while signed out (guests). */
   TERMS_ACCEPTED_VERSION: '@beepmydevice/terms_accepted_version',
@@ -93,6 +91,17 @@ export const INSTALL_STORAGE_KEYS: readonly string[] = [
   STORAGE_KEYS.NOTIFICATIONS_ASKED,
   STORAGE_KEYS.NOTIFICATIONS_BLOCKED,
 ];
+
+// --- Keystore / Keychain entries (FE-008) -------------------------------------
+/** One entry per credential, read and written only by `utils/credentials.ts`. */
+export const KEYCHAIN_SERVICES = {
+  /** The session: access token, its expiry and the refresh token, as JSON. */
+  SESSION: 'com.beepmydevice.session',
+  /** A guest's heartbeat credential, apart so it never replaces a session (FE-002). */
+  DEVICE_TOKEN: 'com.beepmydevice.device_token',
+} as const;
+/** The keychain's username field; each entry holds one credential, so it is fixed. */
+export const KEYCHAIN_ACCOUNT = 'beepmydevice';
 
 // --- API paths --------------------------------------------------------------
 export const API_ROUTES = {
@@ -189,6 +198,9 @@ export const SWEEP_CONCURRENCY = 24;
 
 /** `.0` is the network and `.255` the broadcast. */
 export const SWEEP_LAST_HOST = 254;
+
+/** What the sweep probes: TVs, printers and routers serve something on 80. */
+export const SWEEP_PORT = 80;
 
 export const MDNS_TIMEOUT_MS = 5_000;
 
