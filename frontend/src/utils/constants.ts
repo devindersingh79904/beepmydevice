@@ -3,6 +3,8 @@
  * `backend/src/utils/constants.py` and change together.
  */
 
+import packageJson from '../../package.json';
+
 // --- Pagination (must match backend) ----------------------------------------
 export const DEFAULT_PAGE_SIZE = 20;
 export const MAX_PAGE_SIZE = 100;
@@ -148,8 +150,11 @@ export const ANDROID_APP_NOTIFICATION_SETTINGS =
 export const ANDROID_EXTRA_APP_PACKAGE = 'android.provider.extra.APP_PACKAGE';
 
 // --- App metadata -----------------------------------------------------------
-/** Keep in step with package.json. */
-export const APP_VERSION = '1.0.0';
+/**
+ * package.json "version", the one place it is set; android/app/build.gradle
+ * reads the same field for versionName.
+ */
+export const APP_VERSION: string = packageJson.version;
 
 // --- Alert playback ---------------------------------------------------------
 /**

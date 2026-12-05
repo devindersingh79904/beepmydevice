@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Adaptive launcher icon, foreground layer: the "1a Signal" mark from
+     frontend/docs/design/Design decision/App Icon.dc.html, path for path, in
+     its 512-unit coordinates. The group scales it to 0.14 dp per unit and
+     centres it, so the whole mark sits inside the 66 dp safe zone of the
+     108 dp canvas and survives every launcher mask. The screen and speaker
+     are holes (evenOdd), so the background layer shows through as it does on
+     the design's tile. Also the Android 12+ splash icon (values-v31). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="0.14"
+        android:scaleY="0.14"
+        android:translateX="13.82"
+        android:translateY="17.04">
+        <path
+            android:fillColor="@color/brand_ink"
+            android:fillType="evenOdd"
+            android:pathData="M94,128h170v272h-170z M128,170h102v153h-102z M162,357h34v17h-34z" />
+        <path
+            android:strokeColor="@color/brand_accent"
+            android:strokeWidth="30"
+            android:pathData="M307,196 A77,77 0 0,1 307,332" />
+        <path
+            android:strokeColor="@color/brand_accent"
+            android:strokeAlpha="0.55"
+            android:strokeWidth="30"
+            android:pathData="M350,153 A137,137 0 0,1 350,375" />
+        <path
+            android:strokeColor="@color/brand_accent"
+            android:strokeAlpha="0.3"
+            android:strokeWidth="30"
+            android:pathData="M392,111 A196,196 0 0,1 392,417" />
+    </group>
+</vector>

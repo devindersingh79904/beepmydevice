@@ -1,6 +1,6 @@
 """initial schema
 
-Revision ID: 61ed14fedec9
+Revision ID: 0001
 Revises: 
 Create Date: 2026-08-31 09:58:18.410231
 """
@@ -10,7 +10,7 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "61ed14fedec9"
+revision: str = "0001"
 down_revision: str | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None

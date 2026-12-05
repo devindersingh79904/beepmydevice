@@ -1,7 +1,7 @@
 """further BSSIDs of one network
 
-Revision ID: e7a3f1c9d240
-Revises: d51a8c3e6b72
+Revision ID: 0006
+Revises: 0005
 Create Date: 2026-09-13 23:40:00.000000
 """
 
@@ -10,8 +10,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "e7a3f1c9d240"
-down_revision: str | None = "d51a8c3e6b72"
+revision: str = "0006"
+down_revision: str | None = "0005"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

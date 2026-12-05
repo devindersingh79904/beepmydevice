@@ -18,8 +18,8 @@ then makes the database refuse it:
 Downgrade drops the indexes and the column. Rows deleted or merged by the
 upgrade are not restored.
 
-Revision ID: c8d4b2e6f917
-Revises: b3f1c8e2d9a4
+Revision ID: 0010
+Revises: 0009
 Create Date: 2026-12-05 23:00:00.000000
 """
 
@@ -28,8 +28,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "c8d4b2e6f917"
-down_revision: str | None = "b3f1c8e2d9a4"
+revision: str = "0010"
+down_revision: str | None = "0009"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -279,7 +279,7 @@ suggestion of Sentry monitoring, which is FEAT-020.
 | Correlation ID per session, bound per request | CLAUDE, DOCS | done | `backend/src/middleware/logging_middleware.py:18`; `frontend/src/utils/api-client.ts` |
 | Blocking calls off the event loop | CLAUDE | partial | BE-013, BE-014 |
 | Error-code vocabulary shared by both apps | CLAUDE | partial | FE-012 |
-| Migrations match the models | DEVELOPMENT | done | verified at `e4d060a` (old FEATURES). B1 adds `f3b8d2a61c47`, not yet verified |
+| Migrations match the models | DEVELOPMENT | done | verified at `e4d060a` (old FEATURES). B1 adds `0007` (was `f3b8d2a61c47`), not yet verified |
 | Docker compose: API + PostgreSQL | DEPLOY | done | `backend/docker/docker-compose.yml`. Default password: SEC-010 |
 | Android release build Play accepts (API 36, signing, AAB, 16 KB) | DEPLOY | missing | REL-001, REL-002, REL-008, REL-019 |
 | iOS build | SPEC, DOCS, README | partial | never built: PEND item 2, FEAT-017 |

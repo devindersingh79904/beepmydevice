@@ -201,8 +201,8 @@ BMD_UPLOAD_KEY_PASSWORD=...
 
 Never put them in `.env` or `.env.example`: those are compiled into the app.
 
-**Version.** `versionName` comes from `"version"` in `package.json` (keep it
-in step with `APP_VERSION` in `src/utils/constants.ts`). `versionCode` defaults
+**Version.** `versionName` comes from `"version"` in `package.json`, and so
+does `APP_VERSION` in `src/utils/constants.ts`: set it there only. `versionCode` defaults
 to 1 and must go up with every upload Play accepts: pass `-PversionCode=N` or
 set `VERSION_CODE=N`.
 
@@ -217,6 +217,97 @@ VERSION_CODE=2 npm run bundle:android
 The npm scripts call `./gradlew`, which `cmd.exe` cannot run. On Windows, run
 `cd android && ./gradlew bundleRelease -PversionCode=2` from Git Bash, or
 `.\gradlew bundleRelease -PversionCode=2` from PowerShell.
+
+**R8.** Release builds are shrunk and obfuscated (`minifyEnabled` and
+`shrinkResources` in `android/app/build.gradle`). Keep rules for code reached
+by name — reflection, JNI — go in `android/app/proguard-rules.pro`, with the
+reason beside each. A class missing at runtime shows up only in a release
+build, as a `ClassNotFoundException` or a module that is silently undefined,
+so smoke-test the release build on a device after adding a native library.
+Upload `android/app/build/outputs/mapping/release/mapping.txt` with each AAB
+(Play Console → the release → App bundle explorer → Downloads → ReTrace
+mapping file); without it crash traces in Android vitals are unreadable.
+
+### Windows: path length
+
+With the New Architecture every Android build compiles C++ (the app's
+`appmodules` and the codegen of react-native-screens and
+safe-area-context), and CMake embeds the absolute source path in each object
+file's path. From a deep checkout, `assembleDebug` fails with ninja's
+`Filename longer than 260 characters`. Any one of these fixes it:
+
+- **Check out at a short path**, e.g. `C:\srceepmydevice`.
+- **Map a short drive for the build** — `subst B: C:\path	oeepmydevice`,
+  build from `B:rontendndroid`, then `subst B: /d`. Good for
+  `assembleDebug`; for `bundleRelease` build from the real path, since Metro
+  resolves the subst drive back to the real path and the release bundle step
+  can fail (PLAY-052).
+- **Enable long paths** — set
+  `HKLM\SYSTEM\CurrentControlSet\Control\FileSystem\LongPathsEnabled` to `1`
+  (admin, then reboot) and run `git config --global core.longpaths true`.
+
+### Debug builds and "Nearby devices" (testers)
+
+On Android 17, a **debug** build asks for *Nearby devices*
+(`ACCESS_LOCAL_NETWORK`) as soon as it starts — before the app's own terms and
+disclosures. That request is React Native's, not the app's: the dev-support
+layer needs local-network access to reach Metro on your machine. It is
+declared only in react-android's debug manifest and gated on
+`ReactBuildConfig.DEBUG`, so a release build never asks (PLAY-053).
+
+- Tap **Allow** for a debug build that loads its bundle from Metro over WiFi.
+- Or deny it and use USB: `adb reverse tcp:8081 tcp:8081`, or grant it up
+  front with `adb shell pm grant com.beepmydevice android.permission.ACCESS_LOCAL_NETWORK`.
+- Do not report the prompt as a consent-order bug; test consent order on a
+  release build.
+
+The app's own LAN discovery does not ask for it at targetSdk 36. Before
+`targetSdkVersion` goes to 37, declare `ACCESS_LOCAL_NETWORK`, request it only
+when the user starts a scan, and add it to the privacy policy and Data safety.
+
+### Native modules and the New Architecture
+
+The app runs with `newArchEnabled=true`. These native modules are still
+written for the old bridge and reach JavaScript through React Native's interop
+layer (REL-023):
+
+| Module | Version | Used for |
+|---|---|---|
+| `react-native-device-info` | 10.14 | install ID, device name, OS version |
+| `react-native-network-info` | 5.2.2 | the WiFi BSSID and SSID |
+| `react-native-zeroconf` | 0.14.0 | mDNS discovery |
+| `react-native-get-random-values` | 1.11 | `crypto.getRandomValues` for `uuid` |
+| `AlertAlarm`, `NotificationStatus` (this app, `android/app/src/main/java/com/beepmydevice/`) | — | ringing alerts; OS notification, DND and hibernation state |
+
+The rest (Firebase, async-storage, react-native-config, screens,
+safe-area-context, vector-icons) ship TurboModule or Fabric code. The interop
+layer works today, but a future React Native release may drop it, and the
+compiler already flags `onCatalystInstanceDestroy` in device-info and zeroconf
+as marked for removal. The plan, at the next React Native upgrade: move to
+maintained versions (device-info 15, zeroconf 0.17, `@react-native-vector-icons/*`
+for the deprecated vector-icons 10), and convert the app's two modules to
+TurboModules — a typed `NativeAlertAlarm.ts` / `NativeNotificationStatus.ts`
+spec, `codegenConfig` in `package.json`, and Kotlin classes extending the
+generated specs. They were not converted yet because the change spans codegen,
+JS services and native code, and the ringing path can only be proven on a
+device.
+
+### Build settings to revisit at the next React Native upgrade
+
+These build today and are deliberate, but each has a date on it (REL-024):
+
+- **compileSdk 36.** React Native 0.88 compiles itself against 37 and its
+  template uses 37; this app compiles and targets 36, which is what Play
+  requires (`android/build.gradle`). Raise both together, with the
+  `ACCESS_LOCAL_NETWORK` work above.
+- **AGP 9 opt-outs.** `android.builtInKotlin=false` and `android.newDsl=false`
+  in `android/gradle.properties` come from the template, are deprecated, and
+  stop working in AGP 10.
+- **Firebase BoM.** `android/app/build.gradle` pins `firebase-bom` beside the
+  one `@react-native-firebase` brings; take RNFB's instead.
+- **FCM token API.** RNFB 27 deprecates `getToken` / `onTokenRefresh` in favour
+  of Firebase Installation ID registration; plan the move with the backend,
+  which stores the token.
 
 ## Coding Standards
 

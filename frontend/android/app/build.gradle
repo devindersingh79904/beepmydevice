@@ -84,9 +84,13 @@ react {
 }
 
 /**
- * Set this to true to Run Proguard on Release builds to minify the Java bytecode.
+ * R8 shrinks, optimises and obfuscates release builds; the resource shrinker
+ * then drops resources nothing references. The keep rules that make this safe
+ * (reflection, JNI, react-native-config's BuildConfig lookup) are in
+ * proguard-rules.pro. Each release uploads build/outputs/mapping/release/
+ * mapping.txt to Play so crash traces can be de-obfuscated (frontend/README.md).
  */
-def enableProguardInReleaseBuilds = false
+def enableMinifyInReleaseBuilds = true
 
 /**
  * The preferred build flavor of JavaScriptCore (JSC)
@@ -171,7 +175,8 @@ android {
         }
         release {
             signingConfig signingConfigs.release
-            minifyEnabled enableProguardInReleaseBuilds
+            minifyEnabled enableMinifyInReleaseBuilds
+            shrinkResources enableMinifyInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
         }
     }

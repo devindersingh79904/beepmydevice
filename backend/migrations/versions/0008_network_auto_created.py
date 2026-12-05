@@ -9,8 +9,8 @@ apart by this column.
 Every existing network was made by registration, so they all start as
 automatic.
 
-Revision ID: a9e4c7d2f815
-Revises: f3b8d2a61c47
+Revision ID: 0008
+Revises: 0007
 Create Date: 2026-12-05 18:00:00.000000
 """
 
@@ -19,8 +19,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "a9e4c7d2f815"
-down_revision: str | None = "f3b8d2a61c47"
+revision: str = "0008"
+down_revision: str | None = "0007"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -1,5 +1,14 @@
 <resources>
-    <!-- Tints the alert notification's small icon. Mirrors `primary`
-         (accent500) in frontend/src/styles/colors.ts. -->
-    <color name="notification_color">#006EDC</color>
+    <!-- Brand colours for the launcher icon, the Android 12+ splash and the
+         notification tint. Mirrors frontend/src/styles/colors.ts, which is
+         the source (web/src/styles/tokens.css holds the same values). -->
+    <!-- `background` -->
+    <color name="brand_background">#F3F2F2</color>
+    <!-- `textPrimary` -->
+    <color name="brand_ink">#201E1D</color>
+    <!-- `primary` (accent500) -->
+    <color name="brand_accent">#006EDC</color>
+
+    <!-- Tints the alert notification's small icon. -->
+    <color name="notification_color">@color/brand_accent</color>
 </resources>

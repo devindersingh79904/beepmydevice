@@ -107,6 +107,13 @@ on the first query, with the real cause (`relation "users" does not exist`)
 buried in a stack trace. Leave it unset for a real deploy and keep the explicit
 step above.
 
+Both paths run `python -m alembic upgrade head` through `migrations/env.py`, so
+both translate an old revision id. Migration ids were renumbered to `0001` …
+`0010`; a database still recording one of the old hash ids (production, until
+its next migration) has that row rewritten to the matching number before
+Alembic reads it, in the same transaction. **No `alembic stamp` or other manual
+step is needed** — `alembic current` simply reports the number afterwards.
+
 Two container settings worth knowing:
 
 - **`LOG_FILE_PATH` should be empty in a container.** Logs then go to stdout,

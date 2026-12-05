@@ -285,10 +285,6 @@ export function SettingsScreen(): React.JSX.Element {
 
           <SettingsSectionHeader>APP</SettingsSectionHeader>
           <SettingsRow label="Version" value={APP_VERSION} />
-          <SettingsRow
-            label="Check for updates"
-            onPress={() => showToast('success', "You're on the latest version")}
-          />
 
           <SettingsSectionHeader>ABOUT</SettingsSectionHeader>
           <SettingsRow

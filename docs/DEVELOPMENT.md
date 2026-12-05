@@ -102,11 +102,24 @@ Never edit a table by hand. Generate a migration:
 
 ```bash
 cd backend
-python -m alembic revision --autogenerate --rev-id 0011 -m "add device_groups table"
-# the next number in migrations/versions/: files are NNNN_slug.py, in order
+python -m alembic revision --autogenerate -m "add device_groups table"
+# writes migrations/versions/NNNN_add_device_groups_table.py with the next number
 # review the generated file — autogenerate misses renames and constraints
 python -m alembic upgrade head
 ```
+
+Revision ids are sequential: the id is the four-digit number the file name
+starts with (`0001` … `0010`, then `0011`). `migrations/env.py` assigns the
+next number itself (`process_revision_directives` in
+`migrations/revision_ids.py`); `--rev-id NNNN` still overrides it. Because
+`alembic.ini` sets `revision_environment = true`, even a plain
+`alembic revision` connects to the database in `DATABASE_URL`.
+
+The first ten migrations once had random hash ids. A database migrated before
+the renumbering still records one in `alembic_version`; every online Alembic
+command (`upgrade`, `current`, `check`, …) rewrites it to its number first, in
+the same transaction, so no manual `alembic stamp` is ever needed. The mapping
+is `LEGACY_REVISION_IDS` and is kept forever.
 
 Roll back one step with `python -m alembic downgrade -1`.
 

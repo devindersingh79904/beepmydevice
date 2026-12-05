@@ -7,8 +7,8 @@ key and is not obtainable: Android has blocked /proc/net/arp since API 29, and
 neither mDNS nor an HTTP probe reveals one. A nullable MAC column keyed on
 would collapse a whole network into a single row.
 
-Revision ID: d51a8c3e6b72
-Revises: c4d9e2b71a05
+Revision ID: 0005
+Revises: 0004
 Create Date: 2026-09-05 14:40:00.000000
 """
 
@@ -17,8 +17,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "d51a8c3e6b72"
-down_revision: str | None = "c4d9e2b71a05"
+revision: str = "0005"
+down_revision: str | None = "0004"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

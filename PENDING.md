@@ -22,10 +22,10 @@ been installed on an S24 Ultra and alerted end to end from the dashboard.
 
 **Deploy order matters.** The app sends fields an older API silently drops, so
 the backend goes out before an APK does. Outstanding migrations:
-`c4d9e2b71a05` (alert-on-silent), `d51a8c3e6b72` (discovered devices) and
-`e7a3f1c9d240` (`wifi_aliases`: a router's other BSSIDs).
+`0004` (was `c4d9e2b71a05`) (alert-on-silent), `0005` (was `d51a8c3e6b72`) (discovered devices) and
+`0006` (was `e7a3f1c9d240`) (`wifi_aliases`: a router's other BSSIDs).
 
-Networks already split by band before `e7a3f1c9d240` are not merged by it. If a
+Networks already split by band before `0006` (was `e7a3f1c9d240`) are not merged by it. If a
 database holds two networks for one router, delete the stray one (its device
 rows cascade). A BSSID becomes an alias only when a phone that already has a row
 on the kept network registers from it, so re-open the app on the kept band
@@ -274,7 +274,8 @@ the 30-second heartbeat.
 ### Native projects
 
 `frontend/ios/` and `frontend/android/` were **empty** — no Xcode project, no
-Gradle files. Both were generated from the RN 0.73.2 template and configured:
+Gradle files. Both were generated from the RN 0.73.2 template (upgraded to
+0.88.1 in B1.5, see `docs/AUDIT.md` REL-001) and configured:
 
 - iOS bundle ID `com.beepmydevice.app`, Android `applicationId`
   `com.beepmydevice`. The APNs topic must match the iOS bundle ID exactly or

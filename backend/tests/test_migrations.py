@@ -1,37 +1,65 @@
-"""The B2 dedupe migration (c8d4b2e6f917), run by Alembic against seeded duplicates.
+"""Migrations run by Alembic against a scratch database of their own.
 
-Uses a scratch database of its own: the rest of the suite builds its schema
-with ``create_all``, which never runs a migration.
+The rest of the suite builds its schema with ``create_all``, which never runs a
+migration. Covered here: the whole chain up, down and up again with
+``alembic check`` clean; databases recorded under the old hash ids upgrading
+unattended; new revisions getting the next number; and the B2 dedupe (0010).
 """
 
+import shutil
 import uuid
 from collections.abc import Generator
+from pathlib import Path
 from typing import Any
 
 import pytest
 from alembic import command
 from alembic.config import Config
+from alembic.runtime.environment import EnvironmentContext
+from alembic.operations.ops import DowngradeOps, MigrationScript, UpgradeOps
+from alembic.runtime.migration import MigrationContext
+from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine, make_url
 
+from migrations.revision_ids import (
+    LEGACY_REVISION_IDS,
+    next_revision_id,
+    number_new_revisions,
+)
 from src.config import settings
 from tests.conftest import _ensure_database_exists, _test_database_url
 
-BEFORE_B2 = "b3f1c8e2d9a4"
-B2 = "c8d4b2e6f917"
+BEFORE_B2 = "0009"
+B2 = "0010"
+MIGRATIONS_DIRECTORY = "migrations"
 MIGRATIONS_DATABASE_SUFFIX = "_migrations"
+ALEMBIC_RANDOM_ID = "1a2b3c4d5e6f"
 
 
-def _alembic() -> Config:
+def _alembic(script_location: str = MIGRATIONS_DIRECTORY) -> Config:
     """An Alembic config for this repo that leaves the test session's logging alone."""
     config = Config()
-    config.set_main_option("script_location", "migrations")
+    config.set_main_option("script_location", script_location)
     return config
 
 
+def _head(config: Config) -> str:
+    """The newest revision id in the chain."""
+    head = ScriptDirectory.from_config(config).get_current_head()
+    assert head is not None
+    return head
+
+
+def _version(engine: Engine) -> Any:
+    """What ``alembic_version`` records."""
+    with engine.connect() as connection:
+        return connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
+
+
 @pytest.fixture
-def scratch(monkeypatch: pytest.MonkeyPatch) -> Generator[tuple[Engine, Config], None, None]:
-    """A freshly migrated scratch database at the revision before B2."""
+def empty(monkeypatch: pytest.MonkeyPatch) -> Generator[tuple[Engine, Config], None, None]:
+    """A scratch database with an empty schema, which migrations/env.py points at."""
     target = make_url(_test_database_url())
     url = target.set(database=f"{target.database}{MIGRATIONS_DATABASE_SUFFIX}").render_as_string(
         hide_password=False
@@ -42,10 +70,92 @@ def scratch(monkeypatch: pytest.MonkeyPatch) -> Generator[tuple[Engine, Config],
         connection.execute(text("DROP SCHEMA public CASCADE; CREATE SCHEMA public"))
     # migrations/env.py takes its URL from the application settings.
     monkeypatch.setattr(settings, "DATABASE_URL", url)
-    config = _alembic()
-    command.upgrade(config, BEFORE_B2)
-    yield engine, config
+    yield engine, _alembic()
     engine.dispose()
+
+
+@pytest.fixture
+def scratch(empty: tuple[Engine, Config]) -> tuple[Engine, Config]:
+    """A freshly migrated scratch database at the revision before B2."""
+    command.upgrade(empty[1], BEFORE_B2)
+    return empty
+
+
+def test_the_whole_chain_round_trips_and_matches_the_models(
+    empty: tuple[Engine, Config],
+) -> None:
+    engine, config = empty
+
+    command.upgrade(config, "head")
+    command.downgrade(config, "base")
+    command.upgrade(config, "head")
+
+    assert _version(engine) == _head(config)
+    # Raises if the models and the migrated schema disagree.
+    command.check(config)
+
+
+def test_revision_ids_are_sequential_and_match_the_file_names() -> None:
+    script = ScriptDirectory.from_config(_alembic())
+    revisions = list(reversed(list(script.walk_revisions())))
+
+    for position, revision in enumerate(revisions, start=1):
+        assert revision.revision == f"{position:04d}"
+        assert Path(revision.path).name.startswith(f"{revision.revision}_")
+    assert [revision.revision for revision in revisions[: len(LEGACY_REVISION_IDS)]] == list(
+        LEGACY_REVISION_IDS.values()
+    )
+
+
+@pytest.mark.parametrize(("legacy_id", "revision"), LEGACY_REVISION_IDS.items())
+def test_a_database_recorded_under_an_old_hash_id_upgrades_to_head(
+    empty: tuple[Engine, Config], legacy_id: str, revision: str
+) -> None:
+    engine, config = empty
+    command.upgrade(config, revision)
+    # What a database migrated before the renumbering holds.
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE alembic_version SET version_num = :id"), {"id": legacy_id})
+
+    command.upgrade(config, "head")
+
+    assert _version(engine) == _head(config)
+    command.check(config)
+
+
+def test_the_next_revision_id_follows_the_highest_number() -> None:
+    assert next_revision_id([]) == "0001"
+    assert next_revision_id(["0001", "0010", "0002", ALEMBIC_RANDOM_ID]) == "0011"
+
+
+def test_a_new_revision_without_rev_id_gets_the_next_number() -> None:
+    config = _alembic()
+    environment = EnvironmentContext(config, ScriptDirectory.from_config(config))
+    context = MigrationContext.configure(dialect_name="postgresql", environment_context=environment)
+    random = MigrationScript(ALEMBIC_RANDOM_ID, UpgradeOps(), DowngradeOps())
+    chosen = MigrationScript("0042", UpgradeOps(), DowngradeOps())
+
+    number_new_revisions(context, (), [random, chosen])
+
+    assert random.rev_id == next_revision_id([_head(config)])
+    assert chosen.rev_id == "0042"
+
+
+def test_autogenerate_writes_the_next_numbered_file(
+    empty: tuple[Engine, Config], tmp_path: Path
+) -> None:
+    engine, config = empty
+    command.upgrade(config, "head")
+    copy = shutil.copytree(MIGRATIONS_DIRECTORY, tmp_path / MIGRATIONS_DIRECTORY)
+    scratch_config = _alembic(str(copy))
+
+    script = command.revision(scratch_config, message="nothing changed", autogenerate=True)
+
+    expected = next_revision_id([_head(config)])
+    assert not isinstance(script, list) and script is not None
+    assert script.revision == expected
+    assert Path(script.path).name == f"{expected}_nothing_changed.py"
+    assert _version(engine) == _head(config)
 
 
 def _seed(engine: Engine) -> dict[str, Any]:

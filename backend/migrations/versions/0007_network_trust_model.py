@@ -10,8 +10,8 @@ The downgrade restores the global unique index on ``wifi_networks.mac_address``.
 It fails if two admins already hold networks on the same BSSID; delete one of
 them first.
 
-Revision ID: f3b8d2a61c47
-Revises: e7a3f1c9d240
+Revision ID: 0007
+Revises: 0006
 Create Date: 2026-12-05 12:00:00.000000
 """
 
@@ -20,8 +20,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "f3b8d2a61c47"
-down_revision: str | None = "e7a3f1c9d240"
+revision: str = "0007"
+down_revision: str | None = "0006"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

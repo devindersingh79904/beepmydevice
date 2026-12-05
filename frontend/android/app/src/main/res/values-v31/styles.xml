@@ -1,0 +1,13 @@
+<resources>
+
+    <!-- Android 12+ draws a splash from these before the first frame. It
+         matches the JS splash (SplashScreen.tsx) that follows: the accent
+         behind the mark on a `background` tile, so launch shows one screen
+         rather than the system default followed by a flash of colour. -->
+    <style name="AppTheme" parent="AppTheme.Base">
+        <item name="android:windowSplashScreenBackground">@color/brand_accent</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/brand_background</item>
+    </style>
+
+</resources>

@@ -12,8 +12,8 @@ this column sends nothing, and those registrations must keep working through
 the push-token path. Not unique because the same physical device legitimately
 holds two rows on one network: one owned, one guest.
 
-Revision ID: b7c2f1a94e30
-Revises: aff527dded91
+Revision ID: 0003
+Revises: 0002
 Create Date: 2026-09-05 11:35:00.000000
 """
 
@@ -22,8 +22,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "b7c2f1a94e30"
-down_revision: str | None = "aff527dded91"
+revision: str = "0003"
+down_revision: str | None = "0002"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

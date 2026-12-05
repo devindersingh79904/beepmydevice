@@ -5,7 +5,7 @@ description: Use when writing, reviewing, redesigning or refactoring TypeScript 
 
 # BeepMyDevice Frontend
 
-React Native 0.73 + TypeScript (strict), in `frontend/`. Targets iOS, Android,
+React Native 0.88 (New Architecture) + TypeScript (strict), in `frontend/`. Targets iOS, Android,
 macOS and Windows from one codebase.
 
 ## Before writing code

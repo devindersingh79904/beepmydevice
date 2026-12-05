@@ -1,7 +1,7 @@
 """notification preferences and password reset
 
-Revision ID: aff527dded91
-Revises: 61ed14fedec9
+Revision ID: 0002
+Revises: 0001
 Create Date: 2026-08-31 10:33:27.111726
 """
 
@@ -10,8 +10,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "aff527dded91"
-down_revision: str | None = "61ed14fedec9"
+revision: str = "0002"
+down_revision: str | None = "0001"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
