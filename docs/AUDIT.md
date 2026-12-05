@@ -179,6 +179,8 @@ Reopened items join the next batch.
 
 <!-- One entry per finished batch: date, IDs, commit(s), verifier result. -->
 
+- **B1** (2026-12-05) — SEC-001 (+BE-006), SEC-003, BE-021, BE-008, DB-007, DB-008, SEC-014. Commit `151e5ef`. Backend 178 passed, mypy clean, pylint 10.00, black clean; migration upgrade/downgrade/upgrade/check on a clean PG17; frontend 212 tests, web 47 tests, typecheck/lint/build clean. Invite flow smoke-tested against a live uvicorn (pre-claim, guest without invite, invite reuse). Not run on a device. Verifier: pending.
+
 ## Decisions
 
 Decisions taken without the owner, 2026-12-05.
