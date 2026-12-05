@@ -86,9 +86,11 @@ pytest --cov=src --cov-report=term-missing
 **Python 3.11 or 3.12 only.** Several pins (`psycopg2-binary`, `pydantic`) have
 no wheels for 3.13+ and fall back to building from source.
 
-**`--workers 1` is not a shortcut.** `WebSocketManager` and the token
-revocation set both live in process memory; a second worker silently breaks
-status updates and logout for a fraction of requests.
+**`--workers 1` is not a shortcut.** `WebSocketManager` and the rate-limit
+counters (`src/utils/rate_limit.py`) both live in process memory; a second
+worker silently breaks status updates for a fraction of dashboards and
+multiplies every limit. Revocation is not in memory: sessions are rows in
+`auth_sessions`, checked on every request (SEC-004).
 
 The test suite needs a real PostgreSQL — `UUID` and `ARRAY` have no SQLite
 equivalent, and the alert rules are exactly what you do not want to test

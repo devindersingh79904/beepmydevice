@@ -10,6 +10,7 @@ export const API_ROUTES = {
   REGISTER: '/auth/register',
   LOGIN: '/auth/login',
   LOGOUT: '/auth/logout',
+  REFRESH: '/auth/refresh',
   CHANGE_PASSWORD: '/auth/change-password',
   FORGOT_PASSWORD: '/auth/forgot-password',
   RESET_PASSWORD: '/auth/reset-password',
@@ -58,6 +59,8 @@ export const MIN_PASSWORD_LENGTH = 8;
 
 /** Shared with the mobile app (`frontend/src/utils/constants.ts`). */
 export const API_TIMEOUT_MS = 10_000;
+/** Renew the access token this long before it expires. Shared with the mobile app. */
+export const TOKEN_REFRESH_LEEWAY_MS = 60_000;
 export const CORRELATION_ID_HEADER = 'X-Correlation-ID';
 export const AUTHORIZATION_HEADER = 'Authorization';
 
@@ -95,8 +98,15 @@ export const ACTIVITY_WINDOW_DAYS = 7;
 /** Alert rows the Activity screen aggregates over; there is no statistics endpoint. */
 export const ACTIVITY_SAMPLE_SIZE = MAX_PAGE_SIZE;
 
+/**
+ * The token keys are read and written only through `utils/credentials.ts`.
+ * They stay in localStorage by decision D5, mitigated by the CSP, short access
+ * tokens, rotating refresh tokens and server-side revocation.
+ */
 export const STORAGE_KEYS = {
   AUTH_TOKEN: 'bmd.auth.token',
+  AUTH_TOKEN_EXPIRES_AT: 'bmd.auth.token.expires',
+  REFRESH_TOKEN: 'bmd.auth.refresh',
   SESSION: 'bmd.auth.session',
   CORRELATION_ID: 'bmd.correlation.id',
 } as const;

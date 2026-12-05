@@ -15,6 +15,7 @@ import type {
   User,
 } from '@/types/user';
 import {API_ROUTES, STORAGE_KEYS} from '@utils/constants';
+import {getAccessToken, saveSessionTokens} from '@utils/credentials';
 import {getLogger} from '@utils/logger';
 import {clearAll, getItem, removeItem, setItem} from '@utils/storage';
 
@@ -23,7 +24,7 @@ import {get, post, put, remove} from './api';
 const logger = getLogger('auth-service');
 
 async function persist(token: AuthToken, email: string): Promise<void> {
-  await setItem(STORAGE_KEYS.AUTH_TOKEN, token.token);
+  await saveSessionTokens(token);
   // The guest row it authorised is replaced by this account's registration.
   await removeItem(STORAGE_KEYS.DEVICE_TOKEN);
   await setItem<User>(STORAGE_KEYS.USER, {
@@ -52,7 +53,6 @@ export async function login(payload: LoginRequest): Promise<AuthToken> {
   return token;
 }
 
-/** Clears local storage even if the network call fails. */
 /**
  * Ends the session and names this phone, whose push token the server then
  * clears: it stops ringing for this account (REL-015). The local session goes
@@ -96,7 +96,7 @@ export async function deleteAccount(password: string): Promise<void> {
 }
 
 export async function getStoredToken(): Promise<string | null> {
-  return getItem<string>(STORAGE_KEYS.AUTH_TOKEN);
+  return getAccessToken();
 }
 
 export async function getStoredUser(): Promise<User | null> {

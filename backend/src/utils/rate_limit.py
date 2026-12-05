@@ -1,0 +1,71 @@
+"""Sliding-window rate limiting held in process memory (SEC-002).
+
+Correct only while the API runs a single worker, like the WebSocket registry:
+each worker would count separately. Redis replaces this in Phase 2. Called
+only from the event loop, so it needs no lock.
+"""
+
+import math
+import time
+from collections import deque
+from collections.abc import Callable
+
+from src.utils.constants import RATE_LIMIT_PRUNE_THRESHOLD, RateLimit
+
+
+class RateLimiter:
+    """Counts events per key within each limit's window."""
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        """Start empty; ``clock`` is injectable so tests can move time."""
+        self._clock = clock
+        # Per counter, the moments its recorded events stop counting, oldest first.
+        self._expiries: dict[str, deque[float]] = {}
+
+    def retry_after(self, rule: RateLimit, key: str) -> int:
+        """Seconds until one more event is allowed under ``rule``; 0 if it is now."""
+        events = self._live(self._counter(rule, key))
+        if len(events) < rule.limit:
+            return 0
+        return max(1, math.ceil(events[0] - self._clock()))
+
+    def hit(self, rule: RateLimit, key: str) -> int:
+        """Count one event if allowed, returning 0; otherwise the seconds to wait."""
+        wait = self.retry_after(rule, key)
+        if wait == 0:
+            self.record(rule, key)
+        return wait
+
+    def record(self, rule: RateLimit, key: str) -> None:
+        """Count one event whether or not it was allowed (a failed sign-in, say)."""
+        if len(self._expiries) > RATE_LIMIT_PRUNE_THRESHOLD:
+            self._prune()
+        counter = self._counter(rule, key)
+        self._expiries.setdefault(counter, deque()).append(self._clock() + rule.window_seconds)
+
+    def clear(self, rule: RateLimit, key: str) -> None:
+        """Forget a key's events under ``rule``, e.g. failures after a good sign-in."""
+        self._expiries.pop(self._counter(rule, key), None)
+
+    def reset(self) -> None:
+        """Forget everything."""
+        self._expiries.clear()
+
+    def _live(self, counter: str) -> deque[float]:
+        """The counter's unexpired events, dropping the rest."""
+        events = self._expiries.get(counter, deque())
+        now = self._clock()
+        while events and events[0] <= now:
+            events.popleft()
+        return events
+
+    def _prune(self) -> None:
+        """Drop every counter whose events have all expired, bounding memory."""
+        now = self._clock()
+        for counter in [name for name, events in self._expiries.items() if events[-1] <= now]:
+            del self._expiries[counter]
+
+    @staticmethod
+    def _counter(rule: RateLimit, key: str) -> str:
+        """The counter of one key under one limit."""
+        return f"{rule.name}:{key}"

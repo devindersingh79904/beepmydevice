@@ -25,6 +25,11 @@ export const PLACEHOLDER_MACS: readonly string[] = [
 export const HEARTBEAT_INTERVAL_MS = 30_000;
 export const ERROR_AUTO_CLOSE_MS = 5_000;
 export const API_TIMEOUT_MS = 10_000;
+/**
+ * Renew the access token this long before it expires, so a request never
+ * carries one that dies in flight. Mirrored in web/src/utils/constants.ts.
+ */
+export const TOKEN_REFRESH_LEEWAY_MS = 60_000;
 
 // --- WebSocket reconnection -------------------------------------------------
 export const WS_RECONNECT_BASE_DELAY_MS = 1_000;
@@ -57,7 +62,12 @@ export const AUTHORIZATION_HEADER = 'Authorization';
 
 // --- AsyncStorage keys ------------------------------------------------------
 export const STORAGE_KEYS = {
+  /** The access token. Read and written only through `utils/credentials.ts`. */
   AUTH_TOKEN: '@beepmydevice/auth_token',
+  /** When the access token expires (ISO 8601), so it is renewed before a 401. */
+  AUTH_TOKEN_EXPIRES_AT: '@beepmydevice/auth_token_expires_at',
+  /** Renews the access token (FEAT-003); only through `utils/credentials.ts`. */
+  REFRESH_TOKEN: '@beepmydevice/refresh_token',
   USER: '@beepmydevice/user',
   DEVICE_ID: '@beepmydevice/device_id',
   /**
@@ -89,6 +99,7 @@ export const API_ROUTES = {
   REGISTER: '/auth/register',
   LOGIN: '/auth/login',
   LOGOUT: '/auth/logout',
+  REFRESH: '/auth/refresh',
   CHANGE_PASSWORD: '/auth/change-password',
   FORGOT_PASSWORD: '/auth/forgot-password',
   RESET_PASSWORD: '/auth/reset-password',

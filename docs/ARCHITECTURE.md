@@ -234,7 +234,19 @@ to the foreground. See `docs/API.md` for the frame types.
 **Known limit:** `WebSocketManager` holds connections in process memory. A
 multi-process deployment needs shared pub/sub (Redis) so a heartbeat handled by
 one worker reaches a dashboard connected to another. Single-worker deployment is
-fine for Phase 1; this is a Phase 2 item.
+fine for Phase 1; this is a Phase 2 item. The rate limiter
+(`src/utils/rate_limit.py`, SEC-002) has the same limit: its counters are per
+process, so N workers would allow N times each limit.
+
+**Sessions.** A sign-in is a row in `auth_sessions`. The access token (15
+minutes) names it and every request checks it still exists, so revocation is
+immediate and survives restarts; the refresh token (7 days unused, D5) rotates
+on each use, and a reused one ends the session. Sign-out, sign-out everywhere,
+password change and reset, and account deletion delete rows and close the
+sockets those sessions opened; a 30-second periodic check closes any other
+socket whose session ended. On the web the tokens stay in `localStorage`
+(D5): an XSS could still read them, a risk reduced by the short access token,
+rotation, server-side revocation and the CSP, not removed.
 
 ---
 
@@ -276,8 +288,8 @@ What that gets them is bounded:
   learn anything about the network beyond the MAC they already had.
 
 The residual risk is list pollution -- a script registering many guests to make
-the dashboard unusable. Rate limiting on registration (Phase 2) is the mitigation;
-admin removal is the manual one available today. This was accepted because
+the dashboard unusable. Rate limiting on guest registration and invite
+redemption (SEC-002) is the mitigation; admin removal is the manual one. This was accepted because
 requiring approval would defeat guest access: the guest's whole value is that a
 visitor's phone becomes findable without anyone setting anything up.
 

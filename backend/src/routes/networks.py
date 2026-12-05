@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from src.database import get_db
 from src.middleware.auth_middleware import get_current_user_id
+from src.middleware.rate_limit import limit_by_ip
 from src.routes.websocket import announce
 from src.schemas.network import (
     InviteCreatedResponse,
@@ -34,6 +35,7 @@ from src.services.network_service import current_network_id
 from src.services.websocket_manager import device_frame
 from src.utils.concurrency import run_blocking
 from src.utils.constants import (
+    INVITE_REDEEM_IP_LIMIT,
     MSG_INVITE_CREATED,
     MSG_INVITE_REVOKED,
     MSG_INVITES_RETRIEVED,
@@ -133,7 +135,7 @@ async def revoke_invite(
     return success_response({}, message=MSG_INVITE_REVOKED)
 
 
-@router.post("/join")
+@router.post("/join", dependencies=[Depends(limit_by_ip(INVITE_REDEEM_IP_LIMIT))])
 async def join_network(
     payload: JoinNetworkRequest,
     user_id: uuid.UUID = Depends(get_current_user_id),

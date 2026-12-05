@@ -46,11 +46,16 @@ export interface SendAlertResult {
   delivery_status: AlertDeliveryStatus[];
 }
 
+/** Returned by register, login and refresh. `token` is the short-lived access token. */
 export interface AuthToken {
   user_id: string;
   token: string;
   token_type: string;
   expires_at: string;
+  /** Renews `token` once at POST /auth/refresh, then is replaced (FEAT-003). */
+  refresh_token: string;
+  /** When the session ends if unused; each refresh pushes it out. */
+  refresh_expires_at: string;
   /** The Terms version this user last accepted; null if never. */
   terms_version: string | null;
 }
@@ -88,6 +93,7 @@ export interface DeviceStatusFrame {
 export interface Session {
   user_id: string;
   email: string;
+  /** When the session ends if unused (the refresh token's expiry); kept current by each refresh. */
   expires_at: string;
   /**
    * The Terms version accepted. Missing from sessions stored before it

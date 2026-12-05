@@ -23,9 +23,9 @@ logger = get_logger("main")
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
-    """Log startup and shutdown, and run the offline sweep in between (BE-012)."""
+    """Log startup and shutdown, and run the periodic tasks in between (BE-012, SEC-015)."""
     logger.info(f"Starting BeepMyDevice API in {settings.ENVIRONMENT.value} mode")
-    sweep = asyncio.create_task(websocket.run_offline_sweep())
+    sweep = asyncio.create_task(websocket.run_periodic_tasks())
     yield
     sweep.cancel()
     with suppress(asyncio.CancelledError):
@@ -53,7 +53,7 @@ _BEARER_SCHEME = {
         "scheme": "bearer",
         "bearerFormat": "JWT",
         "description": (
-            "Paste the `token` returned by POST /auth/login or /auth/register. "
+            "Paste the `token` returned by POST /auth/login, /auth/register or /auth/refresh. "
             "A guest device token is accepted only at the heartbeat endpoint."
         ),
     }
@@ -78,6 +78,7 @@ def custom_openapi() -> dict[str, Any]:
     public = {
         ("/auth/register", "post"),
         ("/auth/login", "post"),
+        ("/auth/refresh", "post"),
         ("/auth/forgot-password", "post"),
         ("/auth/reset-password", "post"),
         ("/devices/register", "post"),
@@ -157,8 +158,10 @@ async def http_exception_handler(
     request: Request, exc: HTTPException  # pylint: disable=unused-argument
 ) -> JSONResponse:
     """Return the envelope routes already built, or wrap a plain detail in one."""
+    # Headers carry Retry-After on a 429 (SEC-002).
+    headers = getattr(exc, "headers", None)
     if isinstance(exc.detail, dict) and "success" in exc.detail:
-        return JSONResponse(status_code=exc.status_code, content=exc.detail)
+        return JSONResponse(status_code=exc.status_code, content=exc.detail, headers=headers)
 
     code = (
         ErrorCode.UNAUTHORIZED
@@ -168,6 +171,7 @@ async def http_exception_handler(
     return JSONResponse(
         status_code=exc.status_code,
         content=single_error_response(code, exc.status_code, message=str(exc.detail)),
+        headers=headers,
     )
 
 

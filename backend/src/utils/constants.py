@@ -1,7 +1,7 @@
 """Application-wide constants; per-deployment settings live in ``src.config``."""
 
 from enum import Enum
-from typing import Final
+from typing import Final, NamedTuple
 
 # ---------------------------------------------------------------------------
 # Pagination
@@ -14,13 +14,41 @@ DESCENDING_SORT_PREFIX: Final[str] = "-"
 # ---------------------------------------------------------------------------
 # Authentication
 # ---------------------------------------------------------------------------
-JWT_EXPIRATION_DAYS: Final[int] = 30
 BCRYPT_ROUNDS: Final[int] = 12
 MIN_PASSWORD_LENGTH: Final[int] = 8
 MAX_PASSWORD_LENGTH: Final[int] = 128
 AUTH_SCHEME: Final[str] = "Bearer"
 MSG_ACCOUNT_DELETED: Final[str] = "Account deleted"
 MSG_PASSWORD_INCORRECT: Final[str] = "Password is incorrect"
+MSG_CURRENT_PASSWORD_INCORRECT: Final[str] = "Current password is incorrect"
+MSG_REGISTERED: Final[str] = "Registration successful"
+MSG_LOGGED_IN: Final[str] = "Login successful"
+MSG_SESSION_REFRESHED: Final[str] = "Session refreshed"
+MSG_LOGGED_OUT_EVERYWHERE: Final[str] = "Signed out on every device"
+MSG_PASSWORD_CHANGED: Final[str] = "Password changed"
+MSG_PASSWORD_RESET: Final[str] = "Password reset"
+MSG_RESET_LINK_SENT: Final[str] = "If that address has an account, a reset link is on its way"
+MSG_RESET_LINK_INVALID: Final[str] = "This reset link is not valid"
+MSG_RESET_LINK_EXPIRED: Final[str] = "This reset link has expired"
+MSG_EMAIL_TAKEN: Final[str] = "That email address is already registered"
+
+# ---------------------------------------------------------------------------
+# Sessions (SEC-004, FEAT-003, D5). A sign-in opens one row in auth_sessions.
+# The access token is a short-lived JWT naming that row; every request checks
+# the row still exists, so deleting it revokes at once and survives restarts.
+# The refresh token "<session_id>.<secret>" rotates on every use; presenting a
+# superseded secret ends the session (reuse detection).
+# ---------------------------------------------------------------------------
+ACCESS_TOKEN_EXPIRE_MINUTES: Final[int] = 15
+# Idle lifetime of a session: each refresh pushes it out again. D5 cut 30 to 7.
+REFRESH_TOKEN_EXPIRE_DAYS: Final[int] = 7
+REFRESH_TOKEN_BYTES: Final[int] = 32
+REFRESH_TOKEN_SEPARATOR: Final[str] = "."
+# A UUID, the separator and a 43-character secret, with room to spare.
+REFRESH_TOKEN_MAX_LENGTH: Final[int] = 128
+USER_TOKEN_TYPE: Final[str] = "user"
+# SHA-256 hex, the stored form of reset and refresh secrets.
+TOKEN_HASH_LENGTH: Final[int] = 64
 
 # ---------------------------------------------------------------------------
 # Terms of Service and Privacy Policy (D11). Must match "version" in
@@ -102,6 +130,43 @@ MSG_NETWORK_LEFT: Final[str] = "Left network"
 MSG_NOT_NETWORK_MEMBER: Final[str] = "You are not a member of this WiFi network"
 MSG_NO_NETWORK: Final[str] = "You do not belong to a WiFi network yet"
 
+
+# ---------------------------------------------------------------------------
+# Rate limits (SEC-002): at most ``limit`` requests per ``window_seconds`` per
+# key. Held in process memory (src.utils.rate_limit), which is correct only
+# while the API runs a single worker -- the same constraint as the WebSocket
+# registry, lifted by Redis in Phase 2. Per-IP limits rely on the client
+# address uvicorn reports; behind a proxy set FORWARDED_ALLOW_IPS to it.
+# ---------------------------------------------------------------------------
+class RateLimit(NamedTuple):
+    """One limit: its name keys the counters, so two limits never share one."""
+
+    name: str
+    limit: int
+    window_seconds: int
+
+
+SECONDS_PER_MINUTE: Final[int] = 60
+SECONDS_PER_HOUR: Final[int] = 3600
+LOGIN_IP_LIMIT: Final[RateLimit] = RateLimit("login-ip", 30, SECONDS_PER_MINUTE)
+# Failed sign-ins per account *and* address: password guessing backs off, while
+# nobody elsewhere can lock the owner out by failing on purpose.
+LOGIN_FAILURE_LIMIT: Final[RateLimit] = RateLimit("login-fail", 5, 15 * SECONDS_PER_MINUTE)
+REGISTER_IP_LIMIT: Final[RateLimit] = RateLimit("register-ip", 20, SECONDS_PER_HOUR)
+REFRESH_IP_LIMIT: Final[RateLimit] = RateLimit("refresh-ip", 60, SECONDS_PER_MINUTE)
+FORGOT_PASSWORD_IP_LIMIT: Final[RateLimit] = RateLimit("forgot-ip", 10, 15 * SECONDS_PER_MINUTE)
+# Per address, known or not, so it bounds mail-bombing without telling which exist.
+FORGOT_PASSWORD_EMAIL_LIMIT: Final[RateLimit] = RateLimit("forgot-email", 3, SECONDS_PER_HOUR)
+RESET_PASSWORD_IP_LIMIT: Final[RateLimit] = RateLimit("reset-ip", 10, 15 * SECONDS_PER_MINUTE)
+INVITE_REDEEM_IP_LIMIT: Final[RateLimit] = RateLimit("invite-ip", 10, 15 * SECONDS_PER_MINUTE)
+DEVICE_REGISTER_IP_LIMIT: Final[RateLimit] = RateLimit("device-ip", 60, SECONDS_PER_HOUR)
+GUEST_REGISTER_IP_LIMIT: Final[RateLimit] = RateLimit("guest-ip", 10, SECONDS_PER_HOUR)
+# Per device, after authentication: a phone sends two a minute.
+HEARTBEAT_DEVICE_LIMIT: Final[RateLimit] = RateLimit("heartbeat", 10, SECONDS_PER_MINUTE)
+# Past this many tracked keys, a request first drops the keys whose window ended.
+RATE_LIMIT_PRUNE_THRESHOLD: Final[int] = 10_000
+RETRY_AFTER_HEADER: Final[str] = "Retry-After"
+
 # ---------------------------------------------------------------------------
 # Push notifications
 # ---------------------------------------------------------------------------
@@ -127,9 +192,12 @@ ALERT_DATA_TYPE: Final[str] = "alert"
 # WebSocket
 # ---------------------------------------------------------------------------
 # Bound on the wait for the auth frame, so a silent client cannot hold a socket open.
-WS_AUTH_TIMEOUT_SECONDS: Final[int] = 10
-# How often the offline sweep looks for devices whose heartbeat went quiet (BE-012).
-OFFLINE_SWEEP_INTERVAL_SECONDS: Final[int] = HEARTBEAT_INTERVAL_SECONDS
+WS_AUTH_TIMEOUT_SECONDS: Final[int] = 5
+# Sockets accepted but not yet authenticated, process-wide; past it a handshake is refused.
+WS_MAX_PENDING_CONNECTIONS: Final[int] = 100
+# How often the periodic pass looks for devices whose heartbeat went quiet
+# (BE-012) and for sockets whose session has ended (SEC-015).
+PERIODIC_TASK_INTERVAL_SECONDS: Final[int] = HEARTBEAT_INTERVAL_SECONDS
 
 # ---------------------------------------------------------------------------
 # HTTP headers
@@ -249,6 +317,10 @@ class ErrorCode(str, Enum):
     INVALID_EMAIL_FORMAT = "VAL_003"
     PASSWORD_TOO_WEAK = "VAL_004"
     TERMS_NOT_ACCEPTED = "VAL_005"
+    EMAIL_ALREADY_REGISTERED = "VAL_006"
+
+    # Abuse
+    TOO_MANY_REQUESTS = "RATE_001"
 
     # Infrastructure
     DATABASE_ERROR = "DB_001"
@@ -287,6 +359,8 @@ ERROR_MESSAGES: Final[dict[ErrorCode, str]] = {
     ErrorCode.TERMS_NOT_ACCEPTED: (
         "Accept the current Terms of Service and Privacy Policy to continue"
     ),
+    ErrorCode.EMAIL_ALREADY_REGISTERED: MSG_EMAIL_TAKEN,
+    ErrorCode.TOO_MANY_REQUESTS: "Too many attempts. Wait a moment and try again.",
     ErrorCode.DATABASE_ERROR: "A database error occurred",
     ErrorCode.PUSH_SERVICE_UNAVAILABLE: "Push notification service is unavailable",
     ErrorCode.INTERNAL_ERROR: "An unexpected error occurred",

@@ -175,7 +175,7 @@ export function DeviceProvider({
       return;
     }
 
-    websocketService.connect(token);
+    websocketService.connect();
     const unsubscribe = websocketService.onStatusUpdate(
       (update: DeviceStatusUpdate) => {
         const patched = applyStatusUpdate(devicesRef.current, update);

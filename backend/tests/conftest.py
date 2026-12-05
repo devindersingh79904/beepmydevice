@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from src.config import settings
 from src.database import Base, SessionScope, get_db, get_session_scope
 from src.main import app
+from src.middleware.rate_limit import limiter
 from src.models import Device, User, WiFiNetwork  # noqa: F401  (registers tables)
 from src.services.notification_service import AlertStyle, NotificationService, PushOutcome
 from src.utils.constants import TERMS_VERSION
@@ -78,6 +79,14 @@ def test_engine() -> Generator[object, None, None]:
     yield engine
     Base.metadata.drop_all(bind=engine)
     engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+def fresh_rate_limits() -> Generator[None, None, None]:
+    """Every test starts with untouched rate-limit counters (one shared client address)."""
+    limiter.reset()
+    yield
+    limiter.reset()
 
 
 @pytest.fixture

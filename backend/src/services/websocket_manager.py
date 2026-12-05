@@ -1,12 +1,13 @@
 """WebSocket connection registry and status broadcasting."""
 
 import uuid
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from datetime import datetime, timezone
 
 from fastapi import WebSocket
 
-from src.utils.constants import WsEvent
+from src.services.session_service import Principal
+from src.utils.constants import WS_MAX_PENDING_CONNECTIONS, WsEvent
 from src.utils.logger import get_logger
 
 logger = get_logger("websocket_manager")
@@ -45,24 +46,43 @@ class WebSocketManager:
     """Tracks live dashboard connections and pushes device changes to them.
 
     In process memory, so the API must run one worker until Redis pub/sub (Phase 2).
+    Each connection is bound to the session that opened it and is closed when
+    that session ends (SEC-015).
     """
 
     def __init__(self) -> None:
         """Initialise an empty connection registry."""
         self._connections: dict[str, WebSocket] = {}
-        # Account per connection, so one home's status never reaches another's dashboard.
-        self._connection_users: dict[str, uuid.UUID] = {}
+        # Who per connection, so one home's status never reaches another's dashboard.
+        self._principals: dict[str, Principal] = {}
+        # Accepted sockets still waiting for their token.
+        self._pending = 0
 
-    async def register(self, client_id: str, websocket: WebSocket, user_id: uuid.UUID) -> None:
+    def reserve_pending(self) -> bool:
+        """Claim one of the unauthenticated slots; False when all are taken."""
+        if self._pending >= WS_MAX_PENDING_CONNECTIONS:
+            return False
+        self._pending += 1
+        return True
+
+    def release_pending(self) -> None:
+        """Give back a slot claimed by :meth:`reserve_pending`."""
+        self._pending = max(0, self._pending - 1)
+
+    async def register(self, client_id: str, websocket: WebSocket, principal: Principal) -> None:
         """Add a connection the caller has authenticated, and confirm the subscription.
 
         The ``subscribed`` frame tells the client to refetch its list: anything
         that changed between its last fetch and now was sent to nobody.
         """
         self._connections[client_id] = websocket
-        self._connection_users[client_id] = user_id
-        logger.info(f"WebSocket {client_id} connected for user {user_id}")
+        self._principals[client_id] = principal
+        logger.info(f"WebSocket {client_id} connected for user {principal.user_id}")
         await self._deliver(client_id, device_frame(WsEvent.SUBSCRIBED))
+
+    def session_ids(self) -> set[uuid.UUID]:
+        """The sessions that hold at least one open connection."""
+        return {principal.session_id for principal in self._principals.values()}
 
     async def send(self, frame: dict[str, object], audience: Collection[uuid.UUID]) -> int:
         """Send one frame to every connection of these accounts.
@@ -72,25 +92,35 @@ class WebSocketManager:
         """
         targets = [
             client_id
-            for client_id, user_id in list(self._connection_users.items())
-            if user_id in audience
+            for client_id, principal in list(self._principals.items())
+            if principal.user_id in audience
         ]
         delivered = 0
         for client_id in targets:
             delivered += await self._deliver(client_id, frame)
         return delivered
 
-    async def close_user(self, user_id: uuid.UUID) -> int:
-        """Close every connection of an account, e.g. once it is deleted (PLAY-054).
+    async def close_user(self, user_id: uuid.UUID, keep_session: uuid.UUID | None = None) -> int:
+        """Close every connection of an account but ``keep_session``'s (PLAY-054, SEC-015).
 
         Returns:
             How many connections were closed.
         """
-        targets = [
-            client_id
-            for client_id, owner in list(self._connection_users.items())
-            if owner == user_id
-        ]
+        return await self._close_where(
+            lambda who: who.user_id == user_id and who.session_id != keep_session
+        )
+
+    async def close_sessions(self, session_ids: Collection[uuid.UUID]) -> int:
+        """Close every connection opened by one of these sessions.
+
+        Returns:
+            How many connections were closed.
+        """
+        return await self._close_where(lambda who: who.session_id in session_ids)
+
+    async def _close_where(self, chosen: Callable[[Principal], bool]) -> int:
+        """Close, with 1008, every connection whose principal is ``chosen``."""
+        targets = [client_id for client_id, who in list(self._principals.items()) if chosen(who)]
         for client_id in targets:
             websocket = self._connections.get(client_id)
             await self.disconnect(client_id)
@@ -104,7 +134,7 @@ class WebSocketManager:
     async def disconnect(self, client_id: str) -> bool:
         """Drop a connection and remove it from the registry."""
         self._connections.pop(client_id, None)
-        removed = self._connection_users.pop(client_id, None) is not None
+        removed = self._principals.pop(client_id, None) is not None
         if removed:
             logger.info(f"WebSocket {client_id} disconnected")
         return removed

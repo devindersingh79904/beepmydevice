@@ -24,10 +24,11 @@ uvicorn src.main:app --reload --workers 1
 
 Swagger UI: <http://localhost:8000/docs> · Health: <http://localhost:8000/health>
 
-**One worker, deliberately.** `WebSocketManager` and the token revocation list
+**One worker, deliberately.** `WebSocketManager` and the rate-limit counters
 both live in process memory, so a second worker would leave some dashboards
-never receiving status updates and some revoked tokens still working. Redis
-lifts this in Phase 2.
+never receiving status updates and would multiply every rate limit. Redis lifts
+this in Phase 2. Session revocation is in the database (`auth_sessions`) and is
+not affected.
 
 The app refuses to start while `SECRET_KEY` is still the placeholder from
 `.env.example` — that check exists so a placeholder key can never reach
@@ -108,7 +109,7 @@ Full template in `.env.example`. The groups:
 | Group | Purpose |
 |---|---|
 | `DATABASE_URL`, `DB_POOL_*` | PostgreSQL connection and pool sizing |
-| `SECRET_KEY`, `JWT_ALGORITHM`, `ACCESS_TOKEN_EXPIRE_DAYS` | Token signing |
+| `SECRET_KEY`, `JWT_ALGORITHM`, `ACCESS_TOKEN_EXPIRE_MINUTES`, `REFRESH_TOKEN_EXPIRE_DAYS` | Token signing and session lifetime |
 | `FIREBASE_*` | Service-account credentials for Android push |
 | `APPLE_*` | Team ID, key ID and `.p8` path for iOS push |
 | `SERVER_*`, `DEBUG`, `ENVIRONMENT` | Process configuration |

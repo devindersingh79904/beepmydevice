@@ -5,23 +5,27 @@ import type {AuthToken, NotificationPreferences, TermsAcceptance} from '@/types/
 import type {Session} from '@/types/models';
 import {API_ROUTES, STORAGE_KEYS} from '@/utils/constants';
 import {del, get, post, put} from '@/utils/api-client';
-import {getJson, removeItem, setItem, setJson} from '@/utils/storage';
+import {clearSessionTokens, saveSessionTokens} from '@/utils/credentials';
+import {getJson, removeItem, setJson} from '@/utils/storage';
 
-/** The email is stored because the API never returns it; it is display text only. */
+/**
+ * The email is stored because the API never returns it; it is display text only.
+ * The session lasts as long as its refresh token, renewed by every refresh.
+ */
 function storeSession(token: AuthToken, email: string): Session {
   const session: Session = {
     user_id: token.user_id,
     email,
-    expires_at: token.expires_at,
+    expires_at: token.refresh_expires_at,
     terms_version: token.terms_version,
   };
-  setItem(STORAGE_KEYS.AUTH_TOKEN, token.token);
   setJson(STORAGE_KEYS.SESSION, session);
+  saveSessionTokens(token);
   return session;
 }
 
 export function clearSession(): void {
-  removeItem(STORAGE_KEYS.AUTH_TOKEN);
+  clearSessionTokens();
   removeItem(STORAGE_KEYS.SESSION);
 }
 

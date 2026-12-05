@@ -102,11 +102,18 @@ container. Reading `response.data.data` — a shape this API has never
 returned — yields `undefined` everywhere, which is why exactly one function
 unwraps it.
 
-**Errors branch on the code, not the HTTP status.** `AUTH_*` ends the session,
-`VAL_*` marks the named field, everything else is a banner that closes itself.
-Every entry in the array is rendered, not just the first. 401 and `AUTH_*` are
-not the same thing: a guest at the alert endpoint gets 403 `ALERT_005`, which
-must not log anyone out.
+**Errors branch on the code, not the HTTP status.** `AUTH_002`/`AUTH_003` end
+the session (D4; `AUTH_002` only after one refresh through `POST /auth/refresh`
+fails), `VAL_*` marks the named field, everything else is a banner that closes
+itself. Every entry in the array is rendered, not just the first. 401 and a
+session code are not the same thing: a guest at the alert endpoint gets 403
+`ALERT_005`, and a wrong password is `AUTH_001`; neither logs anyone out.
+
+**Tokens stay in `localStorage` (decision D5).** Cookie auth would need CSRF
+protection across the API. The risk that any script on the origin can read
+them is reduced, not removed: access tokens live 15 minutes, refresh tokens
+rotate and reuse ends the session, sessions are revoked server-side (sign-out,
+password change or reset), and the CSP (SEC-008) limits what script can run.
 
 **Zero corner radius.** The design system is square-cornered; the flat corner
 is the look, not an oversight. Colours, spacing and radii come from

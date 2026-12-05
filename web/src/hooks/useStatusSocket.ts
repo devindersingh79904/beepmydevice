@@ -1,15 +1,17 @@
 /**
  * The status WebSocket. An upgrade cannot carry an `Authorization` header, so
- * the JWT is sent as the first message; the server closes the socket otherwise.
+ * the access token is sent as the first message; the server closes the socket
+ * otherwise, and whenever its session ends (SEC-015). The token is read, and
+ * renewed if about to expire, at every (re)connect.
  */
 
 import {useEffect, useRef, useState} from 'react';
 
 import type {DeviceStatusFrame} from '@/types/models';
 import {env} from '@/config/env';
-import {STORAGE_KEYS, WS_RECONNECT_MAX_MS, WS_RECONNECT_MIN_MS} from '@/utils/constants';
+import {getFreshAccessToken} from '@/utils/api-client';
+import {WS_RECONNECT_MAX_MS, WS_RECONNECT_MIN_MS} from '@/utils/constants';
 import {getLogger} from '@/utils/logger';
-import {getItem} from '@/utils/storage';
 
 const logger = getLogger('status-socket');
 
@@ -53,13 +55,12 @@ export function useStatusSocket(
     // Stops a close during unmount from scheduling a reconnect.
     let disposed = false;
 
-    const connect = (): void => {
+    const connect = async (): Promise<void> => {
+      const token = await getFreshAccessToken();
       if (disposed) {
         return;
       }
-
-      const token = getItem(STORAGE_KEYS.AUTH_TOKEN);
-      if (token === null || token === '') {
+      if (token === null) {
         logger.warn('No token stored; not opening the status socket');
         return;
       }
@@ -99,12 +100,12 @@ export function useStatusSocket(
         }
         setLive(false);
         logger.warn('Status socket closed; reconnecting', {inMs: backoff});
-        retryTimer = window.setTimeout(connect, backoff);
+        retryTimer = window.setTimeout(() => void connect(), backoff);
         backoff = Math.min(backoff * 2, WS_RECONNECT_MAX_MS);
       };
     };
 
-    connect();
+    void connect();
 
     return () => {
       disposed = true;

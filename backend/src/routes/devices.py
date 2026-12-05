@@ -3,7 +3,7 @@
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 
 from src.database import get_db
@@ -13,6 +13,7 @@ from src.middleware.auth_middleware import (
     get_registrant,
     require_device_access,
 )
+from src.middleware.rate_limit import client_ip, enforce, limit_by_ip
 from src.models.device import Device
 from src.routes.websocket import announce, announce_status
 from src.schemas.device import (
@@ -33,6 +34,10 @@ from src.services.network_service import current_network_id
 from src.utils.concurrency import run_blocking
 from src.utils.constants import (
     DEFAULT_PAGE_SIZE,
+    DEVICE_REGISTER_IP_LIMIT,
+    GUEST_REGISTER_IP_LIMIT,
+    HEARTBEAT_DEVICE_LIMIT,
+    INVITE_REDEEM_IP_LIMIT,
     MAX_PAGE_SIZE,
     MIN_PAGE_NUMBER,
     DeviceStatus,
@@ -91,8 +96,27 @@ def _require_network_admin(device: Device, user_id: uuid.UUID) -> None:
         raise _forbidden()
 
 
-@router.post("/register", status_code=status.HTTP_201_CREATED)
+def _limit_registration(
+    request: Request, payload: DeviceRegisterRequest, registrant: Registrant
+) -> None:
+    """Tighter limits for a new guest and for redeeming an invite code (SEC-002).
+
+    Raises:
+        HTTPException: 429 RATE_001 once the caller's address used either up.
+    """
+    if registrant.user_id is None and registrant.guest_device_id is None:
+        enforce(GUEST_REGISTER_IP_LIMIT, client_ip(request))
+    if payload.invite_code:
+        enforce(INVITE_REDEEM_IP_LIMIT, client_ip(request))
+
+
+@router.post(
+    "/register",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(limit_by_ip(DEVICE_REGISTER_IP_LIMIT))],
+)
 async def register_device(
+    request: Request,
     payload: DeviceRegisterRequest,
     registrant: Registrant = Depends(get_registrant),
     db: Session = Depends(get_db),
@@ -103,6 +127,7 @@ async def register_device(
     an invite code (or its own device token) and receives a heartbeat-only
     device token.
     """
+    _limit_registration(request, payload, registrant)
     service = DeviceService(db)
     try:
         registration = await run_blocking(
@@ -252,8 +277,11 @@ async def heartbeat(
 ) -> dict[str, Any]:
     """Record a heartbeat and push the status to everyone on the device's network.
 
-    Accepts the owner's user token or this device's own device token.
+    Accepts the owner's user token or this device's own device token. Counted
+    per device once authorised (HEARTBEAT_DEVICE_LIMIT), so nobody else can
+    use up a phone's allowance.
     """
+    enforce(HEARTBEAT_DEVICE_LIMIT, str(device_id))
     service = DeviceService(db)
     try:
         await run_blocking(

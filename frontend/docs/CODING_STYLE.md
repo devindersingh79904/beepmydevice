@@ -38,9 +38,12 @@ auth token and no correlation ID.
 The interceptors carry everything cross-cutting:
 
 - **Request** — attaches `Authorization: Bearer …` and `X-Correlation-ID`.
-- **Response** — unwraps `data.content`, and on any `AUTH_*` code clears the
-  stored token and signals a logout, so an expired session can never leave the
-  app half-authenticated.
+- **Response** — unwraps `data.content`. On `AUTH_002` it refreshes the session
+  once through `POST /auth/refresh` and replays the request; when the refresh
+  is refused, or on `AUTH_003`, it clears the stored tokens and signals a
+  logout, so a dead session can never leave the app half-authenticated (D4).
+  `AUTH_001`/`AUTH_004`, and an `AUTH_*` that names a `field`, are banners.
+  Tokens are read and written only in `utils/credentials.ts`.
 
 Because unwrapping happens once here, no call site ever writes
 `response.data.data.content`.
@@ -127,7 +130,7 @@ The prefix decides the treatment:
 
 | Prefix | Treatment |
 |---|---|
-| `AUTH_*` | Clear the session and return to login |
+| `AUTH_002`, `AUTH_003` | End the session and return to login (`AUTH_002` after one refresh) |
 | `VAL_*` | Highlight the named field inline |
 | everything else | Banner, auto-dismissing after `ERROR_AUTO_CLOSE_MS` |
 

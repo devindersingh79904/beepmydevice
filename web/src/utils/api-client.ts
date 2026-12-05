@@ -3,29 +3,54 @@
  * bypasses the interceptors: no bearer token, no correlation ID. Every path
  * comes from `API_ROUTES`.
  *
+ * Sessions (FEAT-003): the access token is renewed shortly before it expires,
+ * and once more on an AUTH_002, through POST /auth/refresh; only when that is
+ * refused does the session end. AUTH_003 ends it at once (D4).
+ *
  * Mirrors `frontend/src/utils/api-client.ts`, differing only in token storage
  * and configuration source.
  */
 
 import axios from 'axios';
-import type {AxiosError, AxiosInstance, AxiosResponse} from 'axios';
+import type {AxiosError, AxiosInstance, AxiosResponse, InternalAxiosRequestConfig} from 'axios';
 
 import type {ApiError, ApiResponse, Paged, PaginationMeta} from '@/types/api';
-import {isAuthError} from '@/types/api';
+import {SESSION_EXPIRED_CODE, isAuthError} from '@/types/api';
 
 import {env} from '@/config/env';
 
 import {
+  API_ROUTES,
   API_TIMEOUT_MS,
   AUTHORIZATION_HEADER,
   CORRELATION_ID_HEADER,
   STORAGE_KEYS,
 } from './constants';
 import {getCorrelationId} from './correlation';
+import type {SessionTokens} from './credentials';
+import {
+  accessTokenNeedsRefresh,
+  clearSessionTokens,
+  getAccessToken,
+  getRefreshToken,
+  saveSessionTokens,
+} from './credentials';
 import {getLogger} from './logger';
-import {getItem, removeItem} from './storage';
+import {removeItem} from './storage';
+
+declare module 'axios' {
+  interface AxiosRequestConfig {
+    /** The refresh call itself: never refreshed, never retried. */
+    skipSessionRefresh?: boolean;
+    /** Already retried once after a refresh. */
+    sessionRetried?: boolean;
+  }
+}
 
 const logger = getLogger('api-client');
+
+/** Outcome of one refresh: rejected means the session is over. */
+type RefreshOutcome = 'refreshed' | 'rejected' | 'unavailable';
 
 /** A module-level slot rather than an import of AuthContext, which would be a cycle. */
 let unauthorizedHandler: (() => void) | null = null;
@@ -59,6 +84,72 @@ function toApiErrors(error: AxiosError<ApiResponse<unknown>>): ApiError[] {
   return transportError('Could not reach the server. Check that the API is running.');
 }
 
+function endSession(): void {
+  clearSessionTokens();
+  removeItem(STORAGE_KEYS.SESSION);
+  unauthorizedHandler?.();
+}
+
+async function requestRefresh(instance: AxiosInstance): Promise<RefreshOutcome> {
+  const refreshToken = getRefreshToken();
+  if (refreshToken === null) {
+    return 'rejected';
+  }
+  try {
+    const response = await instance.post<ApiResponse<SessionTokens>>(
+      API_ROUTES.REFRESH,
+      {refresh_token: refreshToken},
+      {skipSessionRefresh: true},
+    );
+    saveSessionTokens(unwrap(response));
+    return 'refreshed';
+  } catch (errors) {
+    // Refused by the server, or never reached it: only the first ends the session.
+    return isApiErrorArray(errors) && errors.some(isAuthError) ? 'rejected' : 'unavailable';
+  }
+}
+
+/** One refresh at a time: concurrent callers share it, so a token is never spent twice. */
+let refreshInFlight: Promise<RefreshOutcome> | null = null;
+
+function refreshOnce(instance: AxiosInstance): Promise<RefreshOutcome> {
+  refreshInFlight ??= requestRefresh(instance).finally(() => {
+    refreshInFlight = null;
+  });
+  return refreshInFlight;
+}
+
+/**
+ * The access token to send now, renewed first if it is about to expire. Null
+ * when signed out, or when the server refused the renewal (the session is then
+ * ended). The status socket reads its token here too.
+ */
+export async function getFreshAccessToken(
+  instance: AxiosInstance = apiClient,
+): Promise<string | null> {
+  if (accessTokenNeedsRefresh() && (await refreshOnce(instance)) === 'rejected') {
+    endSession();
+  }
+  return getAccessToken();
+}
+
+/**
+ * After an AUTH_002, refresh and replay the request once. Anything else that
+ * ends the session (AUTH_003, a second AUTH_002) reads as rejected.
+ */
+async function retryAfterRefresh(
+  instance: AxiosInstance,
+  config: InternalAxiosRequestConfig | undefined,
+  errors: ApiError[],
+): Promise<AxiosResponse | RefreshOutcome> {
+  const expired = errors.some(item => item.code === SESSION_EXPIRED_CODE);
+  if (config === undefined || !expired || config.sessionRetried === true) {
+    return 'rejected';
+  }
+  const outcome = await refreshOnce(instance);
+  return outcome === 'refreshed' ? instance.request({...config, sessionRetried: true}) : outcome;
+}
+
 function createApiClient(): AxiosInstance {
   const instance = axios.create({
     baseURL: env.apiBaseUrl,
@@ -66,9 +157,9 @@ function createApiClient(): AxiosInstance {
     headers: {'Content-Type': 'application/json'},
   });
 
-  instance.interceptors.request.use(config => {
-    const token = getItem(STORAGE_KEYS.AUTH_TOKEN);
-    if (token !== null && token !== '') {
+  instance.interceptors.request.use(async config => {
+    const token = config.skipSessionRefresh ? null : await getFreshAccessToken(instance);
+    if (token !== null) {
       config.headers.set(AUTHORIZATION_HEADER, `Bearer ${token}`);
     }
     config.headers.set(CORRELATION_ID_HEADER, getCorrelationId());
@@ -77,7 +168,7 @@ function createApiClient(): AxiosInstance {
 
   instance.interceptors.response.use(
     response => response,
-    (error: AxiosError<ApiResponse<unknown>>) => {
+    async (error: AxiosError<ApiResponse<unknown>>) => {
       const errors = toApiErrors(error);
 
       logger.error(
@@ -89,12 +180,18 @@ function createApiClient(): AxiosInstance {
         },
       );
 
-      // End the session here, once. Branches on the error code, not HTTP 401:
-      // a guest's 403 ALERT_005 must not log anyone out.
-      if (errors.some(isAuthError)) {
-        removeItem(STORAGE_KEYS.AUTH_TOKEN);
-        removeItem(STORAGE_KEYS.SESSION);
-        unauthorizedHandler?.();
+      // End the session here, once, and only on AUTH_002/AUTH_003 (D4).
+      // Branches on the error code, not HTTP 401: a guest's 403 ALERT_005
+      // must not log anyone out. The refresh call reports to refreshOnce.
+      if (errors.some(isAuthError) && error.config?.skipSessionRefresh !== true) {
+        const recovered = await retryAfterRefresh(instance, error.config, errors);
+        if (typeof recovered !== 'string') {
+          return recovered;
+        }
+        // Unreachable is not refused: keep the session for the next try.
+        if (recovered === 'rejected') {
+          endSession();
+        }
       }
 
       return Promise.reject(errors);

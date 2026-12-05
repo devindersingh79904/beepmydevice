@@ -3,6 +3,7 @@
 from collections.abc import Callable, Generator, Iterator
 from contextlib import AbstractContextManager, contextmanager
 
+from fastapi import HTTPException
 from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
@@ -34,12 +35,18 @@ SessionScope = Callable[[], AbstractContextManager[Session]]
 
 
 @contextmanager
-def session_scope() -> Iterator[Session]:
-    """One unit of work: commit on success, roll back on error, always close."""
+def session_scope(expected: tuple[type[Exception], ...] = ()) -> Iterator[Session]:
+    """One unit of work: commit on success, roll back on error, always close.
+
+    An ``expected`` error rolls back without a traceback in the log.
+    """
     db = SessionLocal()
     try:
         yield db
         db.commit()
+    except expected:
+        db.rollback()
+        raise
     except Exception:
         db.rollback()
         logger.error("Session rolled back due to an unhandled error", exc_info=True)
@@ -49,8 +56,13 @@ def session_scope() -> Iterator[Session]:
 
 
 def get_db() -> Generator[Session, None, None]:
-    """Yield a request-scoped session: commit on success, roll back on error."""
-    with session_scope() as db:
+    """Yield a request-scoped session: commit on success, roll back on error.
+
+    A refused request (an ``HTTPException``) is an answer, not a fault: it is
+    not logged as one, also because its chained cause can carry request data
+    such as an email address (SEC-006).
+    """
+    with session_scope(expected=(HTTPException,)) as db:
         yield db
 
 

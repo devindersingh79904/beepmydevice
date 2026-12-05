@@ -1,6 +1,7 @@
 """SQLAlchemy ORM models, imported here so Alembic autogenerate sees every table."""
 
 from src.models.alert_log import AlertLog
+from src.models.auth_session import AuthSession
 from src.models.device import Device
 from src.models.discovered_device import DiscoveredDevice
 from src.models.network_bssid import NetworkBssid
@@ -11,6 +12,7 @@ from src.models.wifi_network import WiFiNetwork
 
 __all__ = [
     "AlertLog",
+    "AuthSession",
     "Device",
     "DiscoveredDevice",
     "NetworkBssid",

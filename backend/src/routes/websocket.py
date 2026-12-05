@@ -5,6 +5,12 @@ see that network, its admin and its members (D12): a registration, a removal,
 a move to another network, a heartbeat, and a device going quiet. The audience
 is read from the database at the moment of sending, so a removed member or a
 deleted account hears nothing more.
+
+A socket belongs to the session whose access token opened it (SEC-015): it is
+closed at once when the API ends that session, and every
+PERIODIC_TASK_INTERVAL_SECONDS any socket whose session has ended or expired
+is closed too. At most WS_MAX_PENDING_CONNECTIONS sockets may wait for their
+token at a time, each for WS_AUTH_TIMEOUT_SECONDS.
 """
 
 import asyncio
@@ -19,9 +25,10 @@ from src.models.device import Device
 from src.services.auth_service import AuthService
 from src.services.device_service import DeviceService, effective_status
 from src.services.network_service import network_audience
+from src.services.session_service import Principal, SessionService
 from src.services.websocket_manager import WS_POLICY_VIOLATION, WebSocketManager, device_frame
 from src.utils.concurrency import run_blocking
-from src.utils.constants import OFFLINE_SWEEP_INTERVAL_SECONDS, WS_AUTH_TIMEOUT_SECONDS, WsEvent
+from src.utils.constants import PERIODIC_TASK_INTERVAL_SECONDS, WS_AUTH_TIMEOUT_SECONDS, WsEvent
 from src.utils.logger import get_logger, log_exception
 
 logger = get_logger("websocket_routes")
@@ -32,13 +39,35 @@ router = APIRouter(tags=["WebSocket"])
 manager = WebSocketManager()
 
 
-def _account_for(scope: SessionScope, auth_token: str) -> uuid.UUID | None:
-    """The account a token belongs to, if it is valid and the account still exists."""
+def _principal_for(scope: SessionScope, auth_token: str) -> Principal | None:
+    """Who a token speaks for, if it is valid and its session still open."""
     with scope() as db:
         try:
-            return AuthService(db).verify_token(auth_token)
+            return AuthService(db).verify_session(auth_token)
         except PermissionError:
             return None
+
+
+async def _authenticate(
+    websocket: WebSocket, scope: SessionScope, client_id: str
+) -> Principal | None:
+    """Accept the socket and read its token, within the cap on waiting sockets."""
+    if not manager.reserve_pending():
+        logger.warning(f"Refused WebSocket {client_id}: too many awaiting authentication")
+        await websocket.close(code=WS_POLICY_VIOLATION)
+        return None
+    try:
+        await websocket.accept()
+        auth_token = await _receive_token(websocket, client_id)
+        if auth_token is None:
+            return None
+        principal = await run_blocking(_principal_for, scope, auth_token)
+    finally:
+        manager.release_pending()
+    if principal is None:
+        logger.warning(f"Rejected unauthenticated WebSocket {client_id}")
+        await websocket.close(code=WS_POLICY_VIOLATION)
+    return principal
 
 
 async def _receive_token(websocket: WebSocket, client_id: str) -> str | None:
@@ -59,23 +88,17 @@ async def status_socket(
 ) -> None:
     """Stream device changes to a dashboard.
 
-    The JWT arrives as the first message, since the handshake cannot carry an
-    Authorization header; it must arrive within WS_AUTH_TIMEOUT_SECONDS. A token
-    of a deleted account is refused like any other invalid one (PLAY-054).
+    The access token arrives as the first message, since the handshake cannot
+    carry an Authorization header; it must arrive within WS_AUTH_TIMEOUT_SECONDS.
+    A token whose session has ended, by sign-out or the account's deletion, is
+    refused like any other invalid one (PLAY-054).
     """
-    await websocket.accept()
     client_id = str(uuid.uuid4())
-
-    auth_token = await _receive_token(websocket, client_id)
-    if auth_token is None:
-        return
-    user_id = await run_blocking(_account_for, scope, auth_token)
-    if user_id is None:
-        logger.warning(f"Rejected unauthenticated WebSocket {client_id}")
-        await websocket.close(code=WS_POLICY_VIOLATION)
+    principal = await _authenticate(websocket, scope, client_id)
+    if principal is None:
         return
 
-    await manager.register(client_id, websocket, user_id)
+    await manager.register(client_id, websocket, principal)
     try:
         while True:
             # Read only to notice the disconnect; frames are ignored.
@@ -141,12 +164,31 @@ async def push_offline_transitions(scope: SessionScope) -> int:
     return len(pushes)
 
 
-async def run_offline_sweep() -> None:
-    """Every OFFLINE_SWEEP_INTERVAL_SECONDS, push the devices that went quiet, until cancelled."""
+async def close_ended_sessions(scope: SessionScope) -> int:
+    """Close every socket whose session has ended or expired since it connected.
+
+    Returns:
+        How many connections were closed.
+    """
+    held = manager.session_ids()
+    if not held:
+        return 0
+
+    def still_open() -> set[uuid.UUID]:
+        with scope() as db:
+            return SessionService(db).open_session_ids(held)
+
+    return await manager.close_sessions(held - await run_blocking(still_open))
+
+
+async def run_periodic_tasks() -> None:
+    """Every PERIODIC_TASK_INTERVAL_SECONDS, until cancelled: push the devices
+    that went quiet, and close sockets whose session ended (SEC-015)."""
     while True:
-        await asyncio.sleep(OFFLINE_SWEEP_INTERVAL_SECONDS)
-        try:
-            await push_offline_transitions(session_scope)
-        except Exception:  # pylint: disable=broad-exception-caught
-            # One failed pass (a database restart) must not end the sweep.
-            log_exception(logger, "Offline sweep failed")
+        await asyncio.sleep(PERIODIC_TASK_INTERVAL_SECONDS)
+        for task in (push_offline_transitions, close_ended_sessions):
+            try:
+                await task(session_scope)
+            except Exception:  # pylint: disable=broad-exception-caught
+                # One failed pass (a database restart) must not end the loop.
+                log_exception(logger, f"Periodic {task.__name__} failed")

@@ -1,21 +1,32 @@
-"""Authentication: registration, login, token issue and verification."""
+"""Authentication: accounts, credentials, passwords and preferences.
 
-import hashlib
+Tokens and their revocation belong to ``SessionService``; this service calls
+it wherever a credential change must end sessions (SEC-004).
+"""
+
 import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 
 import bcrypt
-from jose import ExpiredSignatureError, JWTError, jwt
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from src.config import settings
 from src.models.device import Device
 from src.models.user import User
+from src.services.session_service import (
+    IssuedTokens,
+    Principal,
+    SessionService,
+    hash_secret,
+)
 from src.utils.constants import (
     BCRYPT_ROUNDS,
+    MSG_CURRENT_PASSWORD_INCORRECT,
+    MSG_PASSWORD_INCORRECT,
+    MSG_RESET_LINK_EXPIRED,
+    MSG_RESET_LINK_INVALID,
     PASSWORD_RESET_EXPIRE_MINUTES,
     PASSWORD_RESET_TOKEN_BYTES,
     TERMS_VERSION,
@@ -27,17 +38,9 @@ logger = get_logger("auth_service")
 # bcrypt raises on input over 72 bytes, while passwords may be 128 characters.
 BCRYPT_MAX_BYTES = 72
 
-# Revoked token IDs, per-process and lost on restart (Redis in Phase 2).
-# Correct only while the API runs a single worker.
-_revoked_token_ids: set[str] = set()
 
-
-class TokenExpiredError(PermissionError):
-    """A validly signed token has expired (AUTH_002, vs AUTH_003 for a bad one)."""
-
-
-class TokenInvalidError(PermissionError):
-    """A token was missing, malformed, revoked, or of the wrong type."""
+class EmailTakenError(ValueError):
+    """The email address already has an account (VAL_006)."""
 
 
 class TermsNotAcceptedError(ValueError):
@@ -60,52 +63,20 @@ def stamp_current_terms(record: User | Device) -> None:
     record.terms_accepted_at = datetime.now(timezone.utc)
 
 
-def verify_user_token(token: str) -> uuid.UUID:
-    """Decode a user JWT and return its subject.
-
-    Module-level so the WebSocket handshake can verify without a DB session.
-
-    Raises:
-        PermissionError: If the token is expired, malformed, revoked, or is a
-            device token rather than a user token.
-    """
-    try:
-        claims = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
-    except ExpiredSignatureError as exc:
-        raise TokenExpiredError("Token has expired") from exc
-    except JWTError as exc:
-        raise TokenInvalidError("Invalid token") from exc
-
-    # A device token authorises only its own heartbeat.
-    if claims.get("type") != "user":
-        raise TokenInvalidError("Token is not a user token")
-
-    if claims.get("jti") in _revoked_token_ids:
-        raise TokenInvalidError("Token has been revoked")
-
-    subject = claims.get("sub")
-    if not subject:
-        raise TokenInvalidError("Token carries no subject")
-
-    try:
-        return uuid.UUID(subject)
-    except ValueError as exc:
-        raise TokenInvalidError("Token subject is not a user ID") from exc
-
-
 class AuthService:
     """Owns account creation, credential checking and JWT lifecycle."""
 
     def __init__(self, db: Session) -> None:
         """Store the injected request-scoped session."""
         self._db = db
+        self._sessions = SessionService(db)
 
     def register(self, email: str, password: str, terms_version: str | None) -> uuid.UUID:
         """Create an account that has accepted the current terms and return its ID.
 
         Raises:
             TermsNotAcceptedError: If ``terms_version`` is not the current one.
-            ValueError: If the email is already registered.
+            EmailTakenError: If the email is already registered.
         """
         require_current_terms(terms_version)
         normalized_email = email.strip().lower()
@@ -118,16 +89,21 @@ class AuthService:
         try:
             # Flush, not commit: get_db owns the transaction boundary.
             self._db.flush()
-        except IntegrityError as exc:
+        except IntegrityError:
             self._db.rollback()
-            logger.warning(f"Registration rejected, email already exists: {normalized_email}")
-            raise ValueError("Email already registered") from exc
+            # Never the address itself: logs outlive accounts (SEC-006). Hence
+            # also "from None": the database error quotes the address.
+            logger.warning("Registration rejected: the email is already registered")
+            raise EmailTakenError("Email already registered") from None
 
         logger.info(f"Registered user {user.user_id}")
         return user.user_id
 
-    def login(self, email: str, password: str) -> str:
-        """Verify credentials and return a signed JWT.
+    def login(self, email: str, password: str) -> tuple[IssuedTokens, str | None]:
+        """Verify credentials and open a session.
+
+        Returns:
+            The session's tokens and the terms version the account accepted.
 
         Raises:
             PermissionError: If the credentials do not match.
@@ -142,73 +118,63 @@ class AuthService:
         password_matches = self.verify_password(password, password_hash)
 
         if user is None or not password_matches:
-            logger.warning(f"Failed login for {normalized_email}")
+            # The account, if any, by ID only: never the typed address (SEC-006).
+            logger.warning(f"Failed login for {user.user_id if user else 'an unknown address'}")
             raise PermissionError("Invalid email or password")
 
         logger.info(f"User {user.user_id} logged in")
-        return self.create_token(user.user_id)
+        return self._sessions.start(user.user_id), user.terms_version
 
-    def create_token(self, user_id: uuid.UUID) -> str:
-        """Sign a JWT identifying one user."""
-        issued_at = datetime.now(timezone.utc)
-        expires_at = issued_at + timedelta(days=settings.ACCESS_TOKEN_EXPIRE_DAYS)
-        claims = {
-            "sub": str(user_id),
-            "type": "user",
-            "jti": str(uuid.uuid4()),
-            "iat": issued_at,
-            "exp": expires_at,
-        }
-        token: str = jwt.encode(claims, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
-        return token
+    def start_session(self, user_id: uuid.UUID) -> IssuedTokens:
+        """Open a session for an account created a moment ago."""
+        return self._sessions.start(user_id)
 
-    @staticmethod
-    def token_expires_at() -> datetime:
-        """Return the expiry a token issued right now would carry."""
-        return datetime.now(timezone.utc) + timedelta(days=settings.ACCESS_TOKEN_EXPIRE_DAYS)
+    def refresh(self, refresh_token: str) -> tuple[IssuedTokens, str | None]:
+        """Rotate a refresh token (see ``SessionService.refresh``).
+
+        Returns:
+            The new tokens and the terms version the account accepted.
+        """
+        issued = self._sessions.refresh(refresh_token)
+        return issued, self.accepted_terms_version(issued.user_id)
 
     def verify_token(self, token: str) -> uuid.UUID:
-        """Decode a JWT and return the user it identifies, who must still exist.
+        """The account of a valid access token whose session is still open.
 
-        The existence check is what ends every session of a deleted account,
-        not only the one that deleted it (PLAY-050).
+        A deleted account's sessions go with it (cascade), which is what ends
+        all of them, not only the one that deleted it (PLAY-050).
 
         Raises:
-            PermissionError: If the token is expired, malformed or unsigned, or
-                its account has been deleted.
+            PermissionError: ``TokenExpiredError`` or ``TokenInvalidError``.
         """
-        user_id = verify_user_token(token)
-        if self._db.get(User, user_id) is None:
-            raise TokenInvalidError("Token belongs to a deleted account")
-        return user_id
+        return self._sessions.verify(token).user_id
 
-    def logout(self, token: str, device_id: uuid.UUID | None = None) -> bool:
-        """Invalidate a token; True once it can no longer authenticate.
+    def verify_session(self, token: str) -> Principal:
+        """Like ``verify_token``, also naming the session."""
+        return self._sessions.verify(token)
+
+    def logout(self, token: str, device_id: uuid.UUID | None = None) -> Principal | None:
+        """End the token's session; idempotent. Returns its principal if it was open.
 
         With ``device_id``, the phone signing out also stops being alerted for
         this account (REL-015): its push token is cleared, while the row, its
         install id and its place in the network stay (B2/B3: one install is one
         row). Signing in again re-registers the phone's current token into it.
+        A token whose session already ended silences nothing.
         """
-        try:
-            claims = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
-        except JWTError:
-            # Already unusable.
-            return True
+        principal = self._sessions.end(token)
+        if principal is not None and device_id is not None:
+            self._silence_device(principal.user_id, device_id)
+        return principal
 
-        token_id = claims.get("jti")
-        is_live_user_token = claims.get("type") == "user" and token_id not in _revoked_token_ids
-        if device_id is not None and is_live_user_token:
-            self._silence_device(str(claims.get("sub")), device_id)
-        if token_id:
-            _revoked_token_ids.add(token_id)
-        logger.info("Token revoked")
-        return True
+    def logout_everywhere(self, user_id: uuid.UUID) -> int:
+        """End every session of the account; return how many ended."""
+        return self._sessions.end_all(user_id)
 
-    def _silence_device(self, user_id: str, device_id: uuid.UUID) -> None:
+    def _silence_device(self, user_id: uuid.UUID, device_id: uuid.UUID) -> None:
         """Clear the push token of the caller's own device; anyone else's is left alone."""
         device = self._db.get(Device, device_id)
-        if device is None or str(device.user_id) != user_id:
+        if device is None or device.user_id != user_id:
             return
         device.push_token = None
         self._db.flush()
@@ -253,7 +219,7 @@ class AuthService:
         user = self.get_preferences(user_id)
         if not self.verify_password(password, user.password_hash):
             logger.warning(f"Rejected account deletion for {user_id}: wrong password")
-            raise PermissionError("Password is incorrect")
+            raise PermissionError(MSG_PASSWORD_INCORRECT)
 
         self._db.execute(delete(User).where(User.user_id == user_id))
         self._db.flush()
@@ -266,10 +232,13 @@ class AuthService:
         user_id: uuid.UUID,
         current_password: str,
         new_password: str,
+        keep_session: uuid.UUID | None = None,
     ) -> bool:
         """Replace a user's password after checking the current one.
 
         Requiring the current password stops a stolen token locking the owner out.
+        Every other session ends, so one that stole the old password is evicted;
+        ``keep_session``, the caller's own, stays signed in.
 
         Raises:
             LookupError: If the user no longer exists.
@@ -281,10 +250,10 @@ class AuthService:
 
         if not self.verify_password(current_password, user.password_hash):
             logger.warning(f"Rejected password change for {user_id}: wrong current password")
-            raise PermissionError("Current password is incorrect")
+            raise PermissionError(MSG_CURRENT_PASSWORD_INCORRECT)
 
         user.password_hash = self.hash_password(new_password)
-        self._db.flush()
+        self._sessions.end_all(user_id, keep=keep_session)
         logger.info(f"Password changed for {user_id}")
         return True
 
@@ -300,11 +269,11 @@ class AuthService:
             select(User).where(User.email == normalized_email)
         ).scalar_one_or_none()
         if user is None:
-            logger.info(f"Password reset requested for unknown address {normalized_email}")
+            logger.info("Password reset requested for an address with no account")
             return None
 
         raw_token = secrets.token_urlsafe(PASSWORD_RESET_TOKEN_BYTES)
-        user.password_reset_token_hash = self._hash_reset_token(raw_token)
+        user.password_reset_token_hash = hash_secret(raw_token)
         user.password_reset_expires_at = datetime.now(timezone.utc) + timedelta(
             minutes=PASSWORD_RESET_EXPIRE_MINUTES
         )
@@ -312,38 +281,37 @@ class AuthService:
         logger.info(f"Password reset issued for {user.user_id}")
         return user.email, raw_token
 
-    def reset_password(self, raw_token: str, new_password: str) -> bool:
-        """Consume a reset token and set a new password.
+    def reset_password(self, raw_token: str, new_password: str) -> uuid.UUID:
+        """Consume a reset token, set a new password and end every session.
+
+        Returns:
+            The account whose password was reset.
 
         Raises:
             PermissionError: If the token is unknown, already used or expired.
         """
-        token_hash = self._hash_reset_token(raw_token)
+        token_hash = hash_secret(raw_token)
         user = self._db.execute(
             select(User).where(User.password_reset_token_hash == token_hash)
         ).scalar_one_or_none()
 
         if user is None or user.password_reset_expires_at is None:
-            raise PermissionError("This reset link is not valid")
+            raise PermissionError(MSG_RESET_LINK_INVALID)
 
         expires_at = user.password_reset_expires_at
         if expires_at.tzinfo is None:
             expires_at = expires_at.replace(tzinfo=timezone.utc)
         if expires_at < datetime.now(timezone.utc):
-            raise PermissionError("This reset link has expired")
+            raise PermissionError(MSG_RESET_LINK_EXPIRED)
 
         user.password_hash = self.hash_password(new_password)
         # A reset link works exactly once.
         user.password_reset_token_hash = None
         user.password_reset_expires_at = None
-        self._db.flush()
+        # Whoever knew the old password is signed out everywhere.
+        self._sessions.end_all(user.user_id)
         logger.info(f"Password reset completed for {user.user_id}")
-        return True
-
-    @staticmethod
-    def _hash_reset_token(raw_token: str) -> str:
-        """Hash a reset token with SHA-256 (random input, and looked up by hash)."""
-        return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+        return user.user_id
 
     # -- notification preferences -------------------------------------------
 

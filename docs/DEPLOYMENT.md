@@ -195,9 +195,11 @@ behind a load balancer.
 by worker A never reaches a dashboard connected to worker B — the status
 display silently stops updating for some users while continuing to look live.
 
-**The revoked-token set is the sharper one.** A token revoked by logout on one
-process is still accepted by the other, so signing out does not end the
-session. That is a security defect, not a degraded experience.
+**The rate-limit counters are the other.** Each process counts on its own, so
+N processes allow N times every limit (SEC-002). Session revocation is not
+affected: it lives in the database. Per-address limits also need the real
+client address: behind a reverse proxy, set uvicorn's `FORWARDED_ALLOW_IPS` to
+the proxy's address, or every client shares one counter.
 
 Redis-backed pub/sub is the Phase 2 fix for both. Until then a single worker is
 a correctness requirement, not a performance choice, and `--workers 1` is

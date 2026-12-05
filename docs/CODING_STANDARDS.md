@@ -356,7 +356,8 @@ errors: [
 ### Specific Error Codes
 - Keep track of error codes for different handling
 - VAL_* codes = validation errors (form highlight)
-- AUTH_* codes = authentication (redirect to login)
+- AUTH_002 / AUTH_003 = the session is over (AUTH_002: refresh once first), redirect to login;
+  AUTH_001 / AUTH_004 = banner, the session stays (decision D4)
 - DEVICE_* codes = device errors (user-friendly message)
 - Other codes = generic errors (show message)
 

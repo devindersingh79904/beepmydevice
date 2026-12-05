@@ -1,15 +1,25 @@
 /** The axios instance is mocked; no test performs a real network call. */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import type {AxiosAdapter, AxiosResponse} from 'axios';
+import type {
+  AxiosAdapter,
+  AxiosResponse,
+  InternalAxiosRequestConfig,
+} from 'axios';
 import {AxiosError} from 'axios';
 import {PermissionsAndroid, Platform} from 'react-native';
 import DeviceInfo from 'react-native-device-info';
 import {NetworkInfo} from 'react-native-network-info';
 
-import type {ApiResponse} from '../src/types/api';
-import {createApiClient} from '../src/utils/api-client';
+import type {ApiError, ApiResponse} from '../src/types/api';
+import type {AuthToken} from '../src/types/user';
 import {
+  apiClient,
+  createApiClient,
+  setUnauthorizedHandler,
+} from '../src/utils/api-client';
+import {
+  API_ROUTES,
   AUTHORIZATION_HEADER,
   CORRELATION_ID_HEADER,
   STORAGE_KEYS,
@@ -44,6 +54,80 @@ function envelope<T>(content: T): ApiResponse<T> {
     timestamp: new Date().toISOString(),
   };
 }
+
+/** Lets queued promise callbacks run, even under fake timers. */
+function flushPromises(): Promise<void> {
+  return new Promise(resolve => jest.requireActual('timers').setImmediate(resolve));
+}
+
+function issuedTokens(access: string, refresh = `${access}-refresh`): AuthToken {
+  return {
+    user_id: 'user-1',
+    token: access,
+    token_type: 'Bearer',
+    expires_at: new Date(Date.now() + 15 * 60_000).toISOString(),
+    refresh_token: refresh,
+    refresh_expires_at: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+    terms_version: null,
+  };
+}
+
+/** A signed-in session whose access token expires `expiresInMs` from now. */
+async function storeSession(access: string, expiresInMs: number): Promise<void> {
+  const expiresAt = new Date(Date.now() + expiresInMs).toISOString();
+  await AsyncStorage.setItem(STORAGE_KEYS.AUTH_TOKEN, JSON.stringify(access));
+  await AsyncStorage.setItem(
+    STORAGE_KEYS.AUTH_TOKEN_EXPIRES_AT,
+    JSON.stringify(expiresAt),
+  );
+  await AsyncStorage.setItem(
+    STORAGE_KEYS.REFRESH_TOKEN,
+    JSON.stringify('refresh-1'),
+  );
+  await AsyncStorage.setItem(
+    STORAGE_KEYS.USER,
+    JSON.stringify({user_id: 'user-1'}),
+  );
+}
+
+async function stored(key: string): Promise<unknown> {
+  const raw = await AsyncStorage.getItem(key);
+  return raw === null ? null : JSON.parse(raw);
+}
+
+function failWith(
+  config: InternalAxiosRequestConfig,
+  status: number,
+  errors: ApiError[],
+): never {
+  throw new AxiosError('failed', 'ERR_BAD_REQUEST', config, null, {
+    data: {
+      success: false,
+      status_code: status,
+      data: null,
+      errors,
+      correlation_id: 'test-correlation-id',
+      timestamp: new Date().toISOString(),
+    },
+    status,
+    statusText: '',
+    headers: {},
+    config,
+  } as AxiosResponse);
+}
+
+function ok(config: InternalAxiosRequestConfig, content: unknown): AxiosResponse {
+  return {
+    data: envelope(content),
+    status: 200,
+    statusText: 'OK',
+    headers: {},
+    config,
+  } as AxiosResponse;
+}
+
+const EXPIRED: ApiError = {code: 'AUTH_002', message: 'expired'};
+const INVALID: ApiError = {code: 'AUTH_003', message: 'invalid'};
 
 /** Records the outgoing config and replies with `body`. */
 function respondWith<T>(body: ApiResponse<T>): {
@@ -280,6 +364,154 @@ describe('api client', () => {
   });
 });
 
+describe('api client session refresh (FEAT-003, D4)', () => {
+  let ended: jest.Mock;
+  let refreshBodies: unknown[];
+  let bearers: string[];
+
+  beforeEach(async () => {
+    await AsyncStorage.clear();
+    ended = jest.fn();
+    setUnauthorizedHandler(ended);
+    refreshBodies = [];
+    bearers = [];
+  });
+
+  afterEach(() => setUnauthorizedHandler(null));
+
+  /** A server whose /auth/refresh answers `onRefresh` and whose other routes accept only `valid`. */
+  function server(
+    valid: string,
+    onRefresh: (config: InternalAxiosRequestConfig) => AxiosResponse,
+  ): AxiosAdapter {
+    return async config => {
+      if (config.url === API_ROUTES.REFRESH) {
+        refreshBodies.push(JSON.parse(String(config.data)));
+        return onRefresh(config);
+      }
+      const bearer = String(config.headers[AUTHORIZATION_HEADER] ?? '');
+      bearers.push(bearer);
+      return bearer === `Bearer ${valid}`
+        ? ok(config, {ok: true})
+        : failWith(config, 401, [EXPIRED]);
+    };
+  }
+
+  it('renews the access token shortly before it expires', async () => {
+    await storeSession('old-access', 30_000);
+    const client = createApiClient();
+    client.defaults.adapter = server('new-access', config =>
+      ok(config, issuedTokens('new-access', 'refresh-2')),
+    );
+
+    await client.get('/devices/list');
+
+    expect(refreshBodies).toEqual([{refresh_token: 'refresh-1'}]);
+    expect(bearers).toEqual(['Bearer new-access']);
+    expect(await stored(STORAGE_KEYS.REFRESH_TOKEN)).toBe('refresh-2');
+  });
+
+  it('refreshes once on AUTH_002 and replays the request', async () => {
+    await storeSession('old-access', 3_600_000);
+    const client = createApiClient();
+    client.defaults.adapter = server('new-access', config =>
+      ok(config, issuedTokens('new-access')),
+    );
+
+    const response = await client.get('/devices/list');
+
+    expect(response.data).toEqual({content: {ok: true}});
+    expect(bearers).toEqual(['Bearer old-access', 'Bearer new-access']);
+    expect(refreshBodies).toHaveLength(1);
+    expect(ended).not.toHaveBeenCalled();
+  });
+
+  it('shares one refresh between concurrent requests', async () => {
+    await storeSession('old-access', 3_600_000);
+    const client = createApiClient();
+    client.defaults.adapter = server('new-access', config =>
+      ok(config, issuedTokens('new-access')),
+    );
+
+    await Promise.all([client.get('/a'), client.get('/b'), client.get('/c')]);
+
+    expect(refreshBodies).toHaveLength(1);
+  });
+
+  it('ends the session when the refresh is refused', async () => {
+    await storeSession('old-access', 3_600_000);
+    await AsyncStorage.setItem(STORAGE_KEYS.DEVICE_ID, JSON.stringify('device-1'));
+    const client = createApiClient();
+    client.defaults.adapter = server('never', config =>
+      failWith(config, 401, [INVALID]),
+    );
+
+    await expect(client.get('/devices/list')).rejects.toEqual([EXPIRED]);
+
+    expect(ended).toHaveBeenCalledTimes(1);
+    expect(await stored(STORAGE_KEYS.AUTH_TOKEN)).toBeNull();
+    expect(await stored(STORAGE_KEYS.REFRESH_TOKEN)).toBeNull();
+    expect(await stored(STORAGE_KEYS.USER)).toBeNull();
+    expect(await stored(STORAGE_KEYS.DEVICE_ID)).toBe('device-1');
+  });
+
+  it('does not retry the same request twice', async () => {
+    await storeSession('old-access', 3_600_000);
+    const client = createApiClient();
+    // The refresh succeeds, yet the server still says expired.
+    client.defaults.adapter = server('never', config =>
+      ok(config, issuedTokens('new-access')),
+    );
+
+    await expect(client.get('/devices/list')).rejects.toEqual([EXPIRED]);
+
+    expect(bearers).toHaveLength(2);
+    expect(ended).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the session when the refresh cannot reach the server', async () => {
+    await storeSession('old-access', 3_600_000);
+    const client = createApiClient();
+    client.defaults.adapter = server('never', config => {
+      throw new AxiosError('Network Error', 'ERR_NETWORK', config);
+    });
+
+    await expect(client.get('/devices/list')).rejects.toEqual([EXPIRED]);
+
+    expect(ended).not.toHaveBeenCalled();
+    expect(await stored(STORAGE_KEYS.REFRESH_TOKEN)).toBe('refresh-1');
+  });
+
+  it('ends the session on AUTH_003 without trying to refresh', async () => {
+    await storeSession('old-access', 3_600_000);
+    const client = createApiClient();
+    client.defaults.adapter = async config => failWith(config, 401, [INVALID]);
+
+    await expect(client.get('/devices/list')).rejects.toEqual([INVALID]);
+
+    expect(refreshBodies).toHaveLength(0);
+    expect(ended).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['AUTH_001, a wrong password', {code: 'AUTH_001', message: 'Wrong'}],
+    ['AUTH_004, a denied permission', {code: 'AUTH_004', message: 'No'}],
+    [
+      'AUTH_003 on a field, a stale reset link',
+      {code: 'AUTH_003', message: 'Bad link', field: 'token'},
+    ],
+  ])('keeps the session on %s', async (_label, error) => {
+    await storeSession('old-access', 3_600_000);
+    const client = createApiClient();
+    client.defaults.adapter = async config => failWith(config, 401, [error]);
+
+    await expect(client.get('/x')).rejects.toEqual([error]);
+
+    expect(ended).not.toHaveBeenCalled();
+    expect(await stored(STORAGE_KEYS.AUTH_TOKEN)).toBe('old-access');
+  });
+});
+
 describe('device service', () => {
   it('returns null from getWifiMacAddress without location, and never asks', async () => {
     Platform.OS = 'android';
@@ -427,16 +659,50 @@ describe('websocket service', () => {
     jest.useRealTimers();
   });
 
-  it('sends the token as the first frame after connecting', () => {
-    websocketService.connect('jwt-123');
+  it('sends the stored token as the first frame after connecting', async () => {
+    await AsyncStorage.setItem(
+      STORAGE_KEYS.AUTH_TOKEN,
+      JSON.stringify('jwt-123'),
+    );
+    websocketService.connect();
     FakeSocket.instances[0].onopen?.();
+    await flushPromises();
 
     expect(FakeSocket.instances[0].sent).toEqual(['jwt-123']);
   });
 
+  it('renews an expiring token before sending it (FEAT-003)', async () => {
+    await storeSession('old-access', -1_000);
+    apiClient.defaults.adapter = async config =>
+      ({
+        data: envelope(issuedTokens('new-access')),
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+        config,
+      }) as AxiosResponse;
+
+    websocketService.connect();
+    FakeSocket.instances[0].onopen?.();
+    await flushPromises();
+
+    expect(FakeSocket.instances[0].sent).toEqual(['new-access']);
+  });
+
+  it('gives up when signed out instead of reconnecting forever', async () => {
+    await AsyncStorage.clear();
+    websocketService.connect();
+    FakeSocket.instances[0].onopen?.();
+    await flushPromises();
+
+    expect(FakeSocket.instances[0].sent).toEqual([]);
+    jest.runOnlyPendingTimers();
+    expect(FakeSocket.instances).toHaveLength(1);
+  });
+
   it('reports whether it is open to a listener that arrives late', () => {
     expect(websocketService.isConnected()).toBe(false);
-    websocketService.connect('jwt-123');
+    websocketService.connect();
     FakeSocket.instances[0].onopen?.();
 
     expect(websocketService.isConnected()).toBe(true);
@@ -445,7 +711,7 @@ describe('websocket service', () => {
   });
 
   it('backs off exponentially between reconnect attempts', () => {
-    websocketService.connect('jwt-123');
+    websocketService.connect();
 
     FakeSocket.instances[0].onclose?.();
     jest.advanceTimersByTime(WS_RECONNECT_BASE_DELAY_MS);
@@ -461,7 +727,7 @@ describe('websocket service', () => {
   });
 
   it('stops retrying after WS_MAX_RECONNECT_ATTEMPTS', () => {
-    websocketService.connect('jwt-123');
+    websocketService.connect();
 
     for (
       let attempt = 0;

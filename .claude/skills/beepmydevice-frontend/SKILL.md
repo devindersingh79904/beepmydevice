@@ -81,7 +81,7 @@ Services throw `ApiError[]`. Render **every** entry, not just the first.
 
 | Prefix | Treatment |
 |---|---|
-| `AUTH_*` | Clear the session, return to login |
+| `AUTH_002`, `AUTH_003` | End the session, return to login (`AUTH_002` only after one refresh fails; D4) |
 | `VAL_*` | Highlight the named field inline |
 | everything else | Banner, auto-dismissing after `ERROR_AUTO_CLOSE_MS` (5s) |
 

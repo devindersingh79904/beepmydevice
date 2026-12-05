@@ -63,7 +63,19 @@ export const NETWORK_ERROR_CODES = {
 } as const;
 
 /**
- * Codes that end the session. Not all of `AUTH_`: AUTH_004 is a 403 from a
- * valid session, and AUTH_001 is a failed sign-in.
+ * Codes that end the session (D4). Not all of `AUTH_`: AUTH_004 is a 403 from
+ * a valid session, and AUTH_001 is a failed sign-in. Mirrored in
+ * `web/src/types/api.ts`; change both together.
  */
 export const SESSION_ENDED_CODES: readonly string[] = ['AUTH_002', 'AUTH_003'];
+
+/** The access token expired: the api-client refreshes once before giving up. */
+export const SESSION_EXPIRED_CODE = 'AUTH_002';
+
+/**
+ * Whether an error ends the session. One naming a `field` is about the request
+ * body, not the bearer token: a stale reset link is AUTH_003 on `token`.
+ */
+export function isAuthError(error: ApiError): boolean {
+  return SESSION_ENDED_CODES.includes(error.code) && error.field === undefined;
+}

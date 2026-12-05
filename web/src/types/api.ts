@@ -56,9 +56,12 @@ export const ERROR_PREFIX = {
 /**
  * The codes that mean this token will never work again. Not the whole `AUTH_`
  * prefix: AUTH_004 is a 403 from a valid session, AUTH_001 a failed sign-in.
- * Mirrored in `frontend/src/types/api.ts` as SESSION_ENDED_CODES.
+ * Mirrored, with {@link isAuthError}, in `frontend/src/types/api.ts` (D4).
  */
-const SESSION_ENDED_CODES: readonly string[] = ['AUTH_002', 'AUTH_003'];
+export const SESSION_ENDED_CODES: readonly string[] = ['AUTH_002', 'AUTH_003'];
+
+/** The access token expired: the api-client refreshes once before giving up. */
+export const SESSION_EXPIRED_CODE = 'AUTH_002';
 
 /**
  * An error naming a `field` is about the request body, not the bearer token:

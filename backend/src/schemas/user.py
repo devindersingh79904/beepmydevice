@@ -5,7 +5,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, EmailStr, Field
 
-from src.utils.constants import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH
+from src.utils.constants import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, REFRESH_TOKEN_MAX_LENGTH
 
 
 class UserRegisterRequest(BaseModel):
@@ -35,14 +35,26 @@ class UserResponse(BaseModel):
 
 
 class AuthTokenResponse(BaseModel):
-    """Issued credentials returned by register and login."""
+    """Issued credentials returned by register, login and refresh.
+
+    ``token`` is the short-lived access token; ``refresh_token`` renews it once
+    at POST /auth/refresh and is then replaced by the one that call returns.
+    """
 
     user_id: uuid.UUID
     token: str
     token_type: str = "Bearer"
     expires_at: datetime
+    refresh_token: str
+    refresh_expires_at: datetime
     # The terms version this account last accepted; a client re-prompts when it differs.
     terms_version: str | None = None
+
+
+class RefreshRequest(BaseModel):
+    """Body of POST /auth/refresh."""
+
+    refresh_token: str = Field(min_length=1, max_length=REFRESH_TOKEN_MAX_LENGTH)
 
 
 class TermsAcceptanceRequest(BaseModel):

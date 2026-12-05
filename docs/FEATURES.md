@@ -75,10 +75,10 @@ suggestion of Sentry monitoring, which is FEAT-020.
 | Duplicate email shown as a field error | API, CLAUDE (`VAL_*` highlights) | broken | returns `AUTH_001` 409, so no field highlight: BE-019 |
 | Login, JWT issued | SPEC, DOCS §1.1, API | done | `auth.py:70`; `test_auth.py::TestLogin` |
 | bcrypt password hashing | DOCS §1.1, BRIEF | done | `backend/src/services/auth_service.py` (`hash_password`) |
-| JWT expiry (30 days today; 7 days under D5) | DOCS §1.1, D5 | done | `auth_service.py`, `backend/src/config.py:35` |
+| Token expiry (D5: 15-minute access token, 7-day sliding session) | DOCS §1.1, D5 | done | `session_service.py`, `backend/src/utils/constants.py` (M2a) |
 | Token checked on every protected endpoint | DOCS §1.1 | done | `backend/src/middleware/auth_middleware.py:52`; `TestTokenVerification` |
-| Session refresh (token refresh) | P1 "Token refresh" | missing | no refresh route in `auth.py`. It matters more under D5's 7-day token: FEAT-003 |
-| Logout (revocation list) | SPEC, DOCS §1.1, API | partial | the revocation set is process memory: SEC-004 |
+| Session refresh (token refresh) | P1 "Token refresh" | done | `POST /auth/refresh`, rotating with reuse detection; both api-clients refresh transparently (FEAT-003, M2a) |
+| Logout (revocation) | SPEC, DOCS §1.1, API | done | sessions in `auth_sessions`, checked per request; also logout-all, password change/reset (SEC-004, M2a) |
 | Logout confirmation dialog | CANVAS-M, UIB | done | `frontend/src/screens/AppStack/SettingsScreen.tsx:217`. The dialog's promise is false: REL-015 |
 | Change password (mobile Profile, web Settings) | CANVAS-M, CANVAS-W, API | done | `auth.py:106`; `ProfileScreen.tsx:105-143`; `web/src/pages/SettingsPage.tsx:161`; `test_account.py::TestChangePassword` |
 | Forgot password (request email) | CANVAS-M/W link, API | done | `auth.py:140`; `ForgotPasswordScreen.tsx`; `web/src/pages/AuthPage.tsx:83` |
@@ -95,7 +95,7 @@ suggestion of Sentry monitoring, which is FEAT-020.
 | Email verification ("Email verified · Resend") | CANVAS-W | missing | FEAT-011 |
 | Delete account (in app and on the web) | CANVAS-W (Danger zone), privacy policy text | missing | REL-003 (Play-blocking) |
 | Credentials in secure storage | — (hardening) | partial | AsyncStorage / localStorage: FE-008, SEC-009 |
-| Rate limiting on login / forgot / register | SPEC pre-launch, BRIEF (Phase 2) | missing | SEC-002 (pulled into batch B4) |
+| Rate limiting on login / forgot / register | SPEC pre-launch, BRIEF (Phase 2) | done | in-process, single worker; table in `docs/API.md` (SEC-002, M2a) |
 
 ## Devices & registration
 
@@ -317,7 +317,7 @@ Owner decision needed for each. Nothing here is owed for the Play release.
 | Device groups; alert a group | DOCS (Phase 2), BRIEF (Phase 2), README (Phase 2), SPEC (Phase 2+), ARCH | no schema yet |
 | Multi-admin per network | BRIEF/README (Phase 2), DOCS (Phase 3), SPEC (Phase 2+) | the docs disagree on the phase. D1 members are a first step |
 | Guest approval / admin-approved joining | ARCH extension points (Phase 2) | superseded by D1 invites |
-| Rate limiting | BRIEF (Phase 2), old FEATURES (Phase 2) | pulled forward as SEC-002 (B4) |
+| Rate limiting | BRIEF (Phase 2), old FEATURES (Phase 2) | built in-process (SEC-002, M2a); Redis-backed in Phase 2 |
 | Redis pub/sub, so the API can run several workers | CLAUDE (Phase 2) | single worker until then |
 | Async SQLAlchemy migration | CLAUDE ("until an end-to-end async migration") | no phase named |
 | Custom alert sounds | DOCS/BRIEF/README (Phase 3), SPEC (Phase 2+) | — |
@@ -349,4 +349,5 @@ Owner decision needed for each. Nothing here is owed for the Play release.
 - **Multi-admin phase.** It is Phase 2 in BRIEF and README, and Phase 3 in DOCS.
 - **"WiFi scanning" phase.** It is Phase 3 in DOCS and README, and is already built.
 - **`AUTH_*` logs out.** CLAUDE says so. D4 and the code end the session only on
-  `AUTH_002`/`AUTH_003` (FE-012).
+  `AUTH_002`/`AUTH_003` (FE-012). Every other doc now says so (M2a); CLAUDE.md
+  waits for the owner (DOC-001).

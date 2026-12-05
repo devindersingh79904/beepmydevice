@@ -1,4 +1,10 @@
-/** Live device status socket. Drops are routine; reconnects with backoff. */
+/**
+ * Live device status socket. Drops are routine; reconnects with backoff.
+ *
+ * The access token is read, and renewed if about to expire, each time a socket
+ * opens: a reconnect hours later must not present a dead token. The server
+ * closes the socket when its session ends (SEC-015).
+ */
 
 import Config from 'react-native-config';
 
@@ -9,6 +15,7 @@ import {
   WS_RECONNECT_BASE_DELAY_MS,
   WS_RECONNECT_MAX_DELAY_MS,
 } from '@utils/constants';
+import {getFreshAccessToken} from '@utils/api-client';
 import {getLogger} from '@utils/logger';
 
 const logger = getLogger('websocket-service');
@@ -18,7 +25,6 @@ const BACKOFF_FACTOR = 2;
 let socket: WebSocket | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let attempt = 0;
-let authToken: string | null = null;
 let shouldConnect = false;
 let isOpen = false;
 
@@ -36,7 +42,7 @@ function backoffDelay(): number {
 }
 
 function scheduleReconnect(): void {
-  if (!shouldConnect || authToken === null) {
+  if (!shouldConnect) {
     return;
   }
   if (attempt >= WS_MAX_RECONNECT_ATTEMPTS) {
@@ -48,18 +54,34 @@ function scheduleReconnect(): void {
   attempt += 1;
   logger.info(`Reconnecting in ${delay}ms (attempt ${attempt})`);
   reconnectTimer = setTimeout(() => {
-    if (authToken !== null) {
-      openSocket(authToken);
+    if (shouldConnect) {
+      openSocket();
     }
   }, delay);
 }
 
-function openSocket(token: string): void {
-  socket = new WebSocket(`${Config.WS_BASE_URL}${API_ROUTES.WS_STATUS}`);
+/** No Authorization header on a WebSocket handshake: the JWT is the first frame. */
+async function authenticate(opened: WebSocket): Promise<void> {
+  const token = await getFreshAccessToken();
+  if (opened !== socket) {
+    return;
+  }
+  if (token === null) {
+    logger.warn('Signed out; not subscribing');
+    disconnect();
+    return;
+  }
+  opened.send(token);
+}
+
+function openSocket(): void {
+  const opened = new WebSocket(`${Config.WS_BASE_URL}${API_ROUTES.WS_STATUS}`);
+  socket = opened;
 
   socket.onopen = (): void => {
-    // No Authorization header on a WebSocket handshake: the JWT is the first frame.
-    socket?.send(token);
+    authenticate(opened).catch(error =>
+      logger.error('Could not authenticate the status socket', error),
+    );
     attempt = 0;
     logger.info('Status socket open');
     notifyConnection(true);
@@ -86,17 +108,16 @@ function openSocket(token: string): void {
   };
 }
 
-export function connect(token: string): void {
+/** Opens the socket as the signed-in user; the token is read at each open. */
+export function connect(): void {
   disconnect();
   shouldConnect = true;
-  authToken = token;
   attempt = 0;
-  openSocket(token);
+  openSocket();
 }
 
 export function disconnect(): void {
   shouldConnect = false;
-  authToken = null;
 
   if (reconnectTimer !== null) {
     clearTimeout(reconnectTimer);

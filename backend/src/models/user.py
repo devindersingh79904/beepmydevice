@@ -65,4 +65,5 @@ class User(Base):
     )
 
     def __repr__(self) -> str:
-        return f"<User user_id={self.user_id} email={self.email}>"
+        # No email: a repr can end up in a log line (SEC-006).
+        return f"<User user_id={self.user_id}>"

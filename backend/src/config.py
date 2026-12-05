@@ -10,8 +10,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from src.utils.constants import (
     CORS_FORBIDDEN_HOSTS,
     CORS_WILDCARD,
-    JWT_EXPIRATION_DAYS,
+    ACCESS_TOKEN_EXPIRE_MINUTES as DEFAULT_ACCESS_MINUTES,
     MIN_SECRET_KEY_BYTES,
+    REFRESH_TOKEN_EXPIRE_DAYS as DEFAULT_REFRESH_DAYS,
     Environment,
 )
 
@@ -39,7 +40,9 @@ class Settings(BaseSettings):
     # --- Authentication ----------------------------------------------------
     SECRET_KEY: str
     JWT_ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_DAYS: int = JWT_EXPIRATION_DAYS
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = DEFAULT_ACCESS_MINUTES
+    # A session's idle lifetime; every refresh renews it (D5: 7 days).
+    REFRESH_TOKEN_EXPIRE_DAYS: int = DEFAULT_REFRESH_DAYS
 
     # --- Firebase Cloud Messaging (Android) --------------------------------
     FIREBASE_PROJECT_ID: str = ""

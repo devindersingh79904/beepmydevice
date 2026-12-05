@@ -7,12 +7,9 @@ from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from src.database import get_db
-from src.services.auth_service import (
-    AuthService,
-    TokenExpiredError,
-    TokenInvalidError,
-)
+from src.services.auth_service import AuthService
 from src.services.device_service import DeviceService
+from src.services.session_service import Principal, TokenExpiredError, TokenInvalidError
 from src.utils.concurrency import run_blocking
 from src.utils.constants import AUTH_SCHEME, AUTHORIZATION_HEADER, ErrorCode
 from src.utils.logger import get_logger
@@ -49,15 +46,16 @@ def _forbidden(code: ErrorCode) -> HTTPException:
     )
 
 
-async def get_current_user_id(
+async def get_current_principal(
     request: Request,
     db: Session = Depends(get_db),
-) -> uuid.UUID:
-    """Resolve the authenticated user from the Authorization header.
+) -> Principal:
+    """Resolve the authenticated user, and their session, from the Authorization header.
 
     Raises:
-        HTTPException: 401 with AUTH_002 when the token is expired, or AUTH_003
-            when it is missing, malformed, revoked or its account deleted.
+        HTTPException: 401 with AUTH_002 when the access token is expired (the
+            client refreshes), or AUTH_003 when it is missing, malformed, or
+            its session has ended -- signed out, revoked, or account deleted.
     """
     token = _extract_bearer_token(request)
     if token is None:
@@ -65,11 +63,19 @@ async def get_current_user_id(
 
     service = AuthService(db)
     try:
-        return await run_blocking(service.verify_token, token)
+        return await run_blocking(service.verify_session, token)
     except TokenExpiredError as exc:
         raise _unauthorized(ErrorCode.TOKEN_EXPIRED) from exc
     except TokenInvalidError as exc:
         raise _unauthorized(ErrorCode.TOKEN_INVALID) from exc
+
+
+async def get_current_user_id(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> uuid.UUID:
+    """Resolve the authenticated user; raises as :func:`get_current_principal`."""
+    return (await get_current_principal(request, db)).user_id
 
 
 @dataclass(frozen=True)

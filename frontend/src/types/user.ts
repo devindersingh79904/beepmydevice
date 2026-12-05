@@ -18,11 +18,15 @@ export interface RegisterRequest {
   terms_version: string;
 }
 
+/** Returned by register, login and refresh. `token` is the short-lived access token. */
 export interface AuthToken {
   user_id: string;
   token: string;
   token_type: string;
   expires_at: string;
+  /** Renews `token` once at POST /auth/refresh, then is replaced (FEAT-003). */
+  refresh_token: string;
+  refresh_expires_at: string;
   terms_version: string | null;
 }
 

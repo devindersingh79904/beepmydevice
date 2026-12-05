@@ -50,8 +50,9 @@ def send_password_reset(recipient: str, reset_url: str) -> bool:
             server.send_message(message)
     except Exception:  # pylint: disable=broad-exception-caught
         # Degrade to "not sent", never a 500: the caller must respond identically either way.
-        log_exception(logger, "Could not send the password reset email", recipient=recipient)
+        # Never the address: logs outlive accounts (SEC-006).
+        log_exception(logger, "Could not send the password reset email")
         return False
 
-    logger.info(f"Password reset email sent to {recipient}")
+    logger.info("Password reset email sent")
     return True

@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import {API_ROUTES, STORAGE_KEYS} from '../src/utils/constants';
 import {setItem} from '../src/utils/storage';
+import {getRefreshToken} from '../src/utils/credentials';
 
 jest.mock('../src/utils/api-client', () => ({
   apiClient: {
@@ -118,14 +119,18 @@ describe('auth service', () => {
     token: 'jwt-123',
     token_type: 'Bearer',
     expires_at: new Date().toISOString(),
+    refresh_token: 'refresh-123',
+    refresh_expires_at: new Date().toISOString(),
+    terms_version: null,
   };
 
-  it('register persists the token and the user', async () => {
+  it('register persists the token, the refresh token and the user', async () => {
     apiClient.post.mockResolvedValue(unwrapped(issued));
 
     await authService.register(credentials);
 
     await expect(authService.getStoredToken()).resolves.toBe('jwt-123');
+    await expect(getRefreshToken()).resolves.toBe('refresh-123');
     await expect(authService.getStoredUser()).resolves.toMatchObject({
       user_id: 'user-1',
       email: 'dev@example.com',
@@ -139,6 +144,17 @@ describe('auth service', () => {
 
     expect(apiClient.post).toHaveBeenCalledWith(API_ROUTES.LOGIN, credentials);
     await expect(authService.getStoredToken()).resolves.toBe('jwt-123');
+  });
+
+  it('logout clears the refresh token too', async () => {
+    apiClient.post.mockResolvedValueOnce(unwrapped(issued));
+    await authService.login(credentials);
+    apiClient.post.mockResolvedValueOnce(unwrapped({}));
+
+    await authService.logout();
+
+    await expect(getRefreshToken()).resolves.toBeNull();
+    await expect(authService.getStoredToken()).resolves.toBeNull();
   });
 
   it('logout clears storage even when the network call fails', async () => {

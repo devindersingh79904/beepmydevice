@@ -13,12 +13,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from src.config import settings
 from src.models.device import Device
 from src.models.wifi_network import WiFiNetwork
-from src.services.auth_service import (
-    TokenExpiredError,
-    TokenInvalidError,
-    require_current_terms,
-    stamp_current_terms,
-)
+from src.services.auth_service import require_current_terms, stamp_current_terms
 from src.services.device_identity import DeviceIdentity
 from src.services.invite_service import InviteRequiredError, InviteService
 from src.services.membership_service import MembershipService
@@ -28,6 +23,7 @@ from src.services.network_service import (
     is_admin_or_member,
     network_has_bssid,
 )
+from src.services.session_service import TokenExpiredError, TokenInvalidError
 from src.utils.constants import (
     GUEST_TOKEN_EXPIRE_DAYS,
     MSG_NO_NETWORK,

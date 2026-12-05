@@ -85,17 +85,71 @@ GET /devices/list?page=1&limit=20&sort=-created_at
 
 ## Authentication
 
+### Sessions
+
+A sign-in (register or login) opens one **session**, stored server-side in
+`auth_sessions`. It hands out two tokens:
+
+| Field | What it is | Lifetime |
+|---|---|---|
+| `token` | Access token: a JWT naming the session, sent as `Authorization: Bearer` | `expires_at`, 15 minutes |
+| `refresh_token` | `<session_id>.<secret>`, used only at `POST /auth/refresh` | `refresh_expires_at`, 7 days unused (D5) |
+
+Every request checks that the session still exists, so ending it takes effect at
+once, for every worker and across a restart (SEC-004). Sessions end on sign-out,
+sign-out everywhere, a password change (every session but the caller's), a
+password reset (all), reuse of a superseded refresh token, and account deletion.
+Ending a session also closes the status sockets it opened.
+
+The register, login and refresh responses share one shape:
+
+```json
+{ "user_id": "uuid", "token": "…", "token_type": "Bearer", "expires_at": "…",
+  "refresh_token": "…", "refresh_expires_at": "…", "terms_version": "2026-12-05" }
+```
+
+Clients renew the access token shortly before `expires_at`, and once more on an
+`AUTH_002`, then replay the request. Only when the refresh itself is refused do
+they end the session (D4: only `AUTH_002`/`AUTH_003` end a session).
+
+### Rate limits
+
+Abuse-prone endpoints answer **429** with `RATE_001` and a `Retry-After` header
+(seconds) once a limit is reached (SEC-002). Counters are sliding windows held
+in process memory — correct only with a single worker, like the WebSocket
+registry. Per-address limits use the client address uvicorn reports; behind a
+reverse proxy set `FORWARDED_ALLOW_IPS` to the proxy, or every client shares
+the proxy's address.
+
+| Endpoint | Limit | Key |
+|---|---|---|
+| `POST /auth/login` | 30 / minute | address |
+| `POST /auth/login` failures | 5 / 15 minutes, then refused even with the right password | account **and** address (no lockout from elsewhere) |
+| `POST /auth/register` | 20 / hour | address |
+| `POST /auth/refresh` | 60 / minute | address |
+| `POST /auth/forgot-password` | 10 / 15 minutes | address |
+| `POST /auth/forgot-password` | 3 / hour | email address, known or not |
+| `POST /auth/reset-password` | 10 / 15 minutes | address |
+| `POST /devices/register` | 60 / hour; 10 / hour for a new guest | address |
+| Invite redemption (`/networks/join`, `invite_code` at registration) | 10 / 15 minutes | address |
+| `PUT /devices/{id}/heartbeat` | 10 / minute, counted after authentication | device |
+
+The numbers are named constants in `backend/src/utils/constants.py`.
+
 ### POST /auth/register
 
 ```json
-{ "email": "user@example.com", "password": "at-least-8-chars" }
+{ "email": "user@example.com", "password": "at-least-8-chars", "terms_version": "2026-12-05" }
 ```
 
-Returns `201` with `user_id`, `token`, `token_type` and `expires_at`. A token is
-issued immediately so the client can register its device without a second round
-trip.
+Returns `201` with the session tokens above, so the client can register its
+device without a second round trip.
 
-Errors: `VAL_003` invalid email · `VAL_004` weak password · `409` email taken.
+Errors: `VAL_003` invalid email · `VAL_004` weak password · `VAL_005` current
+terms not accepted · `409 VAL_006` email already registered, on `email`
+(BE-019). That last answer tells a caller the address has an account. With no
+email verification yet (D8) that is the accepted cost of sign-up (SEC-007),
+bounded by the register rate limit; login and forgot-password reveal nothing.
 
 Validation failures return **422** with one entry per bad field, so a client can
 highlight all of them in one pass. `VAL_003` and `VAL_004` are per-field codes:
@@ -109,9 +163,24 @@ a generic `VAL_002` is only used for fields with no code of their own.
 
 Returns `200` with the same token payload.
 
-Errors: `AUTH_001` invalid credentials. An unknown email and a wrong password
-return the identical error — the endpoint does not reveal whether an address is
-registered.
+Errors: `AUTH_001` invalid credentials · `RATE_001` too many attempts. An
+unknown email and a wrong password return the identical error — the endpoint
+does not reveal whether an address is registered.
+
+### POST /auth/refresh
+
+```json
+{ "refresh_token": "…" }
+```
+
+Returns `200` with new tokens; the presented refresh token stops working. No
+`Authorization` header is needed. Presenting a refresh token that was already
+used ends the session for every holder (reuse detection) — so a client must
+never run two refreshes at once.
+
+Errors: `AUTH_002` the session went unused past `refresh_expires_at` ·
+`AUTH_003` the session has ended or the token is not valid. Either way the
+client signs in again.
 
 ### POST /auth/logout
 
@@ -119,12 +188,18 @@ registered.
 { "device_id": "uuid" }
 ```
 
-Invalidates the caller's token. Returns `200`. The body is optional; a
+Ends the caller's session; an expired access token still ends it. Returns `200`
+whether or not there was a session. The body is optional; a
 `device_id` names the phone signing out, and if the caller owns that device its
 push token is cleared, so it stops receiving the account's alerts (REL-015).
 The row, its install id and its network stay: signing in again re-registers
 the phone's new token into the same row. The app also deletes the FCM token
 itself, which covers a session the server had already ended.
+
+### POST /auth/logout-all
+
+Ends every session of the caller's account, this one included, and closes their
+status sockets. Requires a valid access token.
 
 ### PUT /auth/change-password
 
@@ -133,7 +208,8 @@ itself, which covers a session the server had already ended.
 ```
 
 Requires the current password as well as the new one: without it a stolen but
-still-valid token would be enough to lock the real owner out.
+still-valid token would be enough to lock the real owner out. Every other
+session of the account ends; the caller's stays signed in.
 
 Errors: `AUTH_001` current password wrong · `VAL_004` new password too weak.
 
@@ -144,9 +220,11 @@ Errors: `AUTH_001` current password wrong · `VAL_004` new password too weak.
 ```
 
 Always returns `200` with the same message, registered or not — otherwise this
-becomes the account enumerator `/auth/login` deliberately is not. The token is
-single-use, expires in an hour, and is stored only as a SHA-256 hash. With no
-SMTP configured the link is logged instead of emailed.
+becomes the account enumerator `/auth/login` deliberately is not. The email is
+sent after the response, so the response time does not show whether an account
+exists (SEC-007). The token is single-use, expires in an hour, and is stored
+only as a SHA-256 hash. With no SMTP configured nothing is sent, and the link is
+never logged.
 
 ### POST /auth/reset-password
 
@@ -154,7 +232,9 @@ SMTP configured the link is logged instead of emailed.
 { "token": "…", "new_password": "at-least-8-chars" }
 ```
 
-Errors: `AUTH_003` token unknown, already used, or expired.
+Ends every session of the account. Errors: `AUTH_003` on the `token` field —
+token unknown, already used, or expired. Because it names a field, it does not
+end the session of whoever opens the link.
 
 ### GET /auth/preferences · PUT /auth/preferences
 
@@ -458,7 +538,7 @@ to send (403).
 
 `ALERT_005` is what a guest gets for presenting its `device_token` here. That is
 a valid credential which simply may not do this, so it is reported as its own
-code rather than as `AUTH_003` — an `AUTH_*` code tells the client to clear the
+code rather than as `AUTH_003` — `AUTH_002`/`AUTH_003` tell the client to end the
 session and show the login screen, which is the wrong response to "you are a
 guest".
 
@@ -573,10 +653,16 @@ that network (404; an admin cannot leave their own network).
 ws://localhost:8000/ws/status        (wss:// in production)
 ```
 
-Send the JWT as the first frame after connecting — the handshake cannot carry an
-`Authorization` header. An unauthenticated socket, or one whose account no
-longer exists, is closed with code 1008. Deleting an account closes its open
-sockets.
+Send the access token as the first frame, within 5 seconds of connecting — the
+handshake cannot carry an `Authorization` header. A socket that sends none in
+time, or one whose session has ended, is closed with code 1008; at most 100
+sockets may be waiting for their token at once, and past that a handshake is
+refused (SEC-015). Fetch a fresh access token before each (re)connect.
+
+A socket belongs to the session that opened it. It is closed with 1008 when that
+session ends through the API (sign-out, sign-out everywhere, password change or
+reset, account deletion), and a periodic check every 30 seconds closes any
+whose session has ended otherwise or expired.
 
 Every frame has the same shape:
 
@@ -605,10 +691,10 @@ user.
 
 | Code | Meaning | Client action |
 |---|---|---|
-| `AUTH_001` | Invalid credentials | Show message |
-| `AUTH_002` | Token expired | Clear session, go to login |
-| `AUTH_003` | Token invalid | Clear session, go to login |
-| `AUTH_004` | Unauthorized | Clear session, go to login |
+| `AUTH_001` | Invalid credentials | Show message (on the field when one is named) |
+| `AUTH_002` | Access token or session expired | Refresh once and replay; if the refresh is refused, clear session, go to login |
+| `AUTH_003` | Token invalid, or its session ended | Clear session, go to login — unless the error names a `field` (a stale reset link) |
+| `AUTH_004` | Unauthorized (a valid session lacks permission) | Banner |
 | `DEVICE_001` | Device not found | Banner |
 | `DEVICE_002` | Device offline | Banner |
 | `DEVICE_003` | Invalid device type | Banner |
@@ -629,6 +715,9 @@ user.
 | `VAL_002` | Invalid field format | Highlight field |
 | `VAL_003` | Invalid email format | Highlight field |
 | `VAL_004` | Password too weak | Highlight field |
+| `VAL_005` | Current terms not accepted | Highlight the terms checkbox |
+| `VAL_006` | Email already registered | Highlight field |
+| `RATE_001` | Too many attempts; see `Retry-After` | Banner |
 | `DB_001` | Database error | Banner |
 | `PUSH_001` | Push service unavailable | Banner |
 | `SYS_001` | Internal error | Banner |

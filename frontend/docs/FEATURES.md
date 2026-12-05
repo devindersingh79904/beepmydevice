@@ -38,8 +38,8 @@ One axios instance, two interceptors, envelope unwrapping.
 
 Watch for: this is the slice that makes every later one correct. The request
 interceptor attaches the Bearer token and `X-Correlation-ID`; the response
-interceptor unwraps `data.content` and, on any `AUTH_*` code, clears the token
-and signals a logout. Generate the correlation ID once per session, not per
+interceptor unwraps `data.content`, refreshes once on `AUTH_002`, and on a
+refused refresh or `AUTH_003` clears the tokens and signals a logout (D4). Generate the correlation ID once per session, not per
 request — the whole point is tracing a session.
 
 **Tests:** the `api client` block in `__tests__/services.test.ts`.
