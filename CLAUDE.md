@@ -10,10 +10,21 @@ it is signed in to. Apple Find My and Google Find My Device group devices by
 product differentiator and the security model.
 
 **Phase 1 is all but complete.** The backend serves nineteen HTTP endpoints plus
-the status WebSocket; the frontend has every screen from the design canvas
-wired to real services, contexts and hooks, with both native projects generated
-and configured. Backend: 146 tests, `mypy` clean, `pylint` 10.00. Frontend: 201
-tests, coverage thresholds met, `tsc` and `eslint` clean. Web: 41 tests.
+`GET /health` and the status WebSocket; the frontend has every screen from the
+design canvas wired to real services, contexts and hooks, with both native
+projects generated and configured.
+
+Last run on 2026-12-05 (Windows, Python 3.12, Node, PostgreSQL 17), all green:
+
+| Suite | Result |
+|---|---|
+| Backend | 146 passed · `mypy` clean (39 files) · `pylint` 10.00 · `black --check` clean · `alembic upgrade head` / `downgrade base` / `check` clean |
+| Frontend | 201 passed (11 suites) · coverage 82.6% statements, thresholds met · `tsc` clean · `eslint` 0 errors, 20 `max-lines-per-function` warnings |
+| Web | 41 passed (3 files) · `tsc` clean · `eslint --max-warnings 0` clean · `npm run build` clean |
+
+[`docs/FEATURES.md`](docs/FEATURES.md) lists every feature as done / partial /
+missing with evidence; [`docs/AUDIT.md`](docs/AUDIT.md) is the single register
+of findings.
 
 Two things remain, both tracked in [`PENDING.md`](PENDING.md): **iOS**, which
 cannot be built from Windows and has no APNs key yet; and
@@ -28,11 +39,63 @@ is not the same claim.
 Docstrings are still the specification — where one describes behaviour, the
 code is expected to match it, and a change to either should change both.
 
+## Stack
+
+| Deployable | Stack | Tests |
+|---|---|---|
+| `backend/` | Python 3.11/3.12, FastAPI, SQLAlchemy 2.0 (sync, behind `run_blocking`), Alembic, PostgreSQL 17, python-jose JWT, bcrypt, firebase-admin (FCM), httpx (APNs) | pytest against real PostgreSQL; `pyproject.toml` holds black/mypy/pylint/pytest/coverage config (`fail_under = 70`) |
+| `frontend/` | React Native 0.73.2, TypeScript strict, React Navigation 6, axios, `@react-native-firebase/messaging`, react-native-sound, react-native-zeroconf; react-native-web + Vite for the review-only browser build | Jest (`jest.setup.js`, tests in `frontend/__tests__/`) |
+| `web/` | React 18, Vite 5, react-router-dom 6, axios; nginx in its Docker image | Vitest + Testing Library (jsdom) |
+
+## Folder map
+
+```
+backend/
+  src/main.py            app, CORS, logging middleware, validation→envelope mapping, /health
+  src/config.py          pydantic settings from backend/.env (SECRET_KEY guard)
+  src/routes/            auth.py, devices.py, alerts.py, websocket.py   (HTTP only)
+  src/services/          auth, device, alert, discovery, notification (FCM/APNs), websocket_manager
+  src/models/            user, wifi_network, wifi_alias, device, discovered_device, alert_log
+  src/schemas/           pydantic request/response models
+  src/middleware/        auth_middleware.py (user/device/guest tokens), logging_middleware.py
+  src/utils/             constants (+ ErrorCode), responses, concurrency, validators, logger, email
+  migrations/versions/   six Alembic revisions, head e7a3f1c9d240
+  tests/                 conftest.py + test_auth/account/devices/alerts/discovery
+  docker/                docker-compose.yml (db + api + web), entrypoint.sh
+  Dockerfile, scripts/   image; init_db.py, seed_data.py
+frontend/
+  src/screens/{AuthStack,AppStack}/   10 screens; navigation/ Root/Auth/App navigators
+  src/hooks/ context/ services/       layers below screens; services/discovery.ts is the WiFi scan
+  src/utils/api-client.ts             the one axios instance; utils/constants.ts holds API_ROUTES
+  src/styles/colors.ts                palette mirrored by web/src/styles/tokens.css
+  __tests__/                          Jest suites
+  android/ ios/                       generated RN 0.73 native projects (only Android has run)
+  web/                                Vite config + shims for the review-only browser build
+  docs/design/                        the design canvas (authority for every screen)
+web/
+  src/pages/ contexts/ hooks/ services/ components/ utils/ styles/
+  templates/default.conf.template     nginx: serves dist/, proxies /api/v1/ and /ws/ to the API
+docs/                    working docs (index: docs/README.md) plus original planning specs
+design/                  design-decision notes
+.github/workflows.disabled/   backend-tests, frontend-tests, deploy -- staged, not run
+.claude/skills/          beepmydevice-backend / -frontend skills
+```
+
+The backend has **no `/api/v1` prefix** — routes are `/auth/...`, `/devices/...`,
+`/alerts/...`, `/ws/status`. The dashboard calls `/api/v1/...` and its proxy
+strips the prefix (`web/vite.config.ts`, `web/templates/default.conf.template`).
+
 ## Commands
 
 ```bash
-# Backend (from backend/)
-uvicorn src.main:app --reload          # dev server, Swagger at /docs
+# Backend (from backend/) -- first time:
+py -3.12 -m venv .venv && .venv/Scripts/activate   # 3.11 also fine; NOT 3.13+
+pip install -r requirements.txt
+cp .env.example .env                    # then set a real SECRET_KEY and DATABASE_URL
+docker compose -f docker/docker-compose.yml up -d db
+python -m alembic upgrade head
+
+uvicorn src.main:app --reload --workers 1   # dev server, Swagger at /docs, /health
 pytest                                  # all tests
 pytest tests/test_alerts.py::TestAlertAuthorization::test_name   # one test
 pytest --cov=src --cov-report=term-missing
@@ -42,15 +105,18 @@ cd docker && docker compose up --build  # API + PostgreSQL together
 
 # Frontend (from frontend/)
 npm start                               # Metro bundler
-npm run ios | npm run android
-npm run web                             # the app itself on web, port 19006
-npm test
+npm run ios | npm run android          # android needs JDK 17 (see PENDING.md); ios needs a Mac
+npm run build:android                   # gradlew assembleRelease
+npm run web                             # the app itself on web via Vite, port 19006
+npm test                                # jest
+npm run test:coverage                   # jest --coverage, enforces thresholds
 npm test -- hooks.test.ts               # one file
 npm test -- -t "auto-clears errors"     # one test
-npm run typecheck && npm run lint
+npm run typecheck && npm run lint       # lint is eslint src/; warnings do not fail it
+# npm run windows / npm run macos exist but cannot succeed: there is no native project.
 
 # Web dashboard (from web/)
-npm run dev                             # port 3000, proxies /api and /ws to :8000
+npm run dev                             # port 3000, proxies /api/v1 and /ws to :8000
 npm test && npm run typecheck && npm run lint
 npm run build                           # typechecks, then bundles
 docker build -t beepmydevice-web .      # its own Dockerfile; nginx serves dist/
@@ -60,10 +126,28 @@ The backend refuses to start while `SECRET_KEY` is still the `.env.example`
 placeholder — that is a deliberate guard, not a bug.
 
 Use **Python 3.11 or 3.12**; several pins have no wheels for 3.13+. The test
-suite needs PostgreSQL: `docker compose -f docker/docker-compose.yml up -d db`.
-Run the API with `--workers 1` (see the WebSocket note below).
+suite needs PostgreSQL: `docker compose -f docker/docker-compose.yml up -d db`
+(from `backend/`). Run the API with `--workers 1` (see the WebSocket note below).
 
-**CI is deliberately off.** All three workflows are staged in
+Things about the test setup that are easy to miss:
+
+- The suite builds its schema with `Base.metadata.create_all`
+  (`tests/conftest.py`), not Alembic, in a database named `<dev db>_test` that
+  it creates itself. Migrations are only exercised by running `alembic`.
+- **If PostgreSQL is unreachable the whole suite is skipped, not failed**
+  (`conftest.py`, `pytest.skip(..., allow_module_level=True)`). "No failures"
+  is not "passed" — check the count says 146 passed.
+- `TEST_DATABASE_URL` overrides the derived test URL. Use it when port 5432 is
+  taken by another project's PostgreSQL, e.g. run a throwaway
+  `postgres:17-alpine` on 5433 and point `TEST_DATABASE_URL` (and
+  `DATABASE_URL`, for alembic) at `127.0.0.1:5433`.
+- `npm ci` in `frontend/` and `web/` warns that esbuild's postinstall script
+  was not approved (`allow-scripts`); tests and `vite build` still work.
+- Every expected 4xx is logged at ERROR with a traceback by the session
+  dependency (`src/database.py`), so a red log line is not by itself a fault.
+
+**CI is deliberately off.** All three workflows (`backend-tests.yml`,
+`frontend-tests.yml`, `deploy.yml` — there is no workflow for `web/`) are staged in
 `.github/workflows.disabled/`, which GitHub ignores. They are kept current --
 `backend-tests.yml` has its PostgreSQL service and an `alembic upgrade head`
 step -- but they do not run. **Do not move them into `.github/workflows/`
@@ -210,7 +294,10 @@ either alone.
 
 ## Documentation
 
-`docs/README.md` is the index. `docs/ARCHITECTURE.md` covers design,
+`docs/README.md` is the index. `docs/FEATURES.md` is the feature inventory with
+status and evidence; `docs/AUDIT.md` is the single register of findings (IDs
+`BE-`/`FE-`/`DB-`/`SEC-`/`TEST-`/`EMU-`/`DOC-`), updated in place rather than
+restated elsewhere. `docs/ARCHITECTURE.md` covers design,
 `docs/API.md` the endpoints and error table, `docs/CODING_STANDARDS.md` the
 cross-cutting contract. Per-side rules live in `backend/docs/CODING_STYLE.md`
 and `frontend/docs/CODING_STYLE.md`, wired into skills in `.claude/skills/`.
