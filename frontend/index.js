@@ -1,9 +1,10 @@
 /**
  * React Native entry point.
  *
- * Registers the root component. All application code lives under src/ and is
- * TypeScript; this file stays JavaScript because the native runtime resolves
- * it before the TypeScript transform is available.
+ * Registers the background message handler, then the root component. All
+ * application code lives under src/ and is TypeScript; this file stays
+ * JavaScript because the native runtime resolves it before the TypeScript
+ * transform is available.
  */
 // Must be the first import: it installs global.crypto.getRandomValues, which
 // Hermes does not provide. `uuid` calls it the moment logger.ts asks for a
@@ -16,5 +17,12 @@ import {AppRegistry} from 'react-native';
 
 import App from './src/App';
 import {name as appName} from './app.json';
+import {registerBackgroundHandler} from './src/services/notification';
+
+// Before anything registers, as React Native Firebase requires: a killed app
+// is started headless for an alert, renders nothing, and only this file runs.
+// Inside a component the handler would not exist yet and the alert would not
+// ring (REL-017).
+registerBackgroundHandler();
 
 AppRegistry.registerComponent(appName, () => App);

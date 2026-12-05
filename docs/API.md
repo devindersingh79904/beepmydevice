@@ -115,7 +115,16 @@ registered.
 
 ### POST /auth/logout
 
-Invalidates the caller's token. Returns `200`.
+```json
+{ "device_id": "uuid" }
+```
+
+Invalidates the caller's token. Returns `200`. The body is optional; a
+`device_id` names the phone signing out, and if the caller owns that device its
+push token is cleared, so it stops receiving the account's alerts (REL-015).
+The row, its install id and its network stay: signing in again re-registers
+the phone's new token into the same row. The app also deletes the FCM token
+itself, which covers a session the server had already ended.
 
 ### PUT /auth/change-password
 
@@ -166,18 +175,21 @@ another device.
 device whose owner has switched it off. Guest devices have no owner and so are
 unaffected by anyone's preferences.
 
-`alert_on_silent` decides whether an alert stays audible on a phone whose
-ringer is silenced. It is read at push time to choose an Android notification
-channel (`ANDROID_CHANNEL_ALERT` vs `ANDROID_CHANNEL_ALERT_SILENT_OVERRIDE`)
-and, on iOS, whether to send a critical alert. The choice has to be made here
-because the receiving app is usually not running when the alert lands — the
-system draws the notification, and only the channel says how loud. A channel's
-audio behaviour is frozen when Android creates it, which is why this is two
-channels rather than one with a flag, and why their ids are versioned.
-
-`sound_enabled` and `vibration_enabled` reach only the foreground path, where
-the app rings for itself. They cannot mute a notification channel: past the
-first install that is the user's decision to make in Android's own settings.
+`alert_on_silent`, `sound_enabled` and `vibration_enabled` travel in every
+alert push. The Android push is data-only (`type`, `title`, `body`, `sound`,
+`vibration`, `alert_on_silent`, all strings; priority high, TTL 300 s), so the
+system never draws it: the app posts the ringing notification itself in every
+app state -- from `onMessage` in the foreground, and from the background
+handler registered in `index.js` when the app is in the background or was
+killed. The app picks a notification channel from the three flags
+(`AlertChannels.kt`): sound off is the silent channel, `alert_on_silent` the
+alarm stream (which the ringer switch does not mute), otherwise the
+notification stream; vibration off has its own variant. A channel's audio is
+frozen when Android creates it, which is why there is one per combination,
+created on first use, and why their ids are versioned (`beepmydevice.alert.v2.*`).
+The notification repeats (`FLAG_INSISTENT`) until Stop, a tap, opening the app
+or two minutes (`ALERT_RING_TIMEOUT_MS`). On iOS `alert_on_silent` decides
+whether to send a critical alert.
 
 ---
 
@@ -246,9 +258,36 @@ two accounts on the same router have two separate networks.
 - `status` is `ONLINE` when `wifi_mac` is one of the network's BSSIDs, else
   `UNKNOWN` (e.g. an invite redeemed away from home).
 
-An owned device's row is matched on `install_id` among the user's own devices,
-else on a non-empty push token. Two simultaneous first registrations on one
-BSSID end in one network, not an error.
+**One install is one row** (B2). `install_id` and `push_token` are each
+unique in the database (NULLs allowed; an empty or blank value is stored as
+NULL), so whatever the phone does — sign out and in, another account signing in
+on it, guest to owned and back, a token rotation, a relaunch, a retried or
+concurrent request — it has exactly one row. The row a request finds is the
+guest's own (by its `device_token`), else the one with this `install_id`,
+else (a client that sends none) the one with this push token, whoever it
+belongs to:
+
+- When the caller is the party that row belongs to (the same account, or a
+  guest presenting that row's `device_token`), it is updated in place and
+  keeps its `device_id`.
+- Otherwise it is **replaced**: the old row is deleted and a new one, with a
+  new `device_id`, is written for the caller. That covers another account
+  signing in on the phone, an account signing in on a guest phone, and a guest
+  with an invite on a phone that had an owned row. Old device tokens, and the
+  old row's alert history, do not carry over; an `install_id` alone never
+  captures anyone else's row. A tokenless request with no invite is still
+  `INVITE_002` and changes nothing, so signing out never creates a guest row.
+- Any other row holding the same `install_id` or push token is deleted.
+- When an install registers for the first time, the same account's rows with
+  the same `device_name` and `device_type` that have not heartbeated within
+  the offline window are deleted as the same phone under an older install id
+  (an iOS reinstall, an Android factory reset, a build signed with another
+  key). A matching phone that is still heartbeating is kept.
+
+Registrations of one install or push token are serialised on a transaction
+advisory lock, so two at once read the same row rather than both inserting.
+Two simultaneous first registrations on one BSSID end in one network, not an
+error.
 
 Errors: `VAL_002` malformed or placeholder `wifi_mac` (`02:00:00:00:00:00` is
 what Android reports without location access) · `DEVICE_003` unsupported
@@ -259,20 +298,30 @@ or used (both 403, `field: "invite_code"`).
 
 ### GET /devices/list
 
-Query: `page`, `limit`, `sort`. Returns **every device on the network the
-caller administers**, guests included, each flagged with `is_guest`. For a user
-with several networks that is the oldest one they administer, fixed regardless
-of heartbeats; the whole-network alert and `GET /devices/discovered` resolve the same network. A
-user who administers none gets an empty list. Scoped by network
-rather than by owner — guest devices are precisely the ones an admin may need
-to find. Push tokens are never included.
+Query: `page`, `limit`. Returns **the devices that belong to the caller's
+network now**, guests included, each flagged with `is_guest` (decisions D2 and
+D12). The caller's network is the one they administer (for a user with several,
+the oldest, fixed regardless of heartbeats), else the one they were most
+recently invited into; the whole-network alert resolves the same network, and
+for an admin so does `GET /devices/discovered`. A user who neither administers
+nor belongs to a network gets an empty list. Scoped by network rather than by
+owner — guest devices are precisely the ones an admin may need to find. Push
+tokens are never included.
+
+A device that has left the network (`UNKNOWN`) is not listed, and comes back
+once it heartbeats or registers from one of the network's BSSIDs. `OFFLINE`
+devices are listed: a push still reaches them. `total_count` counts the same
+set. Ordered by `device_name`, then `device_id` — a key no heartbeat changes,
+so paging never repeats or skips a device; group by status on the client.
 
 Requires a user token. A guest holds only a device token and can never
 enumerate the network it joined.
 
 ### GET /devices/{device_id}
 
-Returns one device. Errors: `DEVICE_001` not found · `AUTH_004` not the owner.
+Returns one device to anyone who administers or belongs to its network (D12),
+including an `UNKNOWN` one. Errors: `DEVICE_001` not found · `AUTH_004` the
+caller does not belong to its network.
 
 ### PUT /devices/{device_id}/heartbeat
 
@@ -295,8 +344,9 @@ credential belongs to a different device.
 
 ### DELETE /devices/{device_id}
 
-Unregisters a device and clears its push token. The network admin may remove
-any device on their network, guests included. Removing an invited member's
+Unregisters a device and clears its push token. Only the network admin may
+remove a device (members may not, D12), and may remove any device on their
+network, guests included. Removing an invited member's
 device also revokes that member's membership (and removes their other devices
 on the network). Either way the device cannot rejoin without a new invite.
 
@@ -386,17 +436,20 @@ Returns `200`:
 
 Status is reported per device, so one failed push does not fail the others.
 
-An empty `device_ids` targets every device on the network, **guests included**.
+An empty `device_ids` targets every device `GET /devices/list` shows the
+caller, **guests included**.
 
 Authorization runs three checks before anything is sent — all targets share one
-network, the sender is that network's admin, and no target has left that
-network. Any failure aborts the whole request; there is no partial delivery.
+network, the sender is that network's admin **or a member of it** (decision
+D12), and no target has left that network. Any failure aborts the whole
+request; there is no partial delivery.
 
 Note that targets need not be *owned* by the sender: guest devices belong to no
 account at all, and alerting them is the point of guest access. Shared network
-membership is the boundary, not ownership. Ownership is still required of the
-**sender**, which is what makes guest sending impossible rather than merely
-hidden — a guest holds only a device token and cannot authenticate here.
+membership is the boundary, not ownership — and since only an invite makes a
+member (D1), membership is admitted by the admin. An account is still required
+of the **sender**, which is what makes guest sending impossible rather than
+merely hidden — a guest holds only a device token and cannot authenticate here.
 
 Errors: `ALERT_001` targets on different networks (400) · `ALERT_002` no
 targets available (400) · `ALERT_003` permission denied (403) · `ALERT_004`
@@ -426,8 +479,8 @@ Query: `page`, `limit`. Returns the caller's alert history, newest first.
 ### GET /alerts/logs/device/{device_id}
 
 Query: `page`, `limit`. Returns the alerts that targeted one device, newest
-first. Scoped by network administration rather than ownership, so an admin can
-read a guest device's history — a guest has no owner — and to the device's
+first. Scoped by network membership (D12) rather than ownership, so anyone in
+the network can read a guest device's history — a guest has no owner — and to the device's
 current network, so alerts sent on a network it has since left are not shown.
 
 Errors: `DEVICE_001` not found · `AUTH_004` device on another network.
@@ -521,13 +574,26 @@ ws://localhost:8000/ws/status        (wss:// in production)
 ```
 
 Send the JWT as the first frame after connecting — the handshake cannot carry an
-`Authorization` header. An unauthenticated socket is closed immediately.
+`Authorization` header. An unauthenticated socket, or one whose account no
+longer exists, is closed with code 1008. Deleting an account closes its open
+sockets.
 
-Frames pushed to the client:
+Every frame has the same shape:
 
 ```json
-{ "device_id": "uuid", "status": "ONLINE", "battery": 85, "timestamp": "2026-08-30T14:30:45.123Z" }
+{ "type": "device_status", "device_id": "uuid", "status": "ONLINE", "battery": 85, "timestamp": "2026-08-30T14:30:45.123Z" }
 ```
+
+| `type` | Sent when | Client action |
+|---|---|---|
+| `subscribed` | The token was accepted | Refetch the list (it may have changed since the last fetch) |
+| `device_status` | A heartbeat, or the server's offline sweep noticing a device went quiet | Patch that device; refetch if it is not listed or is `UNKNOWN` |
+| `device_added` | A registration, or a member joining with their phones | Refetch the list |
+| `device_removed` | A removal, a member removed or leaving, a phone moving to another network or replaced by a new registration | Refetch the list |
+
+`status` is the effective status; `null` fields mean "unchanged" (and
+`device_id` is `null` when a frame is about no single device). Frames go to the
+network's admin and every member (D12), resolved when the frame is sent.
 
 The socket drops routinely when a phone sleeps or changes network. Reconnect
 with exponential backoff; this is normal operation, not an error to show the

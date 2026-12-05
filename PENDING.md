@@ -245,7 +245,7 @@ per-device history).
 The rules that carry the security model:
 
 - **The WiFi MAC is the boundary.** Alerts run three checks in order — one
-  network, sender is that network's admin, targets reachable — and any failure
+  network, sender is that network's admin or a member (D12), targets reachable — and any failure
   aborts the whole request. Targets need *not* be owned by the sender; guests
   have no owner, and alerting them is the point.
 - **A guest holds a device-scoped token** that authorises only its own

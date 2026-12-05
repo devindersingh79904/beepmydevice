@@ -1,5 +1,7 @@
 /** Domain objects as the API returns them, with the backend's field names. Mirrors `backend/src/schemas/`. */
 
+import type {WS_EVENTS} from '@/utils/constants';
+
 /** Matches `DeviceType` in the backend. */
 export type DeviceType = 'ios' | 'android' | 'windows' | 'macos';
 
@@ -49,6 +51,14 @@ export interface AuthToken {
   token: string;
   token_type: string;
   expires_at: string;
+  /** The Terms version this user last accepted; null if never. */
+  terms_version: string | null;
+}
+
+/** POST /auth/terms. */
+export interface TermsAcceptance {
+  terms_version: string;
+  terms_accepted_at: string;
 }
 
 /** Notification settings. Omitted fields keep their stored value. */
@@ -61,8 +71,12 @@ export interface NotificationPreferences {
 }
 
 /** A frame from the status WebSocket, applied in memory rather than refetching. */
+export type WsEventType = (typeof WS_EVENTS)[keyof typeof WS_EVENTS];
+
+/** One /ws/status frame. `device_id` is null when the frame is about no one device. */
 export interface DeviceStatusFrame {
-  device_id: string;
+  type: WsEventType;
+  device_id: string | null;
   /** Null means "unchanged", not "cleared". */
   status: DeviceStatus | null;
   /** Named `battery` on this frame, not `battery_level`. Null means "unchanged". */
@@ -75,6 +89,11 @@ export interface Session {
   user_id: string;
   email: string;
   expires_at: string;
+  /**
+   * The Terms version accepted. Missing from sessions stored before it
+   * existed, which the gate treats like a stale version.
+   */
+  terms_version?: string | null;
 }
 
 /**

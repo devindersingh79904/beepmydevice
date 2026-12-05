@@ -3,24 +3,19 @@
 import React, {useState} from 'react';
 import {useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
-import {
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import {Pressable, StyleSheet, Text, View} from 'react-native';
 
 import {
   Button,
-  Checkbox,
   ErrorAlert,
+  FormScrollView,
   Screen,
+  TermsConsent,
   TextField,
 } from '@components/index';
 import type {FieldHintTone} from '@components/TextField';
+import {TERMS_VERSION} from '@/constants/legal';
+import {REGISTER_STRINGS as T} from '@/constants/strings';
 import {useAuth} from '@hooks/useAuth';
 import {useErrors} from '@hooks/useErrors';
 import type {AuthStackParamList} from '@/navigation/AuthNavigator';
@@ -32,7 +27,6 @@ import {
 } from '@utils/constants';
 
 const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
-const STRENGTH_LABELS = ['', 'Weak', 'Medium', 'Strong'] as const;
 const BAR_INDEXES = Array.from(
   {length: PASSWORD_STRENGTH_LEVELS},
   (_unused, index) => index,
@@ -65,7 +59,7 @@ function StrengthMeter({score}: {score: number}): React.JSX.Element {
           />
         ))}
       </View>
-      <Text style={styles.strengthLabel}>{STRENGTH_LABELS[score]}</Text>
+      <Text style={styles.strengthLabel}>{T.STRENGTH_LABELS[score]}</Text>
     </View>
   );
 }
@@ -92,8 +86,8 @@ export function RegisterScreen(): React.JSX.Element {
     email.length === 0
       ? undefined
       : emailValid
-        ? '✓ Looks good'
-        : 'Keep typing…';
+        ? T.EMAIL_VALID
+        : T.EMAIL_TYPING;
   const emailHintTone: FieldHintTone = emailValid ? 'positive' : 'neutral';
 
   const onSubmit = async (): Promise<void> => {
@@ -102,7 +96,11 @@ export function RegisterScreen(): React.JSX.Element {
     }
     setSubmitting(true);
     try {
-      await register({email: email.trim(), password});
+      await register({
+        email: email.trim(),
+        password,
+        terms_version: TERMS_VERSION,
+      });
     } finally {
       setSubmitting(false);
     }
@@ -111,101 +109,91 @@ export function RegisterScreen(): React.JSX.Element {
   return (
     <Screen>
       <ErrorAlert errors={errors} onDismiss={clearErrors} />
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView
-          contentContainerStyle={styles.content}
-          keyboardShouldPersistTaps="handled">
-          <Text style={styles.title}>Create account</Text>
-          <Text style={styles.subtitle}>One account, all your devices</Text>
+      <FormScrollView contentContainerStyle={styles.content}>
+        <Text style={styles.title}>{T.TITLE}</Text>
+        <Text style={styles.subtitle}>{T.SUBTITLE}</Text>
 
-          <View style={styles.field}>
-            <TextField
-              label="Email"
-              testID="register-email"
-              value={email}
-              onChangeText={setEmail}
-              placeholder="you@example.com"
-              keyboardType="email-address"
-              error={fieldErrors.email}
-              hint={emailHint}
-              hintTone={emailHintTone}
-            />
-          </View>
-
-          <View style={styles.field}>
-            <TextField
-              label="Password"
-              testID="register-password"
-              value={password}
-              onChangeText={setPassword}
-              placeholder={`${MIN_PASSWORD_LENGTH}+ characters`}
-              secure
-              error={fieldErrors.password}
-            />
-            {password.length > 0 ? <StrengthMeter score={score} /> : null}
-          </View>
-
-          <View style={styles.fieldWide}>
-            <TextField
-              label="Confirm password"
-              testID="register-confirmation"
-              value={confirmation}
-              onChangeText={setConfirmation}
-              placeholder="Repeat password"
-              secure
-              hint={
-                confirmation.length === 0
-                  ? undefined
-                  : matches
-                    ? '✓ Passwords match'
-                    : "✗ Passwords don't match"
-              }
-              hintTone={matches ? 'positive' : 'error'}
-            />
-          </View>
-
-          <View style={styles.consent}>
-            <Checkbox
-              checked={hasAgreed}
-              onChange={setAgreed}
-              accessibilityLabel="I agree to the Privacy policy"
-            />
-            <Text style={styles.consentText}>
-              I agree to the{' '}
-              <Text
-                accessibilityRole="link"
-                style={styles.consentLink}
-                onPress={() => navigation.navigate('PrivacyPolicy')}>
-                Privacy policy
-              </Text>
-            </Text>
-          </View>
-
-          <Button
-            label="Create account"
-            onPress={onSubmit}
-            disabled={!canSubmit}
-            isLoading={isSubmitting}
+        <View style={styles.field}>
+          <TextField
+            label={T.EMAIL_LABEL}
+            testID="register-email"
+            value={email}
+            onChangeText={setEmail}
+            placeholder={T.EMAIL_PLACEHOLDER}
+            keyboardType="email-address"
+            error={fieldErrors.email}
+            hint={emailHint}
+            hintTone={emailHintTone}
           />
+        </View>
 
-          <View style={styles.footer}>
-            <Text style={styles.footerText}>Already have an account? </Text>
-            <Pressable
-              accessibilityRole="link"
-              onPress={() => navigation.popTo('Login')}>
-              <Text style={styles.link}>Sign in</Text>
-            </Pressable>
-          </View>
-        </ScrollView>
-      </KeyboardAvoidingView>
+        <View style={styles.field}>
+          <TextField
+            label={T.PASSWORD_LABEL}
+            testID="register-password"
+            value={password}
+            onChangeText={setPassword}
+            placeholder={T.passwordPlaceholder(MIN_PASSWORD_LENGTH)}
+            secure
+            error={fieldErrors.password}
+          />
+          {password.length > 0 ? <StrengthMeter score={score} /> : null}
+        </View>
+
+        <View style={styles.fieldWide}>
+          <TextField
+            label={T.CONFIRM_LABEL}
+            testID="register-confirmation"
+            value={confirmation}
+            onChangeText={setConfirmation}
+            placeholder={T.CONFIRM_PLACEHOLDER}
+            secure
+            hint={
+              confirmation.length === 0
+                ? undefined
+                : matches
+                  ? T.PASSWORDS_MATCH
+                  : T.PASSWORDS_DIFFER
+            }
+            hintTone={matches ? 'positive' : 'error'}
+          />
+        </View>
+
+        <View style={styles.consent}>
+          <TermsConsent
+            checked={hasAgreed}
+            onChange={setAgreed}
+            onOpenTerms={() =>
+              navigation.navigate('Legal', {document: 'terms'})
+            }
+            onOpenPrivacy={() =>
+              navigation.navigate('Legal', {document: 'privacy'})
+            }
+            error={fieldErrors.terms_version}
+          />
+        </View>
+
+        <Button
+          label={T.SUBMIT}
+          onPress={onSubmit}
+          disabled={!canSubmit}
+          isLoading={isSubmitting}
+        />
+
+        <View style={styles.footer}>
+          <Text style={styles.footerText}>{T.HAVE_ACCOUNT}</Text>
+          <Pressable
+            accessibilityRole="link"
+            onPress={() => navigation.popTo('Login')}>
+            <Text style={styles.link}>{T.SIGN_IN}</Text>
+          </Pressable>
+        </View>
+      </FormScrollView>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  flex: {flex: 1},
   content: {
     flexGrow: 1,
     paddingHorizontal: spacing.s20,
@@ -235,18 +223,7 @@ const styles = StyleSheet.create({
   barOn: {backgroundColor: colors.primary},
   barOff: {backgroundColor: colors.neutral300},
   strengthLabel: {...typography.captionStrong, color: colors.textTertiary},
-  consent: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: spacing.s12,
-    marginBottom: spacing.s20,
-  },
-  consentText: {...typography.body, color: colors.textPrimary, flex: 1},
-  consentLink: {
-    ...typography.body,
-    color: colors.primaryDarker,
-    textDecorationLine: 'underline',
-  },
+  consent: {marginBottom: spacing.s20},
   footer: {
     flexDirection: 'row',
     justifyContent: 'center',

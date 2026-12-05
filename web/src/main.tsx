@@ -10,6 +10,7 @@ import '@/styles/layout.css';
 import {reportFirebaseStatus} from '@/config/firebase';
 import {logEnvironment} from '@/config/env';
 import {App} from '@/App';
+import {ErrorBoundary} from '@/components/ErrorBoundary';
 
 logEnvironment();
 reportFirebaseStatus();
@@ -21,6 +22,8 @@ if (container === null) {
 
 createRoot(container).render(
   <StrictMode>
-    <App />
+    <ErrorBoundary>
+      <App />
+    </ErrorBoundary>
   </StrictMode>,
 );

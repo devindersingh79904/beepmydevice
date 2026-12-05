@@ -1,5 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
+import {coalesce, createMutex} from '../src/utils/serial';
+
 import {colors} from '../src/styles/theme';
 import type {Device} from '../src/types/device';
 import {
@@ -110,7 +112,9 @@ describe('getBatteryColor', () => {
 
   it('calls out a low battery and leaves the rest as plain ink', () => {
     expect(getBatteryColor(BATTERY_LOW_THRESHOLD)).toBe(colors.batteryLow);
-    expect(getBatteryColor(BATTERY_LOW_THRESHOLD + 1)).toBe(colors.batteryNormal);
+    expect(getBatteryColor(BATTERY_LOW_THRESHOLD + 1)).toBe(
+      colors.batteryNormal,
+    );
   });
 });
 
@@ -131,16 +135,33 @@ describe('alert eligibility', () => {
   });
 
   it('an OFFLINE guest is still alertable, for the usual reason', () => {
-    expect(canSendAlertTo(buildDevice({is_guest: true, status: 'OFFLINE'}))).toBe(true);
+    expect(
+      canSendAlertTo(buildDevice({is_guest: true, status: 'OFFLINE'})),
+    ).toBe(true);
   });
 
   it('a guest that moved to another network is not', () => {
-    expect(canSendAlertTo(buildDevice({is_guest: true, status: 'UNKNOWN'}))).toBe(false);
+    expect(
+      canSendAlertTo(buildDevice({is_guest: true, status: 'UNKNOWN'})),
+    ).toBe(false);
   });
 
   it('an owned ONLINE device can be alerted', () => {
     expect(canSendAlertTo(buildDevice({status: 'ONLINE'}))).toBe(true);
   });
+
+  it.each([
+    ['ONLINE', true],
+    ['OFFLINE', true],
+    ['UNKNOWN', false],
+  ] as const)(
+    'decides a %s target by status alone, whoever owns it (D12)',
+    (status, expected) => {
+      for (const is_guest of [true, false]) {
+        expect(canSendAlertTo(buildDevice({is_guest, status}))).toBe(expected);
+      }
+    },
+  );
 });
 
 describe('normalizeMacAddress', () => {
@@ -165,7 +186,9 @@ describe('storage', () => {
   it('round-trips a value', async () => {
     await setItem(STORAGE_KEYS.DEVICE_ID, 'device-1');
 
-    await expect(getItem<string>(STORAGE_KEYS.DEVICE_ID)).resolves.toBe('device-1');
+    await expect(getItem<string>(STORAGE_KEYS.DEVICE_ID)).resolves.toBe(
+      'device-1',
+    );
   });
 
   it('returns null for a missing key', async () => {
@@ -194,6 +217,51 @@ describe('storage', () => {
 
     await expect(getItem(STORAGE_KEYS.AUTH_TOKEN)).resolves.toBeNull();
     // AsyncStorage.clear() would have taken this too.
-    await expect(AsyncStorage.getItem('some-library-key')).resolves.toBe('keep-me');
+    await expect(AsyncStorage.getItem('some-library-key')).resolves.toBe(
+      'keep-me',
+    );
+  });
+});
+
+describe('serial', () => {
+  it('runs tasks one at a time, in order, past a failure', async () => {
+    const mutex = createMutex();
+    const order: string[] = [];
+    const slow = mutex(async () => {
+      await new Promise(resolve => setTimeout(resolve, 5));
+      order.push('first');
+      throw new Error('boom');
+    });
+    const second = mutex(async () => {
+      order.push('second');
+      return 2;
+    });
+
+    await expect(slow).rejects.toThrow('boom');
+    await expect(second).resolves.toBe(2);
+    expect(order).toEqual(['first', 'second']);
+  });
+
+  it('queues one rerun for every call made while a run is out, and drops none', async () => {
+    let runs = 0;
+    let release: () => void = () => undefined;
+    const run = coalesce(async () => {
+      runs += 1;
+      if (runs === 1) {
+        await new Promise<void>(resolve => {
+          release = resolve;
+        });
+      }
+    });
+
+    const first = run();
+    await Promise.resolve();
+    const second = run();
+    const third = run();
+    expect(second).toBe(third);
+    release();
+    await Promise.all([first, second, third]);
+
+    expect(runs).toBe(2);
   });
 });

@@ -18,7 +18,14 @@ import {
   Toast,
   Toggle,
 } from '@components/index';
-import {INVITE_STRINGS, MEMBER_STRINGS} from '@/constants/strings';
+import {
+  ACCOUNT_STRINGS,
+  INVITE_STRINGS,
+  LEGAL_STRINGS,
+  LOGOUT_STRINGS,
+  MEMBER_STRINGS,
+  SETUP_STRINGS,
+} from '@/constants/strings';
 import {useAuth} from '@hooks/useAuth';
 import {useDevices} from '@hooks/useDevices';
 import {useErrors, useReportApiErrors} from '@hooks/useErrors';
@@ -112,7 +119,15 @@ export function SettingsScreen(): React.JSX.Element {
   const claimWifi = useClaimThisWifi(showToast);
 
   const {preferences, setPreference} = usePreferences();
+  const {notificationStatus, fixNotifications} = useRegistration();
   const [isLogoutOpen, setLogoutOpen] = useState(false);
+
+  // The server preference means nothing while the system blocks every alert.
+  const isSystemOff =
+    notificationStatus === 'denied' || notificationStatus === 'blocked';
+  const turnOnInSystem = (): void => {
+    fixNotifications().catch(() => undefined);
+  };
 
   const guests = devices.filter(device => device.is_guest);
   const email = user?.email ?? 'Signed in';
@@ -148,6 +163,12 @@ export function SettingsScreen(): React.JSX.Element {
             label="Change password"
             icon="lock"
             onPress={() => navigation.navigate('Profile')}
+          />
+          <SettingsRow
+            label={ACCOUNT_STRINGS.DELETE_ROW}
+            subLabel={ACCOUNT_STRINGS.DELETE_ROW_SUB}
+            icon="trash-2"
+            onPress={() => navigation.navigate('DeleteAccount')}
           />
 
           <SettingsSectionHeader>DEVICES</SettingsSectionHeader>
@@ -212,13 +233,20 @@ export function SettingsScreen(): React.JSX.Element {
           />
           <SettingsRow
             label="Push notifications"
-            subLabel="Receive alerts when devices are found"
+            subLabel={
+              isSystemOff
+                ? SETUP_STRINGS.SYSTEM_OFF_SUB
+                : 'Receive alerts when devices are found'
+            }
             icon="bell"
+            onPress={isSystemOff ? turnOnInSystem : undefined}
             accessory={
               <Toggle
-                value={preferences.notifications_enabled}
+                value={!isSystemOff && preferences.notifications_enabled}
                 onValueChange={value =>
-                  void setPreference('notifications_enabled', value)
+                  isSystemOff
+                    ? turnOnInSystem()
+                    : void setPreference('notifications_enabled', value)
                 }
                 accessibilityLabel="Push notifications"
               />
@@ -263,15 +291,18 @@ export function SettingsScreen(): React.JSX.Element {
           />
 
           <SettingsSectionHeader>ABOUT</SettingsSectionHeader>
-          <SettingsRow label="Terms of service" onPress={() => undefined} />
           <SettingsRow
-            label="Privacy policy"
-            onPress={() => navigation.navigate('PrivacyPolicy')}
+            label={LEGAL_STRINGS.TERMS_ROW}
+            onPress={() => navigation.navigate('Legal', {document: 'terms'})}
+          />
+          <SettingsRow
+            label={LEGAL_STRINGS.PRIVACY_ROW}
+            onPress={() => navigation.navigate('Legal', {document: 'privacy'})}
           />
 
           <View style={styles.logout}>
             <Button
-              label="Log out"
+              label={LOGOUT_STRINGS.BUTTON}
               variant="outlineAccent"
               alignStart
               onPress={() => setLogoutOpen(true)}
@@ -283,9 +314,9 @@ export function SettingsScreen(): React.JSX.Element {
 
       <ConfirmDialog
         visible={isLogoutOpen}
-        title="Log out?"
-        message="You'll stop receiving device alerts on this phone."
-        confirmLabel="Log out"
+        title={LOGOUT_STRINGS.TITLE}
+        message={LOGOUT_STRINGS.MESSAGE}
+        confirmLabel={LOGOUT_STRINGS.CONFIRM}
         onConfirm={logout}
         onCancel={() => setLogoutOpen(false)}
       />

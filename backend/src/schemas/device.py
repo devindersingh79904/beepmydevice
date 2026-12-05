@@ -12,7 +12,7 @@ from src.utils.constants import (
     DeviceStatus,
     DeviceType,
 )
-from src.utils.validators import MAC_ADDRESS_PATTERN, is_placeholder_mac
+from src.utils.validators import MAC_ADDRESS_PATTERN, blank_to_none, is_placeholder_mac
 
 
 def _validate_mac(value: str) -> str:
@@ -30,7 +30,8 @@ class DeviceRegisterRequest(BaseModel):
     device_name: str = Field(max_length=255)
     device_type: DeviceType
     device_os_version: str | None = Field(default=None, max_length=50)
-    push_token: str = Field(max_length=500)
+    # Empty when push permission was denied; stored as NULL, never '' (DB-003).
+    push_token: str | None = Field(default=None, max_length=500)
     wifi_mac: str
     network_name: str | None = Field(default=None, max_length=255)
     # Stable across reinstalls and token rotations, which the push token is not.
@@ -41,8 +42,12 @@ class DeviceRegisterRequest(BaseModel):
     # on this BSSID and move the device into it. Signed-in users only; a guest's
     # is ignored, since a guest owns nothing.
     new_network: bool = False
+    # Required of a guest, who has no account to have accepted the terms on (D11);
+    # ignored when signed in. Optional here so missing and stale both answer VAL_005.
+    terms_version: str | None = None
 
     _check_mac = field_validator("wifi_mac")(_validate_mac)
+    _blank_ids = field_validator("push_token", "install_id")(blank_to_none)
 
 
 class HeartbeatRequest(BaseModel):

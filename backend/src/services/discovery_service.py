@@ -8,7 +8,8 @@ display-only and never alertable.
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from src.models.discovered_device import DiscoveredDevice
@@ -72,6 +73,9 @@ class DiscoveryService:
     def list_discovered(self, user_id: uuid.UUID, wifi_id: uuid.UUID) -> list[DiscoveredDevice]:
         """Return what has been seen on a network the caller administers, newest first.
 
+        Prunes first, so an observation past DISCOVERY_RETENTION_HOURS is really
+        gone even when the network never scans again.
+
         Raises:
             UnknownScanNetworkError: If the caller does not administer it.
         """
@@ -83,6 +87,7 @@ class DiscoveryService:
         if owns is None:
             raise UnknownScanNetworkError("You do not administer this WiFi network")
 
+        self._drop_stale(wifi_id)
         return list(
             self._db.execute(
                 select(DiscoveredDevice)
@@ -136,30 +141,32 @@ class DiscoveryService:
         )
 
     def _upsert(self, wifi_id: uuid.UUID, observation: DiscoveredDeviceInput) -> None:
-        """Record one observation, refreshing a row that already exists."""
-        existing = self._db.execute(
-            select(DiscoveredDevice).where(
-                DiscoveredDevice.wifi_id == wifi_id,
-                DiscoveredDevice.ip_address == observation.ip_address,
-            )
-        ).scalar_one_or_none()
+        """Record one observation, refreshing a row that already exists.
 
-        if existing is not None:
-            existing.last_seen = datetime.now(timezone.utc)
-            existing.discovered_via = observation.discovered_via.value
-            # A null never overwrites a name or type learned earlier.
-            if observation.device_name is not None:
-                existing.device_name = observation.device_name
-            if observation.device_type is not None:
-                existing.device_type = observation.device_type
-            return
-
-        self._db.add(
-            DiscoveredDevice(
-                wifi_id=wifi_id,
-                ip_address=observation.ip_address,
-                device_name=observation.device_name,
-                device_type=observation.device_type,
-                discovered_via=observation.discovered_via.value,
+        One ``INSERT ... ON CONFLICT DO UPDATE`` on ``(wifi_id, ip_address)``, so
+        two scans of one network at once cannot both insert. A null never
+        overwrites a name or type learned earlier.
+        """
+        statement = insert(DiscoveredDevice).values(
+            discovered_id=uuid.uuid4(),
+            wifi_id=wifi_id,
+            ip_address=observation.ip_address,
+            device_name=observation.device_name,
+            device_type=observation.device_type,
+            discovered_via=observation.discovered_via.value,
+        )
+        self._db.execute(
+            statement.on_conflict_do_update(
+                index_elements=["wifi_id", "ip_address"],
+                set_={
+                    "last_seen": func.now(),
+                    "discovered_via": statement.excluded.discovered_via,
+                    "device_name": func.coalesce(
+                        statement.excluded.device_name, DiscoveredDevice.device_name
+                    ),
+                    "device_type": func.coalesce(
+                        statement.excluded.device_type, DiscoveredDevice.device_type
+                    ),
+                },
             )
         )

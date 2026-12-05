@@ -1,9 +1,10 @@
 /** Authentication: owns the API shape and the token's lifetime. */
 
-import type {AuthToken, NotificationPreferences} from '@/types/models';
+import {TERMS_VERSION} from '@/legal/documents';
+import type {AuthToken, NotificationPreferences, TermsAcceptance} from '@/types/models';
 import type {Session} from '@/types/models';
 import {API_ROUTES, STORAGE_KEYS} from '@/utils/constants';
-import {get, post, put} from '@/utils/api-client';
+import {del, get, post, put} from '@/utils/api-client';
 import {getJson, removeItem, setItem, setJson} from '@/utils/storage';
 
 /** The email is stored because the API never returns it; it is display text only. */
@@ -12,6 +13,7 @@ function storeSession(token: AuthToken, email: string): Session {
     user_id: token.user_id,
     email,
     expires_at: token.expires_at,
+    terms_version: token.terms_version,
   };
   setItem(STORAGE_KEYS.AUTH_TOKEN, token.token);
   setJson(STORAGE_KEYS.SESSION, session);
@@ -44,10 +46,35 @@ export async function login(email: string, password: string): Promise<Session> {
   return storeSession(token, email);
 }
 
-/** The backend signs the new user in and returns a token. */
+/** The backend signs the new user in and returns a token. Only called once the Terms box is ticked. */
 export async function register(email: string, password: string): Promise<Session> {
-  const token = await post<AuthToken>(API_ROUTES.REGISTER, {email, password});
+  const token = await post<AuthToken>(API_ROUTES.REGISTER, {
+    email,
+    password,
+    terms_version: TERMS_VERSION,
+  });
   return storeSession(token, email);
+}
+
+/** Records acceptance of the current Terms and updates the stored session to match. */
+export async function acceptTerms(session: Session): Promise<Session> {
+  const accepted = await post<TermsAcceptance>(API_ROUTES.ACCEPT_TERMS, {
+    terms_version: TERMS_VERSION,
+  });
+  const updated: Session = {...session, terms_version: accepted.terms_version};
+  setJson(STORAGE_KEYS.SESSION, updated);
+  return updated;
+}
+
+/** Deletes the account and everything it owns; the server revokes the token, so the session goes too. */
+export async function deleteAccount(password: string): Promise<void> {
+  await del(API_ROUTES.ACCOUNT, {password});
+  clearSession();
+}
+
+/** Consumes a reset link's token. Needs no session. */
+export async function resetPassword(token: string, newPassword: string): Promise<void> {
+  await post(API_ROUTES.RESET_PASSWORD, {token, new_password: newPassword});
 }
 
 /** Revokes the token server-side; the local session is cleared even if that fails. */

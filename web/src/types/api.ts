@@ -60,8 +60,13 @@ export const ERROR_PREFIX = {
  */
 const SESSION_ENDED_CODES: readonly string[] = ['AUTH_002', 'AUTH_003'];
 
+/**
+ * An error naming a `field` is about the request body, not the bearer token:
+ * a stale password-reset link is AUTH_003 on `token`, and must not sign out
+ * whoever happens to open it.
+ */
 export function isAuthError(error: ApiError): boolean {
-  return SESSION_ENDED_CODES.includes(error.code);
+  return SESSION_ENDED_CODES.includes(error.code) && error.field === undefined;
 }
 
 export function isValidationError(error: ApiError): boolean {

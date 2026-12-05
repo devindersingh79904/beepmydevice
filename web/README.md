@@ -122,6 +122,17 @@ writes the project's shared format — `[TIME] [LEVEL] [CORRELATION_ID]
 [SERVICE] message` — so one correlation ID greps across the browser console
 and the API log, and it redacts anything whose key looks like a credential.
 
+## Legal pages
+
+`/privacy`, `/terms` and `/delete-account` are static HTML rendered at build
+time from `legal/documents.json`, the single source of their text
+(`src/legal/render.ts`, emitted by the plugin in `vite.config.ts` and served by
+`vite dev` too). They need no JavaScript and are not `noindex`, so store
+reviewers and crawlers can read them; nginx serves them via `$uri.html`. The
+dashboard links to them rather than holding a copy. Its `"version"` is the
+Terms version: sign-up sends it, and a session that accepted an older one is
+asked to accept again before the dashboard opens.
+
 ## What is drawn but disabled
 
 The canvas specifies screens the API cannot serve in Phase 1. They are rendered
@@ -132,9 +143,7 @@ quietly drops half its design reads as finished when it is not.
 |---|---|
 | Display name, profile photo | No profile endpoint. Login returns `user_id`, `token`, `expires_at` — not even the email |
 | Rename WiFi network | No endpoint exposes the network record |
-| Delete account | No endpoint, and it needs a decision about the network and its guests first |
 | Custom alert message | `POST /alerts/send` accepts `device_ids` only |
-| Terms of service | No document yet. The privacy policy is written and live at `/privacy` — this one is not |
 
 Two further gaps between the canvas and the server, handled rather than faked:
 

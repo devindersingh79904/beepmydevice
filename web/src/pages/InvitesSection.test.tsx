@@ -59,7 +59,10 @@ describe('InvitesSection', () => {
 
   it('shows the server error when there is no network to invite to', async () => {
     post.mockRejectedValue([
-      {code: 'INVITE_003', message: 'You do not administer a WiFi network yet'},
+      {
+        code: 'INVITE_003',
+        message: 'You do not administer a WiFi network yet',
+      },
     ]);
     render(<InvitesSection />);
 
@@ -74,7 +77,9 @@ describe('InvitesSection', () => {
   it('checks the code length before calling the API', async () => {
     render(<InvitesSection />);
 
-    fireEvent.change(screen.getByLabelText('Invite code'), {target: {value: 'ABC'}});
+    fireEvent.change(screen.getByLabelText('Invite code'), {
+      target: {value: 'ABC'},
+    });
     await act(async () => {
       fireEvent.click(screen.getByRole('button', {name: 'Join network'}));
     });
@@ -90,28 +95,61 @@ describe('InvitesSection', () => {
     expect(screen.getByText(/Your phones move into it/)).toBeInTheDocument();
   });
 
-  it('joins a network with a code', async () => {
-    post.mockResolvedValue({wifi_id: 'wifi-1', network_name: 'Friends-WiFi'});
+  it('warns that the phones move before redeeming, and Cancel redeems nothing', async () => {
     render(<InvitesSection />);
 
-    fireEvent.change(screen.getByLabelText('Invite code'), {target: {value: ' abcde-fghjk '}});
+    fireEvent.change(screen.getByLabelText('Invite code'), {
+      target: {value: 'ABCDE-FGHJK'},
+    });
     await act(async () => {
       fireEvent.click(screen.getByRole('button', {name: 'Join network'}));
     });
 
-    expect(post).toHaveBeenCalledWith(API_ROUTES.NETWORK_JOIN, {code: 'abcde-fghjk'});
+    expect(screen.getByRole('dialog')).toHaveTextContent('Move your phones to this network?');
+    expect(screen.getByRole('dialog')).toHaveTextContent(/leave the network they are on now/);
+    fireEvent.click(screen.getByRole('button', {name: 'Cancel'}));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('joins a network with a code', async () => {
+    post.mockResolvedValue({wifi_id: 'wifi-1', network_name: 'Friends-WiFi'});
+    render(<InvitesSection />);
+
+    fireEvent.change(screen.getByLabelText('Invite code'), {
+      target: {value: ' abcde-fghjk '},
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', {name: 'Join network'}));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', {name: 'Yes, join'}));
+    });
+
+    expect(post).toHaveBeenCalledWith(API_ROUTES.NETWORK_JOIN, {
+      code: 'abcde-fghjk',
+    });
     expect(screen.getByRole('status')).toHaveTextContent('You are now a member of Friends-WiFi');
   });
 
   it('puts an invalid-code error under the field', async () => {
     post.mockRejectedValue([
-      {code: 'INVITE_001', message: 'This invite code is not valid.', field: 'invite_code'},
+      {
+        code: 'INVITE_001',
+        message: 'This invite code is not valid.',
+        field: 'invite_code',
+      },
     ]);
     render(<InvitesSection />);
 
-    fireEvent.change(screen.getByLabelText('Invite code'), {target: {value: 'ABCDE-FGHJK'}});
+    fireEvent.change(screen.getByLabelText('Invite code'), {
+      target: {value: 'ABCDE-FGHJK'},
+    });
     await act(async () => {
       fireEvent.click(screen.getByRole('button', {name: 'Join network'}));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', {name: 'Yes, join'}));
     });
 
     expect(screen.getByRole('alert')).toHaveTextContent('This invite code is not valid.');

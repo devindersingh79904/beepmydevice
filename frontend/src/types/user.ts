@@ -2,6 +2,8 @@ export interface User {
   user_id: string;
   email: string;
   created_at: string;
+  /** The terms version this account accepted; asked again when it is not current. */
+  terms_version: string | null;
 }
 
 export interface LoginRequest {
@@ -12,6 +14,8 @@ export interface LoginRequest {
 export interface RegisterRequest {
   email: string;
   password: string;
+  /** TERMS_VERSION; the server refuses a sign-up without it (VAL_005). */
+  terms_version: string;
 }
 
 export interface AuthToken {
@@ -19,6 +23,21 @@ export interface AuthToken {
   token: string;
   token_type: string;
   expires_at: string;
+  terms_version: string | null;
+}
+
+export interface TermsAcceptance {
+  terms_version: string;
+  terms_accepted_at: string;
+}
+
+/** The phone signing out, so the server stops alerting it (REL-015). */
+export interface LogoutRequest {
+  device_id?: string;
+}
+
+export interface DeleteAccountRequest {
+  password: string;
 }
 
 export interface AuthState {

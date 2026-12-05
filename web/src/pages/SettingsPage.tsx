@@ -1,14 +1,19 @@
 /**
- * Settings. Profile editing, network renaming and account deletion have no
- * endpoint in Phase 1, so they are drawn disabled with the reason stated.
+ * Settings. Profile editing and network renaming have no endpoint in Phase 1,
+ * so they are drawn disabled with the reason stated.
  */
 
 import {useMemo, useState} from 'react';
 import type {FormEvent, ReactElement} from 'react';
 
-
-import {PolicyDates, PolicySections} from '@/components/PolicyDocument';
-import {INVITE_STRINGS, MEMBER_STRINGS} from '@/constants/strings';
+import {DeleteAccountDialog} from '@/components/DeleteAccountDialog';
+import {
+  DELETE_ACCOUNT_STRINGS,
+  INVITE_STRINGS,
+  LEGAL_STRINGS,
+  MEMBER_STRINGS,
+} from '@/constants/strings';
+import {LEGAL, LEGAL_DOCUMENT_IDS} from '@/legal/documents';
 import {InvitesSection} from '@/pages/InvitesSection';
 import {MembersSection} from '@/pages/MembersSection';
 import {
@@ -30,18 +35,17 @@ import {NOT_YET_AVAILABLE} from '@/utils/constants';
 import {deviceLabel, relativeTime, shortDate} from '@/utils/format';
 
 type Section =
-  | 'profile'
+  | 'account'
   | 'password'
   | 'notifications'
   | 'guests'
   | 'invites'
   | 'members'
   | 'network'
-  | 'about'
-  | 'privacy';
+  | 'about';
 
 const SECTIONS: {id: Section; label: string}[] = [
-  {id: 'profile', label: 'Profile'},
+  {id: 'account', label: 'Account'},
   {id: 'password', label: 'Password'},
   {id: 'notifications', label: 'Notifications'},
   {id: 'guests', label: 'Manage guests'},
@@ -49,11 +53,10 @@ const SECTIONS: {id: Section; label: string}[] = [
   {id: 'members', label: MEMBER_STRINGS.NAV_LABEL},
   {id: 'network', label: 'WiFi networks'},
   {id: 'about', label: 'About'},
-  {id: 'privacy', label: 'Privacy'},
 ];
 
 export function SettingsPage(): ReactElement {
-  const [section, setSection] = useState<Section>('profile');
+  const [section, setSection] = useState<Section>('account');
 
   return (
     <div className="settings">
@@ -72,28 +75,28 @@ export function SettingsPage(): ReactElement {
       </nav>
 
       <div className="settings-panels">
-        {section === 'profile' && <ProfileSection />}
+        {section === 'account' && <AccountSection />}
         {section === 'password' && <PasswordSection />}
         {section === 'notifications' && <NotificationsSection />}
         {section === 'guests' && <GuestsSection />}
         {section === 'invites' && <InvitesSection />}
         {section === 'members' && <MembersSection />}
         {section === 'network' && <NetworkSection />}
-        {section === 'about' && <AboutSection onOpenPrivacy={() => setSection('privacy')} />}
-        {section === 'privacy' && <PrivacySection />}
+        {section === 'about' && <AboutSection />}
       </div>
     </div>
   );
 }
 
-/* --- profile ------------------------------------------------------------ */
+/* --- account ------------------------------------------------------------ */
 
-function ProfileSection(): ReactElement {
+function AccountSection(): ReactElement {
   const {session} = useAuth();
+  const [deleting, setDeleting] = useState(false);
 
   return (
     <section className="panel settings-section">
-      <h2 className="panel-title">Profile</h2>
+      <h2 className="panel-title">Account</h2>
 
       <Field label="Email" htmlFor="profile-email">
         <input id="profile-email" className="input" value={session?.email ?? ''} disabled />
@@ -125,6 +128,21 @@ function ProfileSection(): ReactElement {
       {session !== null && (
         <p className="setting-note">Session expires {shortDate(session.expires_at)}.</p>
       )}
+
+      <div className="hr" style={{margin: 'var(--space-4) 0 var(--space-2)'}} />
+
+      <h3>{DELETE_ACCOUNT_STRINGS.DANGER_ZONE}</h3>
+      <div className="setting-row">
+        <span>
+          <span className="setting-name">{DELETE_ACCOUNT_STRINGS.NAME}</span>
+          <span className="setting-note">{DELETE_ACCOUNT_STRINGS.NOTE}</span>
+        </span>
+        <Button variant="danger" onClick={() => setDeleting(true)}>
+          {DELETE_ACCOUNT_STRINGS.BUTTON}
+        </Button>
+      </div>
+
+      {deleting && <DeleteAccountDialog onClose={() => setDeleting(false)} />}
     </section>
   );
 }
@@ -378,24 +396,9 @@ function NetworkSection(): ReactElement {
   );
 }
 
-/* --- privacy ------------------------------------------------------------ */
-
-/** The policy inside Settings; shares its sections with the standalone page. */
-function PrivacySection(): ReactElement {
-  return (
-    <section className="panel settings-section legal legal-panel">
-      <header className="legal-panel-head">
-        <h2>Privacy policy</h2>
-        <PolicyDates />
-      </header>
-      <PolicySections />
-    </section>
-  );
-}
-
 /* --- about -------------------------------------------------------------- */
 
-function AboutSection({onOpenPrivacy}: {onOpenPrivacy: () => void}): ReactElement {
+function AboutSection(): ReactElement {
   return (
     <section className="panel settings-section">
       <h2 className="panel-title">About</h2>
@@ -404,36 +407,22 @@ function AboutSection({onOpenPrivacy}: {onOpenPrivacy: () => void}): ReactElemen
         <span className="setting-name">Version</span>
         <span className="row-sub">Phase 1</span>
       </div>
-      <div className="setting-row">
-        <span>
-          <span className="setting-name">Terms of service</span>
-          {/* Waiting on the document, not an endpoint. */}
-          <span className="setting-note">Not written yet.</span>
-        </span>
-        <Button disabled>View</Button>
-      </div>
-      <div className="setting-row">
-        <span className="setting-name">Privacy policy</span>
-        {/* Stays inside Settings; /privacy is for signed-out readers. */}
-        <Button onClick={onOpenPrivacy}>View</Button>
-      </div>
-
-      <div className="hr" style={{margin: 'var(--space-4) 0 var(--space-2)'}} />
-
-      <h3>Danger zone</h3>
-      <div className="setting-row">
-        <span>
-          <span className="setting-name">Delete account</span>
-          <span className="setting-note">
-            {NOT_YET_AVAILABLE} Deleting an account has to decide what happens
-            to the network it claimed and the guests on it, which is a design
-            question and not only a missing route.
-          </span>
-        </span>
-        <Button variant="danger" disabled>
-          Delete account
-        </Button>
-      </div>
+      {/* The public pages themselves, so Settings never shows a second copy. */}
+      {LEGAL_DOCUMENT_IDS.map(id => {
+        const doc = LEGAL.documents[id];
+        return (
+          <div className="setting-row" key={id}>
+            <span>
+              <span className="setting-name">{doc.title}</span>
+              <span className="setting-note">{doc.summary}</span>
+            </span>
+            <a href={doc.path} target="_blank" rel="noreferrer" className="btn btn-secondary">
+              {LEGAL_STRINGS.VIEW}
+              <span className="sr-only"> {LEGAL_STRINGS.OPENS_IN_NEW_TAB}</span>
+            </a>
+          </div>
+        );
+      })}
     </section>
   );
 }

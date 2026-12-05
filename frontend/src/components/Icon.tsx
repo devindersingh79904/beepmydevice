@@ -26,7 +26,9 @@ export type IconName =
   | 'info'
   | 'trash-2'
   | 'eye'
-  | 'eye-off';
+  | 'eye-off'
+  | 'shield'
+  | 'moon';
 
 interface IconProps {
   name: IconName;

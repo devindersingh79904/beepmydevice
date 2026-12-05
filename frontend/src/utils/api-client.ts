@@ -7,6 +7,7 @@ import axios from 'axios';
 import type {AxiosInstance, AxiosResponse} from 'axios';
 import Config from 'react-native-config';
 
+import {API_STRINGS} from '@/constants/strings';
 import type {ApiData, ApiError, ApiResponse} from '@/types/api';
 import {SESSION_ENDED_CODES} from '@/types/api';
 
@@ -28,8 +29,36 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
   unauthorizedHandler = handler;
 }
 
+/**
+ * Drops the credential the server just refused: the session if there is one,
+ * else a guest's device token. Never DEVICE_ID, and never the install id the
+ * registration is keyed on, so signing in again finds this phone's row (FE-001).
+ */
+async function clearCredentials(): Promise<void> {
+  if ((await getItem<string>(STORAGE_KEYS.AUTH_TOKEN)) !== null) {
+    await removeItem(STORAGE_KEYS.AUTH_TOKEN);
+    await removeItem(STORAGE_KEYS.USER);
+    return;
+  }
+  await removeItem(STORAGE_KEYS.DEVICE_TOKEN);
+}
+
 function networkError(message: string): ApiError[] {
   return [{code: 'SYS_001', message}];
+}
+
+/**
+ * A 2xx that is not our envelope -- a captive-portal page, a proxy's error
+ * page, an empty body -- must fail like a network error, not as a TypeError
+ * deep inside a screen.
+ */
+function isEnvelope(body: unknown): body is ApiResponse<unknown> {
+  return (
+    typeof body === 'object' &&
+    body !== null &&
+    typeof (body as ApiResponse<unknown>).data === 'object' &&
+    (body as ApiResponse<unknown>).data !== null
+  );
 }
 
 export function createApiClient(): AxiosInstance {
@@ -40,7 +69,10 @@ export function createApiClient(): AxiosInstance {
   });
 
   instance.interceptors.request.use(async config => {
-    const token = await getItem<string>(STORAGE_KEYS.AUTH_TOKEN);
+    // A session wins over a guest device token left behind from before it.
+    const token =
+      (await getItem<string>(STORAGE_KEYS.AUTH_TOKEN)) ??
+      (await getItem<string>(STORAGE_KEYS.DEVICE_TOKEN));
     if (token !== null) {
       config.headers[AUTHORIZATION_HEADER] = `Bearer ${token}`;
     }
@@ -49,10 +81,15 @@ export function createApiClient(): AxiosInstance {
   });
 
   instance.interceptors.response.use(
-    (response: AxiosResponse<ApiResponse<unknown>>) =>
-      ({...response, data: response.data.data}) as AxiosResponse<
+    (response: AxiosResponse<unknown>) => {
+      if (!isEnvelope(response.data)) {
+        logger.warn('The server answered with something other than JSON');
+        return Promise.reject(networkError(API_STRINGS.UNEXPECTED_RESPONSE));
+      }
+      return {...response, data: response.data.data} as AxiosResponse<
         ApiData<unknown>
-      >,
+      >;
+    },
     async error => {
       const envelope = axios.isAxiosError(error)
         ? (error.response?.data as ApiResponse<unknown> | undefined)
@@ -61,15 +98,12 @@ export function createApiClient(): AxiosInstance {
       const errors: ApiError[] =
         envelope?.errors && envelope.errors.length > 0
           ? envelope.errors
-          : networkError(
-              'Could not reach the server. Check your connection and try again.',
-            );
+          : networkError(API_STRINGS.UNREACHABLE);
 
       // Only AUTH_002/AUTH_003 end the session; a permission denial is a banner.
       if (errors.some(item => SESSION_ENDED_CODES.includes(item.code))) {
         logger.warn('Session rejected; clearing stored credentials');
-        await removeItem(STORAGE_KEYS.AUTH_TOKEN);
-        await removeItem(STORAGE_KEYS.USER);
+        await clearCredentials();
         unauthorizedHandler?.();
       }
 

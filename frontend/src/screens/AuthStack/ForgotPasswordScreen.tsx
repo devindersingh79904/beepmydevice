@@ -3,17 +3,16 @@
 import React, {useState} from 'react';
 import {useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
-import {
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import {Pressable, StyleSheet, Text, View} from 'react-native';
 
-import {Button, ErrorAlert, Icon, Screen, TextField} from '@components/index';
+import {
+  Button,
+  ErrorAlert,
+  FormScrollView,
+  Icon,
+  Screen,
+  TextField,
+} from '@components/index';
 import {useErrors} from '@hooks/useErrors';
 import * as authService from '@services/auth';
 import type {AuthStackParamList} from '@/navigation/AuthNavigator';
@@ -56,62 +55,55 @@ export function ForgotPasswordScreen(): React.JSX.Element {
   return (
     <Screen>
       <ErrorAlert errors={errors} onDismiss={clearErrors} />
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView
-          contentContainerStyle={styles.content}
-          keyboardShouldPersistTaps="handled">
-          {isSent ? (
-            <View style={styles.confirmation}>
-              <Icon name="check" size={sizes.iconLg} color={colors.primary} />
-              <Text style={styles.title}>Check your email</Text>
-              <Text style={styles.subtitle}>
-                {`If ${email.trim()} has an account, a reset link is on its way. The link works once and expires in an hour.`}
-              </Text>
-            </View>
-          ) : (
-            <>
-              <Text style={styles.title}>Reset password</Text>
-              <Text style={styles.subtitle}>
-                We'll email you a link to set a new one.
-              </Text>
-              <View style={styles.field}>
-                <TextField
-                  label="Email"
-                  testID="forgot-email"
-                  value={email}
-                  onChangeText={value => {
-                    setEmail(value);
-                    setEmailError(undefined);
-                  }}
-                  placeholder="you@example.com"
-                  keyboardType="email-address"
-                  error={emailError}
-                />
-              </View>
-              <Button
-                label="Send reset link"
-                onPress={onSubmit}
-                isLoading={isSubmitting}
+      <FormScrollView contentContainerStyle={styles.content}>
+        {isSent ? (
+          <View style={styles.confirmation}>
+            <Icon name="check" size={sizes.iconLg} color={colors.primary} />
+            <Text style={styles.title}>Check your email</Text>
+            <Text style={styles.subtitle}>
+              {`If ${email.trim()} has an account, a reset link is on its way. The link works once and expires in an hour.`}
+            </Text>
+          </View>
+        ) : (
+          <>
+            <Text style={styles.title}>Reset password</Text>
+            <Text style={styles.subtitle}>
+              We'll email you a link to set a new one.
+            </Text>
+            <View style={styles.field}>
+              <TextField
+                label="Email"
+                testID="forgot-email"
+                value={email}
+                onChangeText={value => {
+                  setEmail(value);
+                  setEmailError(undefined);
+                }}
+                placeholder="you@example.com"
+                keyboardType="email-address"
+                error={emailError}
               />
-            </>
-          )}
+            </View>
+            <Button
+              label="Send reset link"
+              onPress={onSubmit}
+              isLoading={isSubmitting}
+            />
+          </>
+        )}
 
-          <Pressable
-            accessibilityRole="link"
-            onPress={() => navigation.popTo('Login')}
-            style={styles.back}>
-            <Text style={styles.link}>Back to sign in</Text>
-          </Pressable>
-        </ScrollView>
-      </KeyboardAvoidingView>
+        <Pressable
+          accessibilityRole="link"
+          onPress={() => navigation.popTo('Login')}
+          style={styles.back}>
+          <Text style={styles.link}>Back to sign in</Text>
+        </Pressable>
+      </FormScrollView>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  flex: {flex: 1},
   content: {
     flexGrow: 1,
     justifyContent: 'center',

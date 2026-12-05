@@ -20,16 +20,19 @@ import {
   EmptyState,
   ErrorAlert,
   Icon,
+  PermissionNotices,
   Screen,
   ScreenHeader,
   SkeletonCard,
   Toast,
 } from '@components/index';
+import {DASHBOARD_STRINGS} from '@/constants/strings';
 import {useAlerts} from '@hooks/useAlerts';
 import {useAuth} from '@hooks/useAuth';
 import {useDevices} from '@hooks/useDevices';
 import {useErrors} from '@hooks/useErrors';
 import {useNetworkScan} from '@hooks/useNetworkScan';
+import {useSetupNotices} from '@hooks/useSetupNotices';
 import {useToast} from '@hooks/useToast';
 import {useWebSocket} from '@hooks/useWebSocket';
 import type {AppStackParamList} from '@/navigation/AppNavigator';
@@ -77,6 +80,7 @@ export function DashboardScreen(): React.JSX.Element {
   const {isSending, sendAlert} = useAlerts();
   const {toast, showToast, dismissToast} = useToast();
   const {isConnected} = useWebSocket(true);
+  const notices = useSetupNotices();
 
   const [target, setTarget] = useState<Device | null>(null);
   const {isScanning, scan} = useNetworkScan();
@@ -139,6 +143,7 @@ export function DashboardScreen(): React.JSX.Element {
       />
       <View style={styles.body}>
         <ErrorAlert errors={errors} onDismiss={clearErrors} />
+        <PermissionNotices notices={notices} />
         {isLoading ? (
           <View style={styles.list}>
             {SKELETON_KEYS.map(key => (
@@ -186,9 +191,7 @@ export function DashboardScreen(): React.JSX.Element {
                   onPress={() => void onScan()}
                 />
                 <Text style={styles.scanNote}>
-                  Finds TVs, printers and speakers on this network. Phones and
-                  laptops usually stay hidden, so this is not everything that is
-                  connected. Results appear on the web dashboard.
+                  {DASHBOARD_STRINGS.SCAN_NOTE}
                 </Text>
               </View>
             }

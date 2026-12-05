@@ -1,4 +1,4 @@
-/** Alerts. A browser can send because the server authorizes on the sender being the network admin. */
+/** Alerts. A browser can send because the server authorizes on the sender belonging to the network (D12). */
 
 import type {AlertLog, Device, SendAlertResult} from '@/types/models';
 import type {Paged} from '@/types/api';

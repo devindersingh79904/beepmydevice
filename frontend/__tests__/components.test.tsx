@@ -172,7 +172,12 @@ describe('SettingsRow', () => {
   it('renders a navigating row with a count', () => {
     const onPress = jest.fn();
     render(
-      <SettingsRow label="Manage devices" icon="smartphone" count={3} onPress={onPress} />,
+      <SettingsRow
+        label="Manage devices"
+        icon="smartphone"
+        count={3}
+        onPress={onPress}
+      />,
     );
 
     fireEvent.press(screen.getByRole('button', {name: /Manage devices/}));
@@ -198,7 +203,11 @@ describe('Toggle', () => {
   it('reports its state and flips on press', () => {
     const onValueChange = jest.fn();
     render(
-      <Toggle value={false} onValueChange={onValueChange} accessibilityLabel="Sound" />,
+      <Toggle
+        value={false}
+        onValueChange={onValueChange}
+        accessibilityLabel="Sound"
+      />,
     );
 
     fireEvent.press(screen.getByLabelText('Sound'));
@@ -237,7 +246,12 @@ describe('TextField', () => {
 
   it('toggles password visibility', () => {
     render(
-      <TextField label="Password" value="secret" onChangeText={jest.fn()} secure />,
+      <TextField
+        label="Password"
+        value="secret"
+        onChangeText={jest.fn()}
+        secure
+      />,
     );
 
     // Asserted via the accessibility label, not the glyph.

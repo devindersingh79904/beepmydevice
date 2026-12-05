@@ -20,6 +20,8 @@ const CODE_FIELDS: readonly string[] = ['invite_code', 'code'];
 export type JoinOutcome = JoinResult;
 
 export interface UseJoinNetworkResult {
+  /** True when the code has the right length; otherwise puts the error on the field. */
+  checkCode: (code: string) => boolean;
   join: (code: string) => Promise<void>;
   isJoining: boolean;
   codeError: string | undefined;
@@ -50,10 +52,17 @@ export function useJoinNetwork(): UseJoinNetworkResult {
   const [codeError, setCodeError] = useState<string | undefined>();
   const [outcome, setOutcome] = useState<JoinOutcome | null>(null);
 
+  const checkCode = useCallback((code: string): boolean => {
+    const valid = normalizeInviteCode(code).length === INVITE_CODE_LENGTH;
+    if (!valid) {
+      setCodeError(INVITE_STRINGS.CODE_LENGTH_ERROR);
+    }
+    return valid;
+  }, []);
+
   const join = useCallback(
     async (code: string): Promise<void> => {
-      if (normalizeInviteCode(code).length !== INVITE_CODE_LENGTH) {
-        setCodeError(INVITE_STRINGS.CODE_LENGTH_ERROR);
+      if (!checkCode(code)) {
         return;
       }
       setJoining(true);
@@ -73,10 +82,10 @@ export function useJoinNetwork(): UseJoinNetworkResult {
         setJoining(false);
       }
     },
-    [joinWithCode, showErrors],
+    [checkCode, joinWithCode, showErrors],
   );
 
   const clearCodeError = useCallback((): void => setCodeError(undefined), []);
 
-  return {join, isJoining, codeError, clearCodeError, outcome};
+  return {checkCode, join, isJoining, codeError, clearCodeError, outcome};
 }

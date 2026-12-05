@@ -1,16 +1,23 @@
 """Tests for /alerts/* endpoints and AlertService."""
 
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
+import httpx
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from src.models.alert_log import AlertLog
 from src.models.device import Device
+from src.config import settings
+from src.services import notification_service
 from src.services.notification_service import NotificationService
 from src.utils.constants import (
+    ALERT_PUSH_TTL_SECONDS,
     OFFLINE_THRESHOLD_SECONDS,
     PUSH_MAX_RETRIES,
     AlertStatus,
@@ -246,9 +253,10 @@ class TestAlertAuthorization:
         assert {d["device_name"] for d in host_list} == {"Host"}
         assert mock_push.all_tokens == []
 
-    def test_an_invited_member_is_alertable_but_cannot_alert(
+    def test_an_invited_member_may_alert_the_network(
         self, client: TestClient, auth_headers: dict[str, str], mock_push: PushRecorder
     ) -> None:
+        """D12: membership, not administration, is the sender check."""
         admin_phone = register_device(client, auth_headers, push_token="admin")
         member = register_user(client, "member@example.com")
         member_phone = register_device(
@@ -263,8 +271,45 @@ class TestAlertAuthorization:
         )
 
         assert by_admin.status_code == 200
-        assert _codes(by_member) == [ErrorCode.PERMISSION_DENIED.value]
-        assert mock_push.all_tokens == ["member"]
+        assert by_member.status_code == 200
+        assert mock_push.all_tokens == ["member", "admin"]
+
+    def test_a_member_beeps_the_whole_network_they_belong_to(
+        self, client: TestClient, auth_headers: dict[str, str], mock_push: PushRecorder
+    ) -> None:
+        """BE-025: a solo user who accepted an invite can still beep their own phones."""
+        register_device(client, auth_headers, push_token="admin")
+        member = register_user(client)
+        register_device(client, member, push_token="phone-1", install_id="p1")
+        register_device(client, member, push_token="phone-2", install_id="p2")
+        client.post(
+            "/networks/join", json={"code": create_invite(client, auth_headers)}, headers=member
+        )
+
+        response = client.post("/alerts/send", json={"device_ids": []}, headers=member)
+
+        assert response.status_code == 200
+        assert set(mock_push.all_tokens) == {"admin", "phone-1", "phone-2"}
+
+    def test_a_member_cannot_alert_a_network_they_left(
+        self, client: TestClient, auth_headers: dict[str, str], mock_push: PushRecorder
+    ) -> None:
+        admin_phone = register_device(client, auth_headers, push_token="admin")
+        member = register_user(client)
+        register_device(
+            client, member, push_token="member", invite_code=create_invite(client, auth_headers)
+        )
+        wifi_id = client.get("/networks/memberships", headers=member).json()["data"]["content"][0][
+            "wifi_id"
+        ]
+        client.delete(f"/networks/memberships/{wifi_id}", headers=member)
+
+        response = client.post(
+            "/alerts/send", json={"device_ids": [admin_phone["device_id"]]}, headers=member
+        )
+
+        assert _codes(response) == [ErrorCode.PERMISSION_DENIED.value]
+        assert mock_push.all_tokens == []
 
     def test_a_removed_member_is_no_longer_alertable(
         self, client: TestClient, auth_headers: dict[str, str], mock_push: PushRecorder
@@ -693,3 +738,84 @@ class TestPushFailureHandling:
         )
 
         assert mock_push.firebase.count("dead-token") == 1
+
+
+class _FakeApnsClient:
+    """Stands in for httpx.Client and records the headers APNs would receive."""
+
+    sent: list[dict[str, str]] = []
+
+    def __init__(self, **_kwargs: Any) -> None:
+        pass
+
+    def __enter__(self) -> "_FakeApnsClient":
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        return None
+
+    def post(self, _url: str, json: object, headers: dict[str, str]) -> httpx.Response:
+        assert json
+        self.sent.append(headers)
+        return httpx.Response(200)
+
+
+class TestAlertPushLifetime:
+    """PLAY-019: providers keep an alert queued for minutes, not the request timeout."""
+
+    def test_fcm_keeps_the_alert_for_the_alert_ttl(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from firebase_admin import messaging
+
+        sent: list[Any] = []
+        monkeypatch.setattr(settings, "FIREBASE_PROJECT_ID", "a-real-project")
+        monkeypatch.setattr(settings, "FIREBASE_PRIVATE_KEY", "a-real-key")
+        monkeypatch.setattr(NotificationService, "_firebase", staticmethod(object))
+        monkeypatch.setattr(messaging, "send", lambda message, app: sent.append(message))
+
+        NotificationService().send_firebase_message("token", "title", "body")
+
+        assert sent[0].android.ttl == ALERT_PUSH_TTL_SECONDS
+
+    def test_fcm_alert_is_data_only_and_high_priority(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """REL-012/013: the app posts the ringing notification in every state."""
+        from firebase_admin import messaging
+
+        sent: list[Any] = []
+        monkeypatch.setattr(settings, "FIREBASE_PROJECT_ID", "a-real-project")
+        monkeypatch.setattr(settings, "FIREBASE_PRIVATE_KEY", "a-real-key")
+        monkeypatch.setattr(NotificationService, "_firebase", staticmethod(object))
+        monkeypatch.setattr(messaging, "send", lambda message, app: sent.append(message))
+        style = notification_service.AlertStyle(sound=True, vibration=False, on_silent=True)
+
+        NotificationService().send_firebase_message("token", "title", "body", style)
+
+        message = sent[0]
+        # A notification block would let the system ring once and show no Stop.
+        assert message.notification is None
+        assert message.android.notification is None
+        assert message.android.priority == "high"
+        assert message.data == {
+            "type": "alert",
+            "title": "title",
+            "body": "body",
+            "sound": "true",
+            "vibration": "false",
+            "alert_on_silent": "true",
+        }
+
+    def test_apns_expires_the_alert_after_the_alert_ttl(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(settings, "APPLE_TEAM_ID", "TEAM123456")
+        monkeypatch.setattr(settings, "APPLE_KEY_ID", "KEY1234567")
+        monkeypatch.setattr(settings, "APPLE_KEY_PATH", "/keys/AuthKey.p8")
+        monkeypatch.setattr(NotificationService, "_apns_provider_token", staticmethod(str))
+        monkeypatch.setattr(notification_service.httpx, "Client", _FakeApnsClient)
+        _FakeApnsClient.sent.clear()
+
+        NotificationService().send_apns_message("token", "title", "body")
+
+        expires_in = int(_FakeApnsClient.sent[0]["apns-expiration"]) - time.time()
+        assert ALERT_PUSH_TTL_SECONDS - 5 <= expires_in <= ALERT_PUSH_TTL_SECONDS

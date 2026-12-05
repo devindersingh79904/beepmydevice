@@ -13,6 +13,8 @@ export const API_ROUTES = {
   CHANGE_PASSWORD: '/auth/change-password',
   FORGOT_PASSWORD: '/auth/forgot-password',
   RESET_PASSWORD: '/auth/reset-password',
+  ACCEPT_TERMS: '/auth/terms',
+  ACCOUNT: '/auth/account',
   PREFERENCES: '/auth/preferences',
   DEVICE_LIST: '/devices/list',
   DEVICE_DETAIL: (id: string): string => `/devices/${id}`,
@@ -41,22 +43,15 @@ export const ROUTES = {
   ALERTS: '/alerts',
   SETTINGS: '/settings',
   LOGIN: '/login',
-  /* Public: app store listings link to it from outside the product. */
-  PRIVACY: '/privacy',
+  /* Public, and reachable signed in: the link arrives by email. The backend's
+     PASSWORD_RESET_URL_BASE points here, so the path must not change. */
+  RESET_PASSWORD: '/reset-password',
 } as const;
 
-/** The values the privacy policy states. `ADDRESS` is deliberately absent; see `PrivacyPage`. */
-export const LEGAL = {
-  /** ISO, rendered through `longDate` so the locale cannot reorder day and month. */
-  LAST_UPDATED: '2026-09-04',
-  EFFECTIVE_FROM: '2026-09-04',
-  PRIVACY_EMAIL: 'privacy@beepmydevice.com',
-  WEBSITE: 'https://beepmydevice.com',
-  GOOGLE_PRIVACY_URL: 'https://policies.google.com/privacy',
-  APPLE_PRIVACY_URL: 'https://www.apple.com/privacy/',
-  MINIMUM_AGE: 13,
-  ACTIVITY_RETENTION_DAYS: 90,
-} as const;
+// The legal pages are static HTML, not client routes: see `LEGAL_PATHS` in `@/legal/documents`.
+
+/** Shared with the backend and the mobile app (`MIN_PASSWORD_LENGTH`). */
+export const MIN_PASSWORD_LENGTH = 8;
 
 // The API base URL and socket path live in `@/config/env`; reading them here
 // would create an import cycle through the logger.
@@ -79,6 +74,18 @@ export const BANNER_AUTO_DISMISS_MS = 5_000;
 /** Status-socket reconnect backoff: doubles from the floor up to the cap. */
 export const WS_RECONNECT_MIN_MS = 1_000;
 export const WS_RECONNECT_MAX_MS = 30_000;
+
+/**
+ * The `type` of a /ws/status frame. Shared with the backend (`WsEvent`) and the
+ * mobile app (`WS_EVENTS`). `device_status` patches one listed device; any
+ * other type means "refetch the list".
+ */
+export const WS_EVENTS = {
+  SUBSCRIBED: 'subscribed',
+  DEVICE_STATUS: 'device_status',
+  DEVICE_ADDED: 'device_added',
+  DEVICE_REMOVED: 'device_removed',
+} as const;
 
 /** Matches the mobile app. */
 export const BATTERY_LOW_THRESHOLD = 20;

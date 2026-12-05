@@ -19,7 +19,7 @@ from src.models.device import Device
 from src.models.network_member import NetworkMember
 from src.models.user import User
 from src.models.wifi_network import WiFiNetwork
-from src.services.network_service import current_network_id, is_member
+from src.services.network_service import current_network_id, is_member, network_has_bssid
 from src.utils.constants import DeviceStatus
 from src.utils.logger import get_logger
 
@@ -60,7 +60,7 @@ class MembershipService:
         """Admit a user to a network and bring their phones into it.
 
         Their devices in networks made automatically for them move here
-        (reading UNKNOWN until they heartbeat from this network), and such a
+        (ONLINE if last seen on one of its BSSIDs, else UNKNOWN until they are), and such a
         network left with no devices and no members is deleted. A network the
         user chose to create is left alone. A no-op for the network's admin.
         """
@@ -169,10 +169,13 @@ class MembershipService:
         )
 
     def _move_devices(self, old: WiFiNetwork, user_id: uuid.UUID, new: WiFiNetwork) -> None:
-        """Move this user's devices from one network to another, away until they heartbeat."""
+        """Move this user's devices to another network: home if last seen on its WiFi, else away."""
         for device in self._user_devices(old.wifi_id, user_id):
             device.wifi_network = new
-            device.status = DeviceStatus.UNKNOWN.value
+            home = device.last_bssid is not None and network_has_bssid(
+                self._db, new.wifi_id, device.last_bssid
+            )
+            device.status = (DeviceStatus.ONLINE if home else DeviceStatus.UNKNOWN).value
             logger.info(f"Device {device.device_id} moved to network {new.wifi_id}")
         self._db.flush()
 

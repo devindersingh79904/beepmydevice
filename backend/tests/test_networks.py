@@ -547,21 +547,22 @@ class TestMembershipResolution:
         assert _names(client, member) == {"Cabin tablet"}
         assert _networks_of(db, member) == 1
 
-    def test_a_member_at_a_cafe_stays_listed_as_unknown(
+    def test_a_member_at_a_cafe_stays_in_the_network_but_is_not_listed(
         self, client: TestClient, auth_headers: dict[str, str], db: Session
     ) -> None:
-        """BE-023: a re-register from a foreign BSSID never takes the phone out of the list."""
+        """BE-023 with D2: away from home the phone keeps its network, off the list until back."""
         register_device(client, auth_headers, device_name="Admin phone")
         member = register_user(client)
-        register_device(
+        phone = register_device(
             client,
             member,
             device_name="Member phone",
             install_id="m",
             invite_code=create_invite(client, auth_headers),
         )
+        home = db.get(Device, uuid.UUID(phone["device_id"])).wifi_id
 
-        register_device(
+        away = register_device(
             client,
             member,
             device_name="Member phone",
@@ -569,15 +570,20 @@ class TestMembershipResolution:
             wifi_mac=OTHER_MAC,
             network_name="Cafe",
         )
+        listed_away = _names(client, auth_headers)
+        register_device(client, member, device_name="Member phone", install_id="m")
 
-        assert _status_of(client, auth_headers, "Member phone") == DeviceStatus.UNKNOWN.value
+        assert away["status"] == DeviceStatus.UNKNOWN.value
+        assert db.get(Device, uuid.UUID(phone["device_id"])).wifi_id == home
+        assert listed_away == {"Admin phone"}
+        assert _status_of(client, auth_headers, "Member phone") == DeviceStatus.ONLINE.value
         assert _networks_of(db, member) == 0
 
-    def test_the_admins_phone_at_a_cafe_stays_listed_as_unknown(
+    def test_the_admins_phone_at_a_cafe_stays_home_and_returns_to_the_list(
         self, client: TestClient, auth_headers: dict[str, str], db: Session
     ) -> None:
-        """BE-023 as reproduced: the admin's list was empty after one café register."""
-        register_device(client, auth_headers, device_name="Admin phone", install_id="a")
+        """BE-023 as reproduced: one café register must not cost the admin their network."""
+        phone = register_device(client, auth_headers, device_name="Admin phone", install_id="a")
 
         register_device(
             client,
@@ -587,8 +593,15 @@ class TestMembershipResolution:
             wifi_mac=OTHER_MAC,
             network_name="Cafe",
         )
+        listed_away = _names(client, auth_headers)
+        client.put(
+            f"/devices/{phone['device_id']}/heartbeat",
+            json={"battery_level": 50, "wifi_mac": VALID_MAC},
+            headers=auth_headers,
+        )
 
-        assert _status_of(client, auth_headers, "Admin phone") == DeviceStatus.UNKNOWN.value
+        assert listed_away == set()
+        assert _status_of(client, auth_headers, "Admin phone") == DeviceStatus.ONLINE.value
         assert _networks_of(db, auth_headers) == 1
 
     def test_a_members_new_phone_joins_their_network_from_anywhere(
@@ -605,9 +618,16 @@ class TestMembershipResolution:
             client, member, device_name="Tablet", wifi_mac=OTHER_MAC, network_name="Cafe"
         )
 
+        admin_network = db.get(Device, uuid.UUID(_admin_phone_id(client, auth_headers))).wifi_id
         assert tablet["status"] == DeviceStatus.UNKNOWN.value
-        assert "Tablet" in _names(client, auth_headers)
+        assert db.get(Device, uuid.UUID(tablet["device_id"])).wifi_id == admin_network
         assert _networks_of(db, member) == 0
+
+
+def _admin_phone_id(client: TestClient, headers: dict[str, str]) -> str:
+    """The ID of the device named "Admin phone" on the caller's list."""
+    listed = _content(client.get("/devices/list", headers=headers))
+    return next(d["device_id"] for d in listed if d["device_name"] == "Admin phone")  # type: ignore[union-attr]
 
 
 def _admin_with_member(client: TestClient, admin: dict[str, str]) -> dict[str, str]:

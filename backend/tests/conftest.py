@@ -5,7 +5,8 @@ Needs a real PostgreSQL (``UUID`` and ``ARRAY`` have no SQLite equivalent).
 
 import os
 import uuid
-from collections.abc import Generator
+from collections.abc import Generator, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import pytest
@@ -15,10 +16,11 @@ from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.orm import Session, sessionmaker
 
 from src.config import settings
-from src.database import Base, get_db
+from src.database import Base, SessionScope, get_db, get_session_scope
 from src.main import app
 from src.models import Device, User, WiFiNetwork  # noqa: F401  (registers tables)
 from src.services.notification_service import AlertStyle, NotificationService, PushOutcome
+from src.utils.constants import TERMS_VERSION
 
 SKIP_REASON = (
     "PostgreSQL is not reachable. Start it with: "
@@ -103,17 +105,32 @@ def client(db: Session) -> Generator[TestClient, None, None]:
     """Yield a TestClient with get_db overridden to use the test session."""
 
     def override_get_db() -> Generator[Session, None, None]:
-        # No commit: the fixture's outer transaction owns the boundary.
+        # Mirrors get_db. In create_savepoint mode a commit releases only this
+        # request's SAVEPOINT, so a refused request rolls back its own work and
+        # not the test's setup; the fixture's outer transaction still owns the end.
         try:
             yield db
+            db.commit()
         except Exception:
             db.rollback()
             raise
 
     app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_session_scope] = lambda: shared_scope(db)
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
+
+
+def shared_scope(db: Session) -> SessionScope:
+    """A session scope over the test's own session, so short-lived work sees its data."""
+
+    @contextmanager
+    def scope() -> Iterator[Session]:
+        yield db
+        db.commit()
+
+    return scope
 
 
 @pytest.fixture
@@ -129,6 +146,7 @@ def register_user(client: TestClient, email: str | None = None) -> dict[str, str
         json={
             "email": email or f"user-{uuid.uuid4().hex[:12]}@example.com",
             "password": "CorrectHorse9",
+            "terms_version": TERMS_VERSION,
         },
     )
     assert response.status_code == 201, response.text
@@ -221,6 +239,8 @@ def device_payload(**overrides: Any) -> dict[str, Any]:
         "push_token": f"push-{uuid.uuid4().hex[:16]}",
         "wifi_mac": VALID_MAC,
         "network_name": "Home-WiFi",
+        # Required of a guest, ignored for an owned device.
+        "terms_version": TERMS_VERSION,
     }
     payload.update(overrides)
     return payload

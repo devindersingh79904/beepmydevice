@@ -20,11 +20,13 @@ let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let attempt = 0;
 let authToken: string | null = null;
 let shouldConnect = false;
+let isOpen = false;
 
 const statusListeners = new Set<(update: DeviceStatusUpdate) => void>();
 const connectionListeners = new Set<(connected: boolean) => void>();
 
 function notifyConnection(connected: boolean): void {
+  isOpen = connected;
   connectionListeners.forEach(listener => listener(connected));
 }
 
@@ -107,6 +109,11 @@ export function disconnect(): void {
     socket = null;
     notifyConnection(false);
   }
+}
+
+/** Whether the socket is open now; a listener added later hears only changes. */
+export function isConnected(): boolean {
+  return isOpen;
 }
 
 export function onStatusUpdate(

@@ -113,7 +113,6 @@ export default defineConfig({
       {find: /^@react-native-firebase\/app$/, replacement: fromHere('shims/firebase-app.ts')},
       {find: /^react-native-config$/, replacement: fromHere('shims/react-native-config.ts')},
       {find: /^react-native-network-info$/, replacement: fromHere('shims/network-info.ts')},
-      {find: /^react-native-sound$/, replacement: fromHere('shims/sound.ts')},
       {find: /^react-native-device-info$/, replacement: fromHere('shims/device-info.ts')},
 
       // The app's own path aliases, mirrored from tsconfig.json. Vite does not

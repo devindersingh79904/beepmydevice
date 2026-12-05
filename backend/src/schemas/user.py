@@ -13,6 +13,8 @@ class UserRegisterRequest(BaseModel):
 
     email: EmailStr
     password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=MAX_PASSWORD_LENGTH)
+    # Optional here so that missing and stale both answer VAL_005, never VAL_001.
+    terms_version: str | None = None
 
 
 class UserLoginRequest(BaseModel):
@@ -39,6 +41,35 @@ class AuthTokenResponse(BaseModel):
     token: str
     token_type: str = "Bearer"
     expires_at: datetime
+    # The terms version this account last accepted; a client re-prompts when it differs.
+    terms_version: str | None = None
+
+
+class TermsAcceptanceRequest(BaseModel):
+    """Body of POST /auth/terms."""
+
+    terms_version: str | None = None
+
+
+class TermsAcceptanceResponse(BaseModel):
+    """Result of POST /auth/terms."""
+
+    model_config = {"from_attributes": True}
+
+    terms_version: str
+    terms_accepted_at: datetime
+
+
+class LogoutRequest(BaseModel):
+    """Optional body of POST /auth/logout: the phone signing out, so it stops being alerted."""
+
+    device_id: uuid.UUID | None = None
+
+
+class DeleteAccountRequest(BaseModel):
+    """Body of DELETE /auth/account; the password guards against a stolen token."""
+
+    password: str
 
 
 class ChangePasswordRequest(BaseModel):

@@ -1,6 +1,6 @@
 /** Device API calls and local device introspection. */
 
-import {PermissionsAndroid, Platform} from 'react-native';
+import {Linking, PermissionsAndroid, Platform} from 'react-native';
 import DeviceInfo from 'react-native-device-info';
 import {NetworkInfo} from 'react-native-network-info';
 
@@ -44,7 +44,9 @@ export async function registerDevice(
   await setItem(STORAGE_KEYS.DEVICE_ID, result.device_id);
   if (result.device_token !== null) {
     // A guest's only credential; it authorises just this device's heartbeat.
-    await setItem(STORAGE_KEYS.AUTH_TOKEN, result.device_token);
+    // Its own key: a guest response that lands after a sign-in must never
+    // replace the session token (FE-002).
+    await setItem(STORAGE_KEYS.DEVICE_TOKEN, result.device_token);
   }
   logger.info(`Registered as ${result.is_guest ? 'guest' : 'owned'} device`);
   return result;
@@ -90,16 +92,63 @@ export function detectDeviceType(): DeviceType {
   }
 }
 
-/** Android reports no BSSID without location permission. */
-async function ensureLocationPermission(): Promise<boolean> {
+/**
+ * What location access allows. `approximate` reads no BSSID: Android hides it
+ * unless precise location is granted. `blocked` only the settings can change.
+ */
+export type LocationPermission =
+  'granted' | 'approximate' | 'denied' | 'blocked';
+
+const {ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION} =
+  PermissionsAndroid.PERMISSIONS;
+
+/** Never asks, so it is safe on every heartbeat. */
+export async function getLocationPermission(): Promise<LocationPermission> {
   if (Platform.OS !== 'android') {
     // iOS grants this through the Info.plist prompt raised by NetworkInfo.
-    return true;
+    return 'granted';
   }
-  const result = await PermissionsAndroid.request(
-    PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
-  );
-  return result === PermissionsAndroid.RESULTS.GRANTED;
+  if (await PermissionsAndroid.check(ACCESS_FINE_LOCATION)) {
+    return 'granted';
+  }
+  return (await PermissionsAndroid.check(ACCESS_COARSE_LOCATION))
+    ? 'approximate'
+    : 'denied';
+}
+
+/**
+ * Shows the system dialog. Only from a user action (the disclosure, a
+ * notice), never from a background path: repeated prompts turn into a
+ * permanent "don't ask again".
+ */
+export async function requestLocationPermission(): Promise<LocationPermission> {
+  if (Platform.OS !== 'android') {
+    return 'granted';
+  }
+  // COARSE alongside FINE, or Android 12+ ignores the request.
+  const results = await PermissionsAndroid.requestMultiple([
+    ACCESS_FINE_LOCATION,
+    ACCESS_COARSE_LOCATION,
+  ]);
+  const {GRANTED, NEVER_ASK_AGAIN} = PermissionsAndroid.RESULTS;
+  if (results[ACCESS_FINE_LOCATION] === GRANTED) {
+    return 'granted';
+  }
+  if (results[ACCESS_COARSE_LOCATION] === GRANTED) {
+    return 'approximate';
+  }
+  return results[ACCESS_FINE_LOCATION] === NEVER_ASK_AGAIN
+    ? 'blocked'
+    : 'denied';
+}
+
+/** This app's page in the system settings, where a blocked permission lives. */
+export async function openAppSettings(): Promise<void> {
+  try {
+    await Linking.openSettings();
+  } catch (error) {
+    logger.warn('Could not open the app settings', {error});
+  }
 }
 
 /**
@@ -107,7 +156,7 @@ async function ensureLocationPermission(): Promise<boolean> {
  * every phone reporting it would share one network.
  */
 export async function getWifiMacAddress(): Promise<string | null> {
-  if (!(await ensureLocationPermission())) {
+  if ((await getLocationPermission()) !== 'granted') {
     logger.warn('Location permission denied; cannot read the WiFi BSSID');
     return null;
   }
@@ -127,7 +176,7 @@ export async function getWifiMacAddress(): Promise<string | null> {
 
 /** The SSID. Never an authorisation on its own. */
 export async function getWifiNetworkName(): Promise<string | null> {
-  if (!(await ensureLocationPermission())) {
+  if ((await getLocationPermission()) !== 'granted') {
     return null;
   }
   try {

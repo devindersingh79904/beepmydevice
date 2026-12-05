@@ -1,3 +1,11 @@
+const fs = require('fs');
+const path = require('path');
+
+// Absolute and real, like metro.config.js's projectRoot: relative aliases were
+// resolved against a `subst` drive's cwd while Metro hands Babel real paths,
+// which produced imports such as "./Q:/frontend/src/..." (PLAY-052).
+const src = path.join(fs.realpathSync.native(__dirname), 'src');
+
 module.exports = {
   presets: ['@react-native/babel-preset'],
   plugins: [
@@ -10,16 +18,16 @@ module.exports = {
     [
       'module-resolver',
       {
-        root: ['./src'],
+        root: [src],
         alias: {
-          '@': './src',
-          '@components': './src/components',
-          '@screens': './src/screens',
-          '@services': './src/services',
-          '@hooks': './src/hooks',
-          '@context': './src/context',
-          '@utils': './src/utils',
-          '@styles': './src/styles',
+          '@': src,
+          '@components': path.join(src, 'components'),
+          '@screens': path.join(src, 'screens'),
+          '@services': path.join(src, 'services'),
+          '@hooks': path.join(src, 'hooks'),
+          '@context': path.join(src, 'context'),
+          '@utils': path.join(src, 'utils'),
+          '@styles': path.join(src, 'styles'),
         },
       },
     ],

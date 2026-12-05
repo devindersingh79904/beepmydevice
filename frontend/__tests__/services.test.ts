@@ -16,8 +16,14 @@ import {
   WS_MAX_RECONNECT_ATTEMPTS,
   WS_RECONNECT_BASE_DELAY_MS,
 } from '../src/utils/constants';
-import {getBatteryLevel, getWifiMacAddress} from '../src/services/device';
+import {
+  getBatteryLevel,
+  getLocationPermission,
+  getWifiMacAddress,
+  requestLocationPermission,
+} from '../src/services/device';
 import * as websocketService from '../src/services/websocket';
+import {API_STRINGS} from '../src/constants/strings';
 
 jest.mock('../src/services/api', () => ({
   post: jest.fn(),
@@ -65,7 +71,10 @@ describe('api client', () => {
   });
 
   it('attaches the Bearer token to every request', async () => {
-    await AsyncStorage.setItem(STORAGE_KEYS.AUTH_TOKEN, JSON.stringify('jwt-123'));
+    await AsyncStorage.setItem(
+      STORAGE_KEYS.AUTH_TOKEN,
+      JSON.stringify('jwt-123'),
+    );
     const client = createApiClient();
     const {adapter, seen} = respondWith(envelope({ok: true}));
     client.defaults.adapter = adapter;
@@ -108,6 +117,22 @@ describe('api client', () => {
     expect(response.data).toEqual({content: {device_id: 'abc'}});
   });
 
+  it('rejects a 200 that is not the envelope, such as a captive portal page', async () => {
+    const client = createApiClient();
+    client.defaults.adapter = async config =>
+      ({
+        data: '<html>Sign in to the hotel WiFi</html>',
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+        config,
+      }) as AxiosResponse;
+
+    await expect(client.get('/devices/list')).rejects.toEqual([
+      expect.objectContaining({message: API_STRINGS.UNEXPECTED_RESPONSE}),
+    ]);
+  });
+
   it('throws the errors array on a failed response', async () => {
     const client = createApiClient();
     const failure: ApiResponse<null> = {
@@ -135,14 +160,20 @@ describe('api client', () => {
 
   it('keeps the session when the server denies permission', async () => {
     // AUTH_004 is a 403 from a valid token.
-    await AsyncStorage.setItem(STORAGE_KEYS.AUTH_TOKEN, JSON.stringify('jwt-123'));
+    await AsyncStorage.setItem(
+      STORAGE_KEYS.AUTH_TOKEN,
+      JSON.stringify('jwt-123'),
+    );
     const client = createApiClient();
     const failure: ApiResponse<null> = {
       success: false,
       status_code: 403,
       data: null,
       errors: [
-        {code: 'AUTH_004', message: 'You are not authorized to perform this action'},
+        {
+          code: 'AUTH_004',
+          message: 'You are not authorized to perform this action',
+        },
       ],
       correlation_id: 'test-correlation-id',
       timestamp: new Date().toISOString(),
@@ -165,7 +196,10 @@ describe('api client', () => {
   });
 
   it('clears the stored token when the session has genuinely ended', async () => {
-    await AsyncStorage.setItem(STORAGE_KEYS.AUTH_TOKEN, JSON.stringify('jwt-123'));
+    await AsyncStorage.setItem(
+      STORAGE_KEYS.AUTH_TOKEN,
+      JSON.stringify('jwt-123'),
+    );
     const client = createApiClient();
     const failure: ApiResponse<null> = {
       success: false,
@@ -189,16 +223,116 @@ describe('api client', () => {
 
     expect(await AsyncStorage.getItem(STORAGE_KEYS.AUTH_TOKEN)).toBeNull();
   });
+
+  it('keeps DEVICE_ID through a session teardown (FE-001)', async () => {
+    await AsyncStorage.setItem(
+      STORAGE_KEYS.AUTH_TOKEN,
+      JSON.stringify('jwt-123'),
+    );
+    await AsyncStorage.setItem(
+      STORAGE_KEYS.DEVICE_ID,
+      JSON.stringify('device-1'),
+    );
+    const client = createApiClient();
+    client.defaults.adapter = async config => {
+      throw new AxiosError('Unauthorized', 'ERR_BAD_REQUEST', config, null, {
+        data: {
+          success: false,
+          status_code: 401,
+          data: null,
+          errors: [{code: 'AUTH_003', message: 'Invalid token'}],
+          correlation_id: 'test-correlation-id',
+          timestamp: new Date().toISOString(),
+        },
+        status: 401,
+        statusText: 'Unauthorized',
+        headers: {},
+        config,
+      } as AxiosResponse);
+    };
+
+    await expect(client.get('/devices/list')).rejects.toBeTruthy();
+
+    expect(await AsyncStorage.getItem(STORAGE_KEYS.AUTH_TOKEN)).toBeNull();
+    expect(await AsyncStorage.getItem(STORAGE_KEYS.DEVICE_ID)).toContain(
+      'device-1',
+    );
+  });
+
+  it('sends a guest device token only when no session holds one (FE-002)', async () => {
+    await AsyncStorage.setItem(
+      STORAGE_KEYS.DEVICE_TOKEN,
+      JSON.stringify('device-jwt'),
+    );
+    const client = createApiClient();
+    const {adapter, seen} = respondWith(envelope({ok: true}));
+    client.defaults.adapter = adapter;
+
+    await client.put('/devices/device-1/heartbeat', {});
+    await AsyncStorage.setItem(
+      STORAGE_KEYS.AUTH_TOKEN,
+      JSON.stringify('user-jwt'),
+    );
+    await client.get('/devices/list');
+
+    expect(seen[0].headers[AUTHORIZATION_HEADER]).toBe('Bearer device-jwt');
+    expect(seen[1].headers[AUTHORIZATION_HEADER]).toBe('Bearer user-jwt');
+  });
 });
 
 describe('device service', () => {
-  it('returns null from getWifiMacAddress when location permission is denied', async () => {
+  it('returns null from getWifiMacAddress without location, and never asks', async () => {
     Platform.OS = 'android';
-    jest
-      .spyOn(PermissionsAndroid, 'request')
-      .mockResolvedValue(PermissionsAndroid.RESULTS.DENIED);
+    jest.spyOn(PermissionsAndroid, 'check').mockResolvedValue(false);
+    const request = jest.spyOn(PermissionsAndroid, 'request');
+    const requestMultiple = jest.spyOn(PermissionsAndroid, 'requestMultiple');
 
     await expect(getWifiMacAddress()).resolves.toBeNull();
+    // A heartbeat must never raise the system dialog (PLAY-016).
+    expect(request).not.toHaveBeenCalled();
+    expect(requestMultiple).not.toHaveBeenCalled();
+  });
+
+  it('reports approximate location, which reads no BSSID', async () => {
+    Platform.OS = 'android';
+    jest
+      .spyOn(PermissionsAndroid, 'check')
+      .mockImplementation(
+        async permission =>
+          permission === PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION,
+      );
+
+    await expect(getLocationPermission()).resolves.toBe('approximate');
+  });
+
+  it('asks for fine and coarse together and recognises a permanent refusal', async () => {
+    Platform.OS = 'android';
+    const {ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION} =
+      PermissionsAndroid.PERMISSIONS;
+    const requestMultiple = jest
+      .spyOn(PermissionsAndroid, 'requestMultiple')
+      .mockResolvedValue({
+        [ACCESS_FINE_LOCATION]: PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN,
+        [ACCESS_COARSE_LOCATION]: PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN,
+      } as never);
+
+    await expect(requestLocationPermission()).resolves.toBe('blocked');
+    expect(requestMultiple).toHaveBeenCalledWith([
+      ACCESS_FINE_LOCATION,
+      ACCESS_COARSE_LOCATION,
+    ]);
+  });
+
+  it('reports precise location once fine is granted', async () => {
+    Platform.OS = 'android';
+    const {ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION} =
+      PermissionsAndroid.PERMISSIONS;
+    jest.spyOn(PermissionsAndroid, 'requestMultiple').mockResolvedValue({
+      [ACCESS_FINE_LOCATION]: PermissionsAndroid.RESULTS.GRANTED,
+      [ACCESS_COARSE_LOCATION]: PermissionsAndroid.RESULTS.GRANTED,
+    } as never);
+
+    await expect(requestLocationPermission()).resolves.toBe('granted');
   });
 
   it('returns null from getBatteryLevel on platforms without a battery', async () => {
@@ -221,7 +355,8 @@ describe('alert service', () => {
     post: jest.Mock;
     getPaginated: jest.Mock;
   };
-  const alertModule = require('../src/services/alert') as typeof import('../src/services/alert');
+  const alertModule =
+    require('../src/services/alert') as typeof import('../src/services/alert');
 
   beforeEach(() => {
     apiModule.post.mockReset();
@@ -233,7 +368,9 @@ describe('alert service', () => {
 
     await alertModule.sendAlert({device_ids: []});
 
-    expect(apiModule.post).toHaveBeenCalledWith('/alerts/send', {device_ids: []});
+    expect(apiModule.post).toHaveBeenCalledWith('/alerts/send', {
+      device_ids: [],
+    });
   });
 
   it('surfaces per-device delivery status', async () => {
@@ -246,7 +383,10 @@ describe('alert service', () => {
         error_code: 'ALERT_004',
       },
     ];
-    apiModule.post.mockResolvedValue({alert_id: 'a1', delivery_status: delivery});
+    apiModule.post.mockResolvedValue({
+      alert_id: 'a1',
+      delivery_status: delivery,
+    });
 
     const result = await alertModule.sendAlert({device_ids: ['d1', 'd2']});
 
@@ -294,6 +434,16 @@ describe('websocket service', () => {
     expect(FakeSocket.instances[0].sent).toEqual(['jwt-123']);
   });
 
+  it('reports whether it is open to a listener that arrives late', () => {
+    expect(websocketService.isConnected()).toBe(false);
+    websocketService.connect('jwt-123');
+    FakeSocket.instances[0].onopen?.();
+
+    expect(websocketService.isConnected()).toBe(true);
+    websocketService.disconnect();
+    expect(websocketService.isConnected()).toBe(false);
+  });
+
   it('backs off exponentially between reconnect attempts', () => {
     websocketService.connect('jwt-123');
 
@@ -313,7 +463,11 @@ describe('websocket service', () => {
   it('stops retrying after WS_MAX_RECONNECT_ATTEMPTS', () => {
     websocketService.connect('jwt-123');
 
-    for (let attempt = 0; attempt <= WS_MAX_RECONNECT_ATTEMPTS + 1; attempt += 1) {
+    for (
+      let attempt = 0;
+      attempt <= WS_MAX_RECONNECT_ATTEMPTS + 1;
+      attempt += 1
+    ) {
       FakeSocket.instances[FakeSocket.instances.length - 1].onclose?.();
       jest.runOnlyPendingTimers();
     }

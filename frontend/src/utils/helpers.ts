@@ -1,7 +1,12 @@
 /** Small pure helpers shared across screens and components. */
 
 import {colors} from '@styles/theme';
-import type {Device, DeviceStatus, DeviceType} from '@/types/device';
+import type {
+  Device,
+  DeviceStatus,
+  DeviceStatusUpdate,
+  DeviceType,
+} from '@/types/device';
 
 import {
   BATTERY_LOW_THRESHOLD,
@@ -9,6 +14,7 @@ import {
   MINUTES_PER_HOUR,
   MS_PER_SECOND,
   SECONDS_PER_MINUTE,
+  WS_EVENTS,
 } from './constants';
 
 export interface StatusPalette {
@@ -142,13 +148,18 @@ export function getBatteryColor(batteryLevel: number | null): string {
 
 /**
  * Only UNKNOWN (left this WiFi) blocks an alert; push still reaches an OFFLINE
- * phone. Must match is_alertable on the server and in web/.
+ * phone. About the target only: anyone in the network may send (D12), and
+ * whose device it is never matters. Must match is_alertable on the server and
+ * in web/.
  */
 export function canReceiveAlert(status: DeviceStatus): boolean {
   return status !== 'UNKNOWN';
 }
 
-/** Guests are valid targets; only sending requires a user token. */
+/**
+ * Guests and other members' phones are valid targets; sending needs only a
+ * user token of someone in the network, which the server checks (D12).
+ */
 export function canSendAlertTo(device: Device): boolean {
   return canReceiveAlert(device.status);
 }
@@ -172,4 +183,48 @@ export function formatClockTime(isoTimestamp: string): string {
     hour: '2-digit',
     minute: '2-digit',
   });
+}
+
+/** Each device once, in first-seen order, holding its latest data (FE-003). */
+export function uniqueDevices(devices: Device[]): Device[] {
+  const byId = new Map<string, Device>();
+  devices.forEach(device => byId.set(device.device_id, device));
+  return [...byId.values()];
+}
+
+/**
+ * A status frame applied to the list in place, or null when only a refetch
+ * can tell what changed: a registration, a removal, a move, a device the list
+ * does not hold yet, or one that left the network (UNKNOWN is never listed).
+ * Mirrored in web/src/services/device.service.ts.
+ */
+export function applyStatusUpdate(
+  devices: Device[],
+  update: DeviceStatusUpdate,
+): Device[] | null {
+  const isListed = devices.some(
+    device => device.device_id === update.device_id,
+  );
+  if (
+    update.type !== WS_EVENTS.DEVICE_STATUS ||
+    update.status === 'UNKNOWN' ||
+    !isListed
+  ) {
+    return null;
+  }
+  return devices.map(device =>
+    device.device_id === update.device_id
+      ? {
+          ...device,
+          // Null means "unchanged", not "cleared".
+          status: update.status ?? device.status,
+          battery_level: update.battery ?? device.battery_level,
+          // ONLINE comes from a heartbeat; OFFLINE from the server noticing silence.
+          last_heartbeat:
+            update.status === 'ONLINE'
+              ? update.timestamp
+              : device.last_heartbeat,
+        }
+      : device,
+  );
 }

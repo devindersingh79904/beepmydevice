@@ -7,6 +7,8 @@ export interface UseAuthResult extends AuthState {
   login: (payload: LoginRequest) => Promise<void>;
   register: (payload: RegisterRequest) => Promise<void>;
   logout: () => Promise<void>;
+  acceptTerms: () => Promise<void>;
+  deleteAccount: (password: string) => Promise<void>;
 }
 
 export function useAuth(): UseAuthResult {

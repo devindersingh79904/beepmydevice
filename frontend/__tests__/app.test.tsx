@@ -12,6 +12,7 @@ import {usePushNotifications} from '../src/hooks/usePushNotifications';
 import {useToast} from '../src/hooks/useToast';
 import {RootNavigator} from '../src/navigation/RootNavigator';
 import {HEARTBEAT_INTERVAL_MS, STORAGE_KEYS} from '../src/utils/constants';
+import {TERMS_VERSION} from '../src/constants/legal';
 
 jest.mock('../src/services/auth');
 jest.mock('../src/services/device');
@@ -46,6 +47,20 @@ jest.mock('../src/navigation/AppNavigator', () => {
   };
 });
 
+jest.mock('../src/navigation/ConsentNavigator', () => {
+  const {Text} = require('react-native');
+  const ReactModule = require('react');
+  return {
+    ConsentNavigator: ({step}: {step: string}) =>
+      ReactModule.createElement(Text, null, `CONSENT ${step}`),
+  };
+});
+
+jest.mock('../src/hooks/useConsent');
+const useConsentMock = require('../src/hooks/useConsent') as {
+  useConsent: jest.Mock;
+};
+
 const authService = require('../src/services/auth') as jest.Mocked<
   typeof import('../src/services/auth')
 >;
@@ -65,6 +80,11 @@ const useAuthMock = require('../src/hooks/useAuth') as {useAuth: jest.Mock};
 
 beforeEach(() => {
   jest.clearAllMocks();
+  useConsentMock.useConsent.mockReturnValue({
+    isReady: true,
+    hasAcceptedTerms: true,
+    locationDisclosure: 'accepted',
+  });
   authService.getStoredToken.mockResolvedValue(null);
   authService.getStoredUser.mockResolvedValue(null);
   deviceService.getWifiMacAddress.mockResolvedValue('00:1A:2B:3C:4D:5E');
@@ -79,10 +99,14 @@ beforeEach(() => {
   });
   deviceService.detectDeviceType.mockReturnValue('android');
   deviceService.sendHeartbeat.mockResolvedValue(undefined);
-  notificationService.requestPermissionAndGetToken.mockResolvedValue(
-    'push-token',
+  notificationService.getNotificationStatus.mockResolvedValue('granted');
+  notificationService.requestNotificationPermission.mockResolvedValue(
+    'granted',
   );
+  notificationService.getPushToken.mockResolvedValue('push-token');
+  deviceService.getLocationPermission.mockResolvedValue('granted');
   notificationService.onTokenRefresh.mockReturnValue(jest.fn());
+  notificationService.getDeliveryChecks.mockResolvedValue(null);
   websocketService.onStatusUpdate.mockReturnValue(jest.fn());
   websocketService.onConnectionChange.mockReturnValue(jest.fn());
 });
@@ -103,22 +127,206 @@ describe('useToast', () => {
 });
 
 describe('usePushNotifications', () => {
-  it('requests permission on mount and reports the token', async () => {
-    const {result} = renderHook(() => usePushNotifications());
+  // The answers it stores belong to the install, so no test may see another's.
+  const clearStorage = (): Promise<void> =>
+    require('@react-native-async-storage/async-storage').default.clear();
+  beforeEach(clearStorage);
+  afterEach(clearStorage);
+
+  it('asks for nothing and fetches no token before consent', async () => {
+    const {result} = renderHook(() => usePushNotifications(false, null));
+
+    await act(async () => undefined);
+    expect(notificationService.getNotificationStatus).not.toHaveBeenCalled();
+    expect(notificationService.getPushToken).not.toHaveBeenCalled();
+    expect(result.current.pushToken).toBeNull();
+  });
+
+  it('reports the token once granted, and listens while it has one', async () => {
+    const {result} = renderHook(() => usePushNotifications(true, null));
 
     await waitFor(() => expect(result.current.pushToken).toBe('push-token'));
-    expect(result.current.hasPermission).toBe(true);
+    expect(result.current.status).toBe('granted');
     expect(notificationService.startListening).toHaveBeenCalled();
   });
 
-  it('reports no permission when the user declines', async () => {
-    notificationService.requestPermissionAndGetToken.mockResolvedValue(null);
+  it('explains before the first request, then asks once', async () => {
+    notificationService.getNotificationStatus.mockResolvedValue('denied');
+    notificationService.requestNotificationPermission.mockResolvedValue(
+      'denied',
+    );
 
-    const {result} = renderHook(() => usePushNotifications());
+    const {result} = renderHook(() => usePushNotifications(true, null));
 
-    await waitFor(() => expect(result.current.isRequesting).toBe(false));
-    expect(result.current.hasPermission).toBe(false);
+    await waitFor(() => expect(result.current.needsPrePrompt).toBe(true));
+    expect(result.current.isReady).toBe(false);
+    expect(
+      notificationService.requestNotificationPermission,
+    ).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await result.current.answerPrePrompt(true);
+    });
+
+    expect(result.current.needsPrePrompt).toBe(false);
+    expect(result.current.isReady).toBe(true);
+    expect(result.current.status).toBe('denied');
+    expect(
+      notificationService.requestNotificationPermission,
+    ).toHaveBeenCalledTimes(1);
     expect(notificationService.startListening).not.toHaveBeenCalled();
+  });
+
+  it('asks nothing when the explanation is put off', async () => {
+    notificationService.getNotificationStatus.mockResolvedValue('denied');
+
+    const {result} = renderHook(() => usePushNotifications(true, null));
+    await waitFor(() => expect(result.current.needsPrePrompt).toBe(true));
+
+    await act(async () => {
+      await result.current.answerPrePrompt(false);
+    });
+
+    expect(result.current.status).toBe('denied');
+    expect(result.current.isReady).toBe(true);
+    expect(
+      notificationService.requestNotificationPermission,
+    ).not.toHaveBeenCalled();
+  });
+
+  it('keeps a blocked answer across rechecks until granted (PLAY-049)', async () => {
+    const {AppState} = require('react-native');
+    let onChange: (state: string) => void = () => undefined;
+    jest
+      .spyOn(AppState, 'addEventListener')
+      .mockImplementation((_type: unknown, listener: unknown) => {
+        onChange = listener as (state: string) => void;
+        return {remove: jest.fn()};
+      });
+    const AsyncStorage =
+      require('@react-native-async-storage/async-storage').default;
+    await AsyncStorage.setItem(STORAGE_KEYS.NOTIFICATIONS_ASKED, 'true');
+    notificationService.getNotificationStatus.mockResolvedValue('denied');
+    notificationService.requestNotificationPermission.mockResolvedValue(
+      'blocked',
+    );
+
+    const {result, unmount} = renderHook(() => usePushNotifications(true, null));
+    await waitFor(() => expect(result.current.status).toBe('denied'));
+    await act(async () => {
+      await result.current.fixNotifications();
+    });
+    // The recheck after the dialog sees only "not granted".
+    await act(async () => onChange('active'));
+
+    expect(result.current.status).toBe('blocked');
+    unmount();
+
+    // And on the next launch: the first tap opens the settings.
+    const relaunched = renderHook(() => usePushNotifications(true, null));
+    await waitFor(() =>
+      expect(relaunched.result.current.status).toBe('blocked'),
+    );
+    await act(async () => {
+      await relaunched.result.current.fixNotifications();
+    });
+    expect(notificationService.openNotificationSettings).toHaveBeenCalled();
+
+    // Granted in the settings: blocked is forgotten.
+    notificationService.getNotificationStatus.mockResolvedValue('granted');
+    await act(async () => onChange('active'));
+    notificationService.getNotificationStatus.mockResolvedValue('denied');
+    await act(async () => onChange('active'));
+    expect(relaunched.result.current.status).toBe('denied');
+  });
+
+  it('opens the system settings when only they can help', async () => {
+    notificationService.getNotificationStatus.mockResolvedValue('blocked');
+
+    const {result} = renderHook(() => usePushNotifications(true, null));
+    await waitFor(() => expect(result.current.status).toBe('blocked'));
+
+    await act(async () => {
+      await result.current.fixNotifications();
+    });
+    expect(notificationService.openNotificationSettings).toHaveBeenCalled();
+  });
+
+  it('re-checks on return to the foreground and sends the new token', async () => {
+    const {AppState} = require('react-native');
+    let onChange: (state: string) => void = () => undefined;
+    jest
+      .spyOn(AppState, 'addEventListener')
+      .mockImplementation((_type: unknown, listener: unknown) => {
+        onChange = listener as (state: string) => void;
+        return {remove: jest.fn()};
+      });
+    notificationService.getNotificationStatus.mockResolvedValue('blocked');
+
+    const {result} = renderHook(() => usePushNotifications(true, null));
+    await waitFor(() => expect(result.current.status).toBe('blocked'));
+    expect(result.current.pushToken).toBeNull();
+
+    // The user turned notifications on in the settings and came back.
+    notificationService.getNotificationStatus.mockResolvedValue('granted');
+    await act(async () => onChange('active'));
+
+    await waitFor(() => expect(result.current.pushToken).toBe('push-token'));
+    expect(result.current.status).toBe('granted');
+  });
+});
+
+describe('usePushNotifications: sign-out and delivery (REL-014, REL-015)', () => {
+  it('replaces the push token when the account signs out', async () => {
+    const {result, rerender} = renderHook(
+      ({userId}: {userId: string | null}) => usePushNotifications(true, userId),
+      {initialProps: {userId: 'user-1' as string | null}},
+    );
+    await waitFor(() => expect(result.current.pushToken).toBe('push-token'));
+    notificationService.getPushToken.mockResolvedValue('fresh-token');
+
+    rerender({userId: null});
+
+    await waitFor(() => expect(result.current.pushToken).toBe('fresh-token'));
+    expect(notificationService.deletePushToken).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the token when a session is restored or begins', async () => {
+    const {result, rerender} = renderHook(
+      ({userId}: {userId: string | null}) => usePushNotifications(true, userId),
+      {initialProps: {userId: null as string | null}},
+    );
+    await waitFor(() => expect(result.current.pushToken).toBe('push-token'));
+
+    rerender({userId: 'user-1'});
+    await act(async () => undefined);
+
+    expect(notificationService.deletePushToken).not.toHaveBeenCalled();
+  });
+
+  it('stops a ringing alert and rechecks delivery on return to the app', async () => {
+    const {AppState, NativeModules} = require('react-native');
+    let onChange: (state: string) => void = () => undefined;
+    jest
+      .spyOn(AppState, 'addEventListener')
+      .mockImplementation((_type: unknown, listener: unknown) => {
+        onChange = listener as (state: string) => void;
+        return {remove: jest.fn()};
+      });
+    const {result} = renderHook(() => usePushNotifications(true, null));
+    await waitFor(() => expect(result.current.status).toBe('granted'));
+    notificationService.getDeliveryChecks.mockResolvedValue({
+      mayBePausedWhenUnused: true,
+      hasDndAccess: false,
+    });
+
+    await act(async () => onChange('active'));
+
+    expect(NativeModules.AlertAlarm.stop).toHaveBeenCalled();
+    expect(result.current.deliveryChecks).toEqual({
+      mayBePausedWhenUnused: true,
+      hasDndAccess: false,
+    });
   });
 });
 
@@ -127,7 +335,7 @@ describe('useDeviceRegistration', () => {
     jest.useFakeTimers();
 
     const {result} = renderHook(() =>
-      useDeviceRegistration('push-token', true, 'user-1', true),
+      useDeviceRegistration('push-token', true, 'user-1', true, true),
     );
 
     await waitFor(() => expect(result.current.deviceId).toBe('device-1'));
@@ -152,7 +360,7 @@ describe('useDeviceRegistration', () => {
     jest.useFakeTimers();
 
     const {result} = renderHook(() =>
-      useDeviceRegistration('push-token', true, 'user-1', true),
+      useDeviceRegistration('push-token', true, 'user-1', true, true),
     );
     await waitFor(() => expect(result.current.deviceId).toBe('device-1'));
     expect(deviceService.registerDevice).toHaveBeenCalledTimes(1);
@@ -185,7 +393,7 @@ describe('useDeviceRegistration', () => {
     ]);
 
     const {result} = renderHook(() =>
-      useDeviceRegistration('push-token', true, 'user-1', true),
+      useDeviceRegistration('push-token', true, 'user-1', true, true),
     );
     await waitFor(() => expect(result.current.deviceId).toBe('device-1'));
     await waitFor(() =>
@@ -205,7 +413,7 @@ describe('useDeviceRegistration', () => {
     jest.useFakeTimers();
 
     const {result} = renderHook(() =>
-      useDeviceRegistration('push-token', true, 'user-1', true),
+      useDeviceRegistration('push-token', true, 'user-1', true, true),
     );
     await waitFor(() => expect(result.current.deviceId).toBe('device-1'));
 
@@ -220,27 +428,34 @@ describe('useDeviceRegistration', () => {
     jest.useRealTimers();
   });
 
-  it('asks a new guest for an invite when the server requires one', async () => {
+  it('asks a removed guest for an invite and forgets its row', async () => {
+    const AsyncStorage =
+      require('@react-native-async-storage/async-storage').default;
+    await AsyncStorage.setItem(
+      STORAGE_KEYS.DEVICE_ID,
+      JSON.stringify('guest-row'),
+    );
     deviceService.registerDevice.mockRejectedValueOnce([
       {code: 'INVITE_002', message: 'needs an invite', field: 'invite_code'},
     ]);
 
     const {result} = renderHook(() =>
-      useDeviceRegistration('push-token', true, null, true),
+      useDeviceRegistration('push-token', true, null, true, true),
     );
 
     await waitFor(() => expect(result.current.needsInvite).toBe(true));
     expect(result.current.deviceId).toBeNull();
+    await expect(
+      AsyncStorage.getItem(STORAGE_KEYS.DEVICE_ID),
+    ).resolves.toBeNull();
   });
 
-  it('joins with an invite code and clears the invite prompt', async () => {
-    deviceService.registerDevice.mockRejectedValueOnce([
-      {code: 'INVITE_002', message: 'needs an invite'},
-    ]);
+  it('joins with an invite code, the only way a signed-out phone registers', async () => {
     const {result} = renderHook(() =>
-      useDeviceRegistration('push-token', true, null, true),
+      useDeviceRegistration('push-token', true, null, true, true),
     );
-    await waitFor(() => expect(result.current.needsInvite).toBe(true));
+    await act(async () => undefined);
+    expect(deviceService.registerDevice).not.toHaveBeenCalled();
     deviceService.registerDevice.mockResolvedValueOnce({
       device_id: 'guest-1',
       is_guest: true,
@@ -268,7 +483,7 @@ describe('useDeviceRegistration', () => {
 
   it('claims this WiFi as a network of its own on request', async () => {
     const {result} = renderHook(() =>
-      useDeviceRegistration('push-token', true, 'user-1', true),
+      useDeviceRegistration('push-token', true, 'user-1', true, true),
     );
     await waitFor(() => expect(result.current.deviceId).toBe('device-1'));
     deviceService.registerDevice.mockResolvedValueOnce({
@@ -301,7 +516,7 @@ describe('useDeviceRegistration', () => {
     const AsyncStorage =
       require('@react-native-async-storage/async-storage').default;
     const {result} = renderHook(() =>
-      useDeviceRegistration('push-token', true, 'user-1', true),
+      useDeviceRegistration('push-token', true, 'user-1', true, true),
     );
     await waitFor(() => expect(result.current.deviceId).toBe('device-1'));
     await AsyncStorage.setItem(
@@ -330,9 +545,9 @@ describe('useDeviceRegistration', () => {
 
   it('reports no WiFi instead of joining when the BSSID is unreadable', async () => {
     const {result} = renderHook(() =>
-      useDeviceRegistration('push-token', true, null, true),
+      useDeviceRegistration('push-token', true, null, true, true),
     );
-    await waitFor(() => expect(result.current.deviceId).toBe('device-1'));
+    await act(async () => undefined);
     deviceService.getWifiMacAddress.mockResolvedValue(null);
 
     let outcome: unknown;
@@ -343,23 +558,88 @@ describe('useDeviceRegistration', () => {
     expect(outcome).toEqual({kind: 'no-wifi'});
   });
 
-  it('asks for location permission when the BSSID cannot be read', async () => {
+  it('says why the BSSID cannot be read, and asks only when told to', async () => {
     deviceService.getWifiMacAddress.mockResolvedValue(null);
+    deviceService.getLocationPermission.mockResolvedValue('approximate');
+    deviceService.requestLocationPermission.mockResolvedValue('granted');
 
     const {result} = renderHook(() =>
-      useDeviceRegistration('push-token', true, 'user-1', true),
+      useDeviceRegistration('push-token', true, 'user-1', true, true),
     );
 
     await waitFor(() =>
-      expect(result.current.needsLocationPermission).toBe(true),
+      expect(result.current.locationIssue).toBe('approximate'),
     );
     expect(deviceService.registerDevice).not.toHaveBeenCalled();
+    expect(deviceService.requestLocationPermission).not.toHaveBeenCalled();
+
+    deviceService.getWifiMacAddress.mockResolvedValue('00:1A:2B:3C:4D:5E');
+    await act(async () => {
+      await result.current.fixLocation();
+    });
+
+    expect(deviceService.requestLocationPermission).toHaveBeenCalled();
+    await waitFor(() => expect(result.current.locationIssue).toBeNull());
+    expect(deviceService.registerDevice).toHaveBeenCalled();
+  });
+
+  it('opens the settings for a permanently refused location', async () => {
+    deviceService.getWifiMacAddress.mockResolvedValue(null);
+    deviceService.getLocationPermission.mockResolvedValue('denied');
+    deviceService.requestLocationPermission.mockResolvedValue('blocked');
+
+    const {result} = renderHook(() =>
+      useDeviceRegistration('push-token', true, 'user-1', true, true),
+    );
+    await waitFor(() => expect(result.current.locationIssue).toBe('denied'));
+
+    await act(async () => {
+      await result.current.fixLocation();
+    });
+    await waitFor(() => expect(result.current.locationIssue).toBe('blocked'));
+
+    await act(async () => {
+      await result.current.fixLocation();
+    });
+    expect(deviceService.openAppSettings).toHaveBeenCalled();
+  });
+
+  it('sends nothing before consent', async () => {
+    const {result} = renderHook(() =>
+      useDeviceRegistration('push-token', true, 'user-1', true, false),
+    );
+
+    await act(async () => undefined);
+    expect(deviceService.getWifiMacAddress).not.toHaveBeenCalled();
+    expect(deviceService.registerDevice).not.toHaveBeenCalled();
+    expect(result.current.deviceId).toBeNull();
+  });
+
+  it('never registers a signed-out phone as a bare guest', async () => {
+    renderHook(() =>
+      useDeviceRegistration('push-token', true, null, true, true),
+    );
+
+    await act(async () => undefined);
+    expect(deviceService.registerDevice).not.toHaveBeenCalled();
+  });
+
+  it('sends the accepted terms version with a registration', async () => {
+    renderHook(() =>
+      useDeviceRegistration('push-token', true, 'user-1', true, true),
+    );
+
+    await waitFor(() =>
+      expect(deviceService.registerDevice).toHaveBeenCalledWith(
+        expect.objectContaining({terms_version: TERMS_VERSION}),
+      ),
+    );
   });
 
   it('does not register until the push token has settled', async () => {
     const {rerender} = renderHook(
       ({ready}: {ready: boolean}) =>
-        useDeviceRegistration('push-token', ready, 'user-1', true),
+        useDeviceRegistration('push-token', ready, 'user-1', true, true),
       {initialProps: {ready: false}},
     );
 
@@ -374,25 +654,23 @@ describe('useDeviceRegistration', () => {
     expect(deviceService.registerDevice).toHaveBeenCalledTimes(1);
   });
 
-  it('registers again when a different account signs in', async () => {
+  it('registers once an account signs in on a fresh install', async () => {
     const {rerender} = renderHook(
       ({uid}: {uid: string | null}) =>
-        useDeviceRegistration('push-token', true, uid, true),
+        useDeviceRegistration('push-token', true, uid, true, true),
       {initialProps: {uid: null as string | null}},
     );
 
-    await waitFor(() =>
-      expect(deviceService.registerDevice).toHaveBeenCalled(),
-    );
-    expect(deviceService.registerDevice).toHaveBeenCalledTimes(1);
+    await act(async () => undefined);
+    expect(deviceService.registerDevice).not.toHaveBeenCalled();
 
     rerender({uid: 'user-1'});
     await waitFor(() =>
-      expect(deviceService.registerDevice).toHaveBeenCalledTimes(2),
+      expect(deviceService.registerDevice).toHaveBeenCalledTimes(1),
     );
   });
 
-  it('retires the guest row when the user signs in', async () => {
+  it('lets the server turn the guest row into the account row on sign-in', async () => {
     const AsyncStorage =
       require('@react-native-async-storage/async-storage').default;
     await AsyncStorage.setItem(
@@ -402,17 +680,102 @@ describe('useDeviceRegistration', () => {
 
     const {rerender} = renderHook(
       ({uid}: {uid: string | null}) =>
-        useDeviceRegistration('push-token', true, uid, true),
+        useDeviceRegistration('push-token', true, uid, true, true),
       {initialProps: {uid: null as string | null}},
     );
     await waitFor(() =>
-      expect(deviceService.registerDevice).toHaveBeenCalled(),
+      expect(deviceService.registerDevice).toHaveBeenCalledTimes(1),
     );
 
     rerender({uid: 'user-1'});
     await waitFor(() =>
-      expect(deviceService.removeDevice).toHaveBeenCalledWith('guest-row'),
+      expect(deviceService.registerDevice).toHaveBeenCalledTimes(2),
     );
+    // Same install id both times; no client-side DELETE (FE-001).
+    expect(
+      deviceService.registerDevice.mock.calls.map(([body]) => body.install_id),
+    ).toEqual(['test-install-id', 'test-install-id']);
+    expect(deviceService.removeDevice).not.toHaveBeenCalled();
+  });
+
+  it('keeps one registration through sign-out, sign-in and relaunch (FE-001)', async () => {
+    const {rerender, unmount} = renderHook(
+      ({uid}: {uid: string | null}) =>
+        useDeviceRegistration('push-token', true, uid, true, true),
+      {initialProps: {uid: 'user-1' as string | null}},
+    );
+    await waitFor(() =>
+      expect(deviceService.registerDevice).toHaveBeenCalledTimes(1),
+    );
+
+    rerender({uid: null});
+    await act(async () => undefined);
+    // Signed out: no guest registration, and nothing deleted.
+    expect(deviceService.registerDevice).toHaveBeenCalledTimes(1);
+
+    rerender({uid: 'user-1'});
+    await waitFor(() =>
+      expect(deviceService.registerDevice).toHaveBeenCalledTimes(2),
+    );
+    unmount();
+
+    const relaunched = renderHook(() =>
+      useDeviceRegistration('push-token', true, 'user-1', true, true),
+    );
+    await waitFor(() =>
+      expect(relaunched.result.current.deviceId).toBe('device-1'),
+    );
+
+    const installIds = deviceService.registerDevice.mock.calls.map(
+      ([body]) => body.install_id,
+    );
+    expect(new Set(installIds)).toEqual(new Set(['test-install-id']));
+    expect(deviceService.removeDevice).not.toHaveBeenCalled();
+  });
+
+  it('queues a registration asked for while one is out, never drops it (FE-002)', async () => {
+    let finishFirst: () => void = () => undefined;
+    deviceService.registerDevice.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finishFirst = () =>
+            resolve({
+              device_id: 'guest-row',
+              is_guest: true,
+              device_token: 'device-jwt',
+              network_name: 'Home-WiFi',
+              status: 'ONLINE',
+            });
+        }),
+    );
+    const AsyncStorage =
+      require('@react-native-async-storage/async-storage').default;
+    await AsyncStorage.setItem(
+      STORAGE_KEYS.DEVICE_ID,
+      JSON.stringify('guest-row'),
+    );
+
+    const {result, rerender} = renderHook(
+      ({uid, token}: {uid: string | null; token: string}) =>
+        useDeviceRegistration(token, true, uid, true, true),
+      {initialProps: {uid: null as string | null, token: 'push-token'}},
+    );
+    await waitFor(() =>
+      expect(deviceService.registerDevice).toHaveBeenCalledTimes(1),
+    );
+
+    // A sign-in and a token rotation while the guest registration is out.
+    rerender({uid: 'user-1', token: 'push-token'});
+    rerender({uid: 'user-1', token: 'rotated-token'});
+    await act(async () => undefined);
+    expect(deviceService.registerDevice).toHaveBeenCalledTimes(1);
+
+    await act(async () => finishFirst());
+
+    await waitFor(() => expect(result.current.deviceId).toBe('device-1'));
+    const calls = deviceService.registerDevice.mock.calls;
+    // Strictly one at a time, and the last one carries the latest token.
+    expect(calls[calls.length - 1][0].push_token).toBe('rotated-token');
   });
 
   it('keeps the owned row when the user signs out', async () => {
@@ -425,7 +788,7 @@ describe('useDeviceRegistration', () => {
 
     const {rerender} = renderHook(
       ({uid}: {uid: string | null}) =>
-        useDeviceRegistration('push-token', true, uid, true),
+        useDeviceRegistration('push-token', true, uid, true, true),
       {initialProps: {uid: 'user-1' as string | null}},
     );
     await waitFor(() =>
@@ -450,7 +813,7 @@ describe('useDeviceRegistration', () => {
 
     const {rerender} = renderHook(
       ({uid, ready}: {uid: string | null; ready: boolean}) =>
-        useDeviceRegistration('push-token', true, uid, ready),
+        useDeviceRegistration('push-token', true, uid, ready, true),
       {initialProps: {uid: null as string | null, ready: false}},
     );
 
@@ -471,7 +834,7 @@ describe('useDeviceRegistration', () => {
     );
 
     const {result} = renderHook(() =>
-      useDeviceRegistration(null, true, 'user-1', true),
+      useDeviceRegistration(null, true, 'user-1', true, true),
     );
 
     await waitFor(() => expect(result.current.deviceId).toBeTruthy());
@@ -506,12 +869,74 @@ describe('RootNavigator', () => {
     useAuthMock.useAuth.mockReturnValue({
       isAuthenticated: true,
       isLoading: false,
-      user: {user_id: 'u1', email: 'dev@example.com', created_at: ''},
+      user: {
+        user_id: 'u1',
+        email: 'dev@example.com',
+        created_at: '',
+        terms_version: TERMS_VERSION,
+      },
     });
 
     render(<RootNavigator />);
 
     expect(screen.getByText('APP STACK')).toBeTruthy();
     expect(screen.queryByText('AUTH STACK')).toBeNull();
+  });
+
+  it('asks a new install to accept the terms before anything else', () => {
+    useConsentMock.useConsent.mockReturnValue({
+      isReady: true,
+      hasAcceptedTerms: false,
+      locationDisclosure: 'unanswered',
+    });
+    useAuthMock.useAuth.mockReturnValue({
+      isAuthenticated: false,
+      isLoading: false,
+    });
+
+    render(<RootNavigator />);
+
+    expect(screen.getByText('CONSENT TermsAccept')).toBeTruthy();
+    expect(screen.queryByText('AUTH STACK')).toBeNull();
+  });
+
+  it('asks an account to accept again when the terms version changes', () => {
+    useAuthMock.useAuth.mockReturnValue({
+      isAuthenticated: true,
+      isLoading: false,
+      user: {
+        user_id: 'u1',
+        email: 'dev@example.com',
+        created_at: '',
+        terms_version: '2000-01-01',
+      },
+    });
+
+    render(<RootNavigator />);
+
+    expect(screen.getByText('CONSENT TermsAccept')).toBeTruthy();
+    expect(screen.queryByText('APP STACK')).toBeNull();
+  });
+
+  it('shows the location disclosure to an account that has not answered it', () => {
+    useConsentMock.useConsent.mockReturnValue({
+      isReady: true,
+      hasAcceptedTerms: false,
+      locationDisclosure: 'unanswered',
+    });
+    useAuthMock.useAuth.mockReturnValue({
+      isAuthenticated: true,
+      isLoading: false,
+      user: {
+        user_id: 'u1',
+        email: 'dev@example.com',
+        created_at: '',
+        terms_version: TERMS_VERSION,
+      },
+    });
+
+    render(<RootNavigator />);
+
+    expect(screen.getByText('CONSENT LocationDisclosure')).toBeTruthy();
   });
 });

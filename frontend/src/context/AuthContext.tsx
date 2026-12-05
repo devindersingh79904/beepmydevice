@@ -10,15 +10,16 @@ import React, {
   type ReactNode,
 } from 'react';
 
+import {TERMS_VERSION} from '@/constants/legal';
 import type {
   AuthState,
+  AuthToken,
   LoginRequest,
   RegisterRequest,
   User,
 } from '@/types/user';
 import * as authService from '@services/auth';
 import {isApiErrorArray} from '@services/api';
-import * as notificationService from '@services/notification';
 import {setUnauthorizedHandler} from '@utils/api-client';
 import {getLogger} from '@utils/logger';
 
@@ -30,6 +31,10 @@ export interface AuthContextValue extends AuthState {
   login: (payload: LoginRequest) => Promise<void>;
   register: (payload: RegisterRequest) => Promise<void>;
   logout: () => Promise<void>;
+  /** Records acceptance of the current terms for this account. */
+  acceptTerms: () => Promise<void>;
+  /** Deletes the account and everything it owns, after a password re-check. */
+  deleteAccount: (password: string) => Promise<void>;
 }
 
 export const AuthContext = createContext<AuthContextValue | undefined>(
@@ -50,7 +55,6 @@ export function AuthProvider({children}: AuthProviderProps): React.JSX.Element {
   const forgetSession = useCallback((): void => {
     setUser(null);
     setToken(null);
-    notificationService.stopListening();
   }, []);
 
   useEffect(() => {
@@ -59,7 +63,7 @@ export function AuthProvider({children}: AuthProviderProps): React.JSX.Element {
         authService.getStoredToken(),
         authService.getStoredUser(),
       ]);
-      // A token with no user is a guest's device token, which is not a session.
+      // Both or neither: a token alone is not a session.
       const isSignedIn = storedToken !== null && storedUser !== null;
       setToken(isSignedIn ? storedToken : null);
       setUser(isSignedIn ? storedUser : null);
@@ -96,24 +100,32 @@ export function AuthProvider({children}: AuthProviderProps): React.JSX.Element {
     [errorContext],
   );
 
-  const login = useCallback(
-    (payload: LoginRequest): Promise<void> =>
+  /**
+   * Token and user land in one render. Set apart, one render had a session
+   * with no user, read as unaccepted terms, so a new account was asked to
+   * accept again right after sign-up (PLAY-047).
+   */
+  const startSession = useCallback(
+    (issue: () => Promise<AuthToken>): Promise<void> =>
       attempt(async () => {
-        const issued = await authService.login(payload);
+        const issued = await issue();
+        const signedIn = await authService.getStoredUser();
         setToken(issued.token);
-        setUser(await authService.getStoredUser());
+        setUser(signedIn);
       }),
     [attempt],
   );
 
+  const login = useCallback(
+    (payload: LoginRequest): Promise<void> =>
+      startSession(() => authService.login(payload)),
+    [startSession],
+  );
+
   const register = useCallback(
     (payload: RegisterRequest): Promise<void> =>
-      attempt(async () => {
-        const issued = await authService.register(payload);
-        setToken(issued.token);
-        setUser(await authService.getStoredUser());
-      }),
-    [attempt],
+      startSession(() => authService.register(payload)),
+    [startSession],
   );
 
   const logout = useCallback(async (): Promise<void> => {
@@ -121,17 +133,46 @@ export function AuthProvider({children}: AuthProviderProps): React.JSX.Element {
     forgetSession();
   }, [forgetSession]);
 
+  const acceptTerms = useCallback(
+    (): Promise<void> =>
+      attempt(async () => {
+        setUser(await authService.acceptTerms(TERMS_VERSION));
+      }),
+    [attempt],
+  );
+
+  const deleteAccount = useCallback(
+    (password: string): Promise<void> =>
+      attempt(async () => {
+        await authService.deleteAccount(password);
+        forgetSession();
+      }),
+    [attempt, forgetSession],
+  );
+
   const value = useMemo(
     (): AuthContextValue => ({
       user,
       token,
-      isAuthenticated: token !== null,
+      // Both, so no render can be signed in without knowing who.
+      isAuthenticated: token !== null && user !== null,
       isLoading,
       login,
       register,
       logout,
+      acceptTerms,
+      deleteAccount,
     }),
-    [isLoading, login, logout, register, token, user],
+    [
+      acceptTerms,
+      deleteAccount,
+      isLoading,
+      login,
+      logout,
+      register,
+      token,
+      user,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

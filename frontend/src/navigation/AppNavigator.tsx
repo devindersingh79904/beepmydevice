@@ -1,15 +1,18 @@
-/** Stack shown while signed in: dashboard, device detail, settings, profile. */
+/** Stack shown while signed in: dashboard, device detail, settings, profile, legal. */
 
 import React from 'react';
 import {createNativeStackNavigator} from '@react-navigation/native-stack';
 
+import type {LegalDocumentId} from '@/constants/legal';
+
 import {DashboardScreen} from '@screens/AppStack/DashboardScreen';
+import {DeleteAccountScreen} from '@screens/AppStack/DeleteAccountScreen';
 import {DeviceDetailScreen} from '@screens/AppStack/DeviceDetailScreen';
 import {InviteScreen} from '@screens/AppStack/InviteScreen';
 import {MembersScreen} from '@screens/AppStack/MembersScreen';
 import {JoinNetworkScreen} from '@screens/AuthStack/JoinNetworkScreen';
 import {NotificationSettingsScreen} from '@screens/AppStack/NotificationSettingsScreen';
-import {PrivacyPolicyScreen} from '@screens/AppStack/PrivacyPolicyScreen';
+import {LegalDocumentScreen} from '@screens/AppStack/LegalDocumentScreen';
 import {ProfileScreen} from '@screens/AppStack/ProfileScreen';
 import {SettingsScreen} from '@screens/AppStack/SettingsScreen';
 
@@ -19,10 +22,11 @@ export type AppStackParamList = {
   Settings: undefined;
   NotificationSettings: undefined;
   Profile: undefined;
-  PrivacyPolicy: undefined;
+  Legal: {document: LegalDocumentId};
   Invite: undefined;
   JoinNetwork: undefined;
   Members: undefined;
+  DeleteAccount: undefined;
 };
 
 const Stack = createNativeStackNavigator<AppStackParamList>();
@@ -40,10 +44,11 @@ export function AppNavigator(): React.JSX.Element {
         component={NotificationSettingsScreen}
       />
       <Stack.Screen name="Profile" component={ProfileScreen} />
-      <Stack.Screen name="PrivacyPolicy" component={PrivacyPolicyScreen} />
+      <Stack.Screen name="Legal" component={LegalDocumentScreen} />
       <Stack.Screen name="Invite" component={InviteScreen} />
       <Stack.Screen name="JoinNetwork" component={JoinNetworkScreen} />
       <Stack.Screen name="Members" component={MembersScreen} />
+      <Stack.Screen name="DeleteAccount" component={DeleteAccountScreen} />
     </Stack.Navigator>
   );
 }

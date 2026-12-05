@@ -1,3 +1,4 @@
+import {TERMS_VERSION} from '../src/constants/legal';
 import React from 'react';
 import {
   act,
@@ -11,9 +12,14 @@ import {
 import {AuthProvider} from '../src/context/AuthContext';
 import {DeviceProvider} from '../src/context/DeviceContext';
 import {ErrorProvider} from '../src/context/ErrorContext';
-import {RegistrationContext} from '../src/context/RegistrationContext';
+import {
+  RegistrationContext,
+  type RegistrationContextValue,
+} from '../src/context/RegistrationContext';
+import {SETUP_STRINGS} from '../src/constants/strings';
 import {useAlerts} from '../src/hooks/useAlerts';
 import {useDeviceAlertHistory} from '../src/hooks/useDeviceAlertHistory';
+import {useDevices} from '../src/hooks/useDevices';
 import {usePreferences} from '../src/hooks/usePreferences';
 import {ForgotPasswordScreen} from '../src/screens/AuthStack/ForgotPasswordScreen';
 import {NotificationSettingsScreen} from '../src/screens/AppStack/NotificationSettingsScreen';
@@ -55,9 +61,16 @@ const ALL_ON = {
   alert_on_silent: false,
 };
 
-const registration = {
+const registration: RegistrationContextValue = {
   needsInvite: false,
-  needsLocationPermission: false,
+  locationIssue: null,
+  fixLocation: jest.fn(),
+  deviceId: null,
+  notificationStatus: 'granted',
+  fixNotifications: jest.fn(async () => undefined),
+  deliveryChecks: null,
+  fixPausing: jest.fn(async () => undefined),
+  allowDnd: jest.fn(async () => undefined),
   joinWithCode: jest.fn(),
   claimThisWifi: jest.fn(),
   reregister: jest.fn(),
@@ -84,6 +97,7 @@ beforeEach(() => {
     user_id: 'user-1',
     email: 'dev@example.com',
     created_at: new Date().toISOString(),
+    terms_version: TERMS_VERSION,
   });
   authService.getPreferences.mockResolvedValue(ALL_ON);
   authService.updatePreferences.mockResolvedValue(ALL_ON);
@@ -394,6 +408,135 @@ describe('sendAlert delivery reporting', () => {
       sent = await result.current.sendAlert(['device-1', 'device-2']);
     });
     expect(sent).toBe(true);
+  });
+});
+
+describe('system notification state', () => {
+  afterEach(() => {
+    registration.notificationStatus = 'granted';
+  });
+
+  it('shows the push toggle off while the system blocks notifications', async () => {
+    registration.notificationStatus = 'blocked';
+    render(
+      <Providers>
+        <SettingsScreen />
+      </Providers>,
+    );
+
+    const subLabel = await screen.findByText(SETUP_STRINGS.SYSTEM_OFF_SUB);
+    fireEvent.press(subLabel);
+    expect(registration.fixNotifications).toHaveBeenCalled();
+  });
+
+  it('reports the system setting on the notification screen', async () => {
+    registration.notificationStatus = 'denied';
+    render(
+      <Providers>
+        <NotificationSettingsScreen />
+      </Providers>,
+    );
+
+    expect(
+      await screen.findByText(SETUP_STRINGS.SYSTEM_NOTIFICATIONS),
+    ).toBeTruthy();
+    expect(screen.getByText(SETUP_STRINGS.SYSTEM_OFF)).toBeTruthy();
+  });
+});
+
+describe('network name (FE-019)', () => {
+  it('is read again once location is granted and the app returns', async () => {
+    const {AppState} = require('react-native');
+    let onChange: (state: string) => void = () => undefined;
+    jest
+      .spyOn(AppState, 'addEventListener')
+      .mockImplementation((_type: unknown, listener: unknown) => {
+        onChange = listener as (state: string) => void;
+        return {remove: jest.fn()};
+      });
+    // First sign-in: the list loads before the location grant.
+    deviceService.getWifiNetworkName.mockResolvedValue(null);
+    const {result} = renderHook(() => useDevices(), {wrapper: Providers});
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.networkName).toBeNull();
+
+    deviceService.getWifiNetworkName.mockResolvedValue('Home-WiFi');
+    await act(async () => onChange('active'));
+
+    await waitFor(() => expect(result.current.networkName).toBe('Home-WiFi'));
+  });
+});
+
+describe('NotificationSettingsScreen: keeping alerts ringing', () => {
+  afterEach(() => {
+    registration.deliveryChecks = null;
+  });
+
+  it('shows nothing about delivery where it does not apply', async () => {
+    render(
+      <Providers>
+        <NotificationSettingsScreen />
+      </Providers>,
+    );
+
+    await screen.findByText(SETUP_STRINGS.SYSTEM_NOTIFICATIONS);
+    expect(screen.queryByText(SETUP_STRINGS.HIBERNATION_ROW)).toBeNull();
+  });
+
+  it('explains app pausing and opens its setting (REL-014)', async () => {
+    registration.deliveryChecks = {
+      mayBePausedWhenUnused: true,
+      hasDndAccess: false,
+    };
+    render(
+      <Providers>
+        <NotificationSettingsScreen />
+      </Providers>,
+    );
+
+    fireEvent.press(await screen.findByText(SETUP_STRINGS.HIBERNATION_ROW));
+    expect(registration.fixPausing).toHaveBeenCalled();
+    // Do Not Disturb matters only to alerts that ring through silent mode.
+    expect(screen.queryByText(SETUP_STRINGS.DND_ROW)).toBeNull();
+  });
+
+  it('offers Do Not Disturb access once alerts ring through silent', async () => {
+    registration.deliveryChecks = {
+      mayBePausedWhenUnused: false,
+      hasDndAccess: false,
+    };
+    authService.getPreferences.mockResolvedValue({
+      ...ALL_ON,
+      alert_on_silent: true,
+    });
+    render(
+      <Providers>
+        <NotificationSettingsScreen />
+      </Providers>,
+    );
+
+    expect(await screen.findByText(SETUP_STRINGS.DND_EXPLAIN)).toBeTruthy();
+    fireEvent.press(screen.getByText(SETUP_STRINGS.DND_ROW));
+    expect(registration.allowDnd).toHaveBeenCalled();
+  });
+
+  it('does nothing on tap once Do Not Disturb access is granted', async () => {
+    registration.deliveryChecks = {
+      mayBePausedWhenUnused: false,
+      hasDndAccess: true,
+    };
+    authService.getPreferences.mockResolvedValue({
+      ...ALL_ON,
+      alert_on_silent: true,
+    });
+    render(
+      <Providers>
+        <NotificationSettingsScreen />
+      </Providers>,
+    );
+
+    fireEvent.press(await screen.findByText(SETUP_STRINGS.DND_ALLOWED));
+    expect(registration.allowDnd).not.toHaveBeenCalled();
   });
 });
 

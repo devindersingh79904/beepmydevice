@@ -57,7 +57,7 @@ async def get_current_user_id(
 
     Raises:
         HTTPException: 401 with AUTH_002 when the token is expired, or AUTH_003
-            when it is missing or malformed.
+            when it is missing, malformed, revoked or its account deleted.
     """
     token = _extract_bearer_token(request)
     if token is None:

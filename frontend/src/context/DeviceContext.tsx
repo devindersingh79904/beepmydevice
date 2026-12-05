@@ -1,4 +1,7 @@
-/** Owns the shared device list and applies WebSocket status updates. */
+/**
+ * Owns the shared device list: every page of it, each device once, kept live
+ * by the status WebSocket and refetched when the app returns to the foreground.
+ */
 
 import React, {
   createContext,
@@ -6,6 +9,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -15,12 +19,15 @@ import type {
   Device,
   DeviceStatusUpdate,
 } from '@/types/device';
+import {useAppActive} from '@hooks/useAppActive';
 import {isApiErrorArray} from '@services/api';
 import * as alertService from '@services/alert';
 import * as deviceService from '@services/device';
 import * as websocketService from '@services/websocket';
-import {DEFAULT_PAGE_SIZE, FIRST_PAGE} from '@utils/constants';
+import {FIRST_PAGE, MAX_PAGE_SIZE} from '@utils/constants';
+import {applyStatusUpdate, uniqueDevices} from '@utils/helpers';
 import {getLogger} from '@utils/logger';
+import {coalesce} from '@utils/serial';
 
 import {AuthContext} from './AuthContext';
 import {ErrorContext} from './ErrorContext';
@@ -32,9 +39,7 @@ export interface DeviceContextValue {
   networkName: string | null;
   isLoading: boolean;
   isRefreshing: boolean;
-  hasMore: boolean;
   refresh: () => Promise<void>;
-  loadMore: () => Promise<void>;
   removeDevice: (deviceId: string) => Promise<void>;
   isSending: boolean;
   lastDelivery: AlertDeliveryStatus[];
@@ -49,6 +54,27 @@ interface DeviceProviderProps {
   children: ReactNode;
 }
 
+/**
+ * Every page, in the API's largest page size, merged by device_id (FE-003,
+ * FE-004): the dashboard and the Settings counts both need the whole list.
+ */
+async function fetchEveryPage(): Promise<Device[]> {
+  const items: Device[] = [];
+  let page = FIRST_PAGE;
+  let hasNext = true;
+  while (hasNext) {
+    const result = await deviceService.listDevices({
+      page,
+      limit: MAX_PAGE_SIZE,
+    });
+    items.push(...result.items);
+    hasNext =
+      result.pagination.has_next && page < result.pagination.total_pages;
+    page += 1;
+  }
+  return uniqueDevices(items);
+}
+
 export function DeviceProvider({
   children,
 }: DeviceProviderProps): React.JSX.Element {
@@ -59,12 +85,19 @@ export function DeviceProvider({
   const [networkName, setNetworkName] = useState<string | null>(null);
   const [isLoading, setLoading] = useState(false);
   const [isRefreshing, setRefreshing] = useState(false);
-  const [page, setPage] = useState(FIRST_PAGE);
-  const [hasMore, setHasMore] = useState(false);
   const [isSending, setSending] = useState(false);
   const [lastDelivery, setLastDelivery] = useState<AlertDeliveryStatus[]>([]);
+  // Read by the frame handler between renders; always set with the state.
+  const devicesRef = useRef<Device[]>([]);
+  // Bumped on sign-out, so a list fetched for the old session is dropped.
+  const session = useRef(0);
 
   const isAuthenticated = auth?.isAuthenticated ?? false;
+
+  const show = useCallback((next: Device[]): void => {
+    devicesRef.current = next;
+    setDevices(next);
+  }, []);
 
   const report = useCallback(
     (error: unknown): void => {
@@ -77,52 +110,64 @@ export function DeviceProvider({
     [errorContext],
   );
 
-  const load = useCallback(
-    async (targetPage: number, replace: boolean): Promise<void> => {
-      try {
-        const {items, pagination} = await deviceService.listDevices({
-          page: targetPage,
-          limit: DEFAULT_PAGE_SIZE,
-        });
-        setDevices(current => (replace ? items : [...current, ...items]));
-        setHasMore(pagination.has_next);
-        setPage(pagination.current_page);
-      } catch (error) {
-        report(error);
+  const fetchDevices = useCallback(async (): Promise<void> => {
+    const startedIn = session.current;
+    try {
+      // Read on every load, not once per sign-in: on a first sign-in the list
+      // loads before location is granted, and the header stayed on "Finding
+      // network…" (FE-019). The grant returns the app to the foreground,
+      // which reloads.
+      const [items, name] = await Promise.all([
+        fetchEveryPage(),
+        deviceService.getWifiNetworkName(),
+      ]);
+      if (session.current === startedIn) {
+        show(items);
+        setNetworkName(name);
       }
-    },
-    [report],
-  );
+    } catch (error) {
+      report(error);
+    }
+  }, [report, show]);
+
+  // Overlapping requests (a frame, a pull, a return to the app) share one rerun.
+  const reload = useMemo(() => coalesce(fetchDevices), [fetchDevices]);
 
   const refresh = useCallback(async (): Promise<void> => {
     setRefreshing(true);
-    await load(FIRST_PAGE, true);
+    await reload();
     setRefreshing(false);
-  }, [load]);
-
-  const loadMore = useCallback(async (): Promise<void> => {
-    if (!hasMore || isLoading || isRefreshing) {
-      return;
-    }
-    await load(page + 1, false);
-  }, [hasMore, isLoading, isRefreshing, load, page]);
+  }, [reload]);
 
   useEffect(() => {
     if (!isAuthenticated) {
-      setDevices([]);
+      session.current += 1;
+      show([]);
       return;
     }
-    const loadFirstPage = async (): Promise<void> => {
+    const loadFirst = async (): Promise<void> => {
       setLoading(true);
-      setNetworkName(await deviceService.getWifiNetworkName());
-      await load(FIRST_PAGE, true);
+      await reload();
       setLoading(false);
     };
-    loadFirstPage().catch(error => {
+    loadFirst().catch(error => {
       logger.error('Could not load devices', error);
       setLoading(false);
     });
-  }, [isAuthenticated, load]);
+  }, [isAuthenticated, reload, show]);
+
+  // The list went stale while the app was in the background (FE-005).
+  const reloadIfSignedIn = useCallback((): void => {
+    if (isAuthenticated) {
+      reload().catch(error => logger.error('Could not refresh devices', error));
+    }
+  }, [isAuthenticated, reload]);
+  useAppActive(reloadIfSignedIn);
+  // A ref, so a new error context does not reopen the socket.
+  const reloadRef = useRef(reloadIfSignedIn);
+  useEffect(() => {
+    reloadRef.current = reloadIfSignedIn;
+  }, [reloadIfSignedIn]);
 
   useEffect(() => {
     const token = auth?.token ?? null;
@@ -133,19 +178,12 @@ export function DeviceProvider({
     websocketService.connect(token);
     const unsubscribe = websocketService.onStatusUpdate(
       (update: DeviceStatusUpdate) => {
-        setDevices(current =>
-          current.map(device =>
-            device.device_id === update.device_id
-              ? {
-                  ...device,
-                  // Null means "unchanged", not "cleared".
-                  status: update.status ?? device.status,
-                  battery_level: update.battery ?? device.battery_level,
-                  last_heartbeat: update.timestamp,
-                }
-              : device,
-          ),
-        );
+        const patched = applyStatusUpdate(devicesRef.current, update);
+        if (patched === null) {
+          reloadRef.current();
+          return;
+        }
+        show(patched);
       },
     );
 
@@ -153,20 +191,20 @@ export function DeviceProvider({
       unsubscribe();
       websocketService.disconnect();
     };
-  }, [auth?.token, isAuthenticated]);
+  }, [auth?.token, isAuthenticated, show]);
 
   const removeDevice = useCallback(
     async (deviceId: string): Promise<void> => {
       try {
         await deviceService.removeDevice(deviceId);
-        setDevices(current =>
-          current.filter(device => device.device_id !== deviceId),
+        show(
+          devicesRef.current.filter(device => device.device_id !== deviceId),
         );
       } catch (error) {
         report(error);
       }
     },
-    [report],
+    [report, show],
   );
 
   const sendAlert = useCallback(
@@ -201,9 +239,7 @@ export function DeviceProvider({
       networkName,
       isLoading,
       isRefreshing,
-      hasMore,
       refresh,
-      loadMore,
       removeDevice,
       isSending,
       lastDelivery,
@@ -211,12 +247,10 @@ export function DeviceProvider({
     }),
     [
       devices,
-      hasMore,
       isLoading,
       isRefreshing,
       isSending,
       lastDelivery,
-      loadMore,
       networkName,
       refresh,
       removeDevice,

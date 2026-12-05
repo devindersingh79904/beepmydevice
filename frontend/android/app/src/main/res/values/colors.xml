@@ -1,0 +1,5 @@
+<resources>
+    <!-- Tints the alert notification's small icon. Mirrors `primary`
+         (accent500) in frontend/src/styles/colors.ts. -->
+    <color name="notification_color">#006EDC</color>
+</resources>

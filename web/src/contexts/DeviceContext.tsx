@@ -1,16 +1,21 @@
-/** The device list: fetched once, shared by every screen, and patched by WebSocket frames. */
+/**
+ * The device list: every page of it, each device once, shared by every screen,
+ * patched by status frames and refetched on any other frame, on (re)connect and
+ * when the tab comes back into view (FE-004, FE-005).
+ */
 
-import {createContext, useCallback, useContext, useEffect, useMemo, useState} from 'react';
+import {createContext, useCallback, useContext, useEffect, useMemo, useRef, useState} from 'react';
 import type {ReactElement, ReactNode} from 'react';
 
 import {useAuth} from '@/contexts/AuthContext';
+import {useOnReturn} from '@/hooks/useOnReturn';
 import {useStatusSocket} from '@/hooks/useStatusSocket';
 import * as deviceService from '@/services/device.service';
 import type {ApiError} from '@/types/api';
 import type {Device, DeviceStatusFrame} from '@/types/models';
-import {MAX_PAGE_SIZE} from '@/utils/constants';
 import {toDisplayErrors} from '@/utils/api-client';
 import {getLogger} from '@/utils/logger';
+import {coalesce} from '@/utils/serial';
 
 const logger = getLogger('device-context');
 
@@ -34,18 +39,27 @@ export function DeviceProvider({children}: {children: ReactNode}): ReactElement 
   const [loading, setLoading] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [errors, setErrors] = useState<ApiError[]>([]);
+  // Read by the frame handler between renders; always set with the state.
+  const devicesRef = useRef<Device[]>([]);
+  // Bumped on sign-out, so a list fetched for the old session is dropped.
+  const generation = useRef(0);
 
-  const refresh = useCallback(async () => {
+  const show = useCallback((next: Device[]) => {
+    devicesRef.current = next;
+    setDevices(next);
+  }, []);
+
+  const fetchDevices = useCallback(async () => {
+    const startedIn = generation.current;
     setLoading(true);
-    setErrors([]);
     try {
-      // A home network fits in one page.
-      const page = await deviceService.listDevices(1, MAX_PAGE_SIZE);
-      logger.debug('Device list loaded', {
-        count: page.items.length,
-        total: page.pagination?.total_count ?? page.items.length,
-      });
-      setDevices(page.items);
+      const items = await deviceService.listAllDevices();
+      if (generation.current !== startedIn) {
+        return;
+      }
+      logger.debug('Device list loaded', {count: items.length});
+      show(items);
+      setErrors([]);
     } catch (error) {
       // AUTH_* already ended the session in the interceptor.
       const displayed = toDisplayErrors(error);
@@ -54,50 +68,48 @@ export function DeviceProvider({children}: {children: ReactNode}): ReactElement 
       setLoading(false);
       setLoaded(true);
     }
-  }, []);
+  }, [show]);
+
+  // Overlapping requests (frames, focus, a button) share one rerun.
+  const refresh = useMemo(() => coalesce(fetchDevices), [fetchDevices]);
 
   useEffect(() => {
     if (session === null) {
-      setDevices([]);
+      generation.current += 1;
+      show([]);
       setLoaded(false);
       return;
     }
     void refresh();
-  }, [session, refresh]);
+  }, [session, refresh, show]);
 
-  /**
-   * Apply one status frame in place, touching only the fields it carries.
-   * Frames for unknown devices are ignored; they arrive on the next refresh.
-   */
-  const applyFrame = useCallback((frame: DeviceStatusFrame) => {
-    logger.debug('Status frame', {
-      device: frame.device_id,
-      status: frame.status ?? 'unchanged',
-      battery: frame.battery ?? 'unchanged',
-    });
-    setDevices(current =>
-      current.map(device =>
-        device.device_id === frame.device_id
-          ? {
-              ...device,
-              // A null field on the frame means "unchanged".
-              status: frame.status ?? device.status,
-              battery_level: frame.battery ?? device.battery_level,
-              // A frame is proof of a heartbeat.
-              last_heartbeat: frame.timestamp,
-            }
-          : device,
-      ),
-    );
-  }, []);
+  useOnReturn(() => {
+    if (session !== null) {
+      void refresh();
+    }
+  });
+
+  /** Apply a status frame in place; anything else (or an unknown device) refetches. */
+  const applyFrame = useCallback(
+    (frame: DeviceStatusFrame) => {
+      logger.debug('Status frame', {type: frame.type, device: frame.device_id ?? 'none'});
+      const patched = deviceService.applyStatusFrame(devicesRef.current, frame);
+      if (patched === null) {
+        void refresh();
+        return;
+      }
+      show(patched);
+    },
+    [refresh, show],
+  );
 
   const {live} = useStatusSocket(session !== null, applyFrame);
 
   const remove = useCallback(async (deviceId: string) => {
     await deviceService.removeDevice(deviceId);
     logger.info('Device removed', {device: deviceId});
-    setDevices(current => current.filter(device => device.device_id !== deviceId));
-  }, []);
+    show(devicesRef.current.filter(device => device.device_id !== deviceId));
+  }, [show]);
 
   const value = useMemo<DeviceContextValue>(
     () => ({devices, loading, loaded, errors, live, refresh, remove}),

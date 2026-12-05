@@ -11,6 +11,7 @@ on an explicit request.
 """
 
 import uuid
+from collections.abc import Iterable
 
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
@@ -51,9 +52,52 @@ def network_has_bssid(db: Session, wifi_id: uuid.UUID, mac_address: str) -> bool
     return found is not None
 
 
+def newest_membership_id(db: Session, user_id: uuid.UUID) -> uuid.UUID | None:
+    """The network this user was most recently invited into, if any."""
+    return db.execute(
+        select(NetworkMember.wifi_id)
+        .where(NetworkMember.user_id == user_id)
+        .order_by(NetworkMember.created_at.desc(), NetworkMember.wifi_id)
+        .limit(1)
+    ).scalar_one_or_none()
+
+
+def dashboard_network_id(db: Session, user_id: uuid.UUID) -> uuid.UUID | None:
+    """The network whose devices this user lists and beeps (D12).
+
+    The one they administer, else the newest they were invited into. For an
+    admin this is ``current_network_id``, so the list, the whole-network alert
+    and discovery still agree; a member sees the network that let them in.
+    """
+    wifi_id = current_network_id(db, user_id)
+    return wifi_id if wifi_id is not None else newest_membership_id(db, user_id)
+
+
 def is_member(db: Session, wifi_id: uuid.UUID, user_id: uuid.UUID) -> bool:
     """True when an invite admitted this user to the network."""
     return db.get(NetworkMember, (wifi_id, user_id)) is not None
+
+
+def is_admin_or_member(db: Session, wifi_id: uuid.UUID, user_id: uuid.UUID) -> bool:
+    """True when this user administers the network or was invited into it (D12)."""
+    admin = db.execute(
+        select(WiFiNetwork.user_id).where(WiFiNetwork.wifi_id == wifi_id)
+    ).scalar_one_or_none()
+    return admin == user_id or is_member(db, wifi_id, user_id)
+
+
+def network_audience(db: Session, wifi_ids: Iterable[uuid.UUID | None]) -> set[uuid.UUID]:
+    """Everyone who may see these networks' devices: their admins and members (D12).
+
+    Read at the moment of sending, so a removed member or a deleted account
+    stops receiving the network's updates at once.
+    """
+    ids = {wifi_id for wifi_id in wifi_ids if wifi_id is not None}
+    if not ids:
+        return set()
+    admins = db.execute(select(WiFiNetwork.user_id).where(WiFiNetwork.wifi_id.in_(ids)))
+    members = db.execute(select(NetworkMember.user_id).where(NetworkMember.wifi_id.in_(ids)))
+    return set(admins.scalars()) | set(members.scalars())
 
 
 def admin_network_for_bssid(
@@ -108,13 +152,14 @@ class NetworkService:
         the network this BSSID is in among the user's own, else the user's home
         network; only a user with no network at all gets one created.
         """
-        if current is not None and self.may_join(user_id, current.wifi_id):
+        if current is not None and is_admin_or_member(self._db, current.wifi_id, user_id):
             self.adopt_bssid(current, mac_address, network_name)
             return current
         network = member_network_for_bssid(self._db, user_id, mac_address)
         if network is None:
             network = admin_network_for_bssid(self._db, user_id, mac_address)
         if network is not None:
+            self.adopt_bssid(network, mac_address, network_name)  # backfills a missing SSID
             return network
         home = self.home_network(user_id)
         if home is None:
@@ -128,34 +173,29 @@ class NetworkService:
         Membership comes first, so an invite always outranks a network the
         user happened to be given before they were invited.
         """
-        wifi_id = self._db.execute(
-            select(NetworkMember.wifi_id)
-            .where(NetworkMember.user_id == user_id)
-            .order_by(NetworkMember.created_at.desc(), NetworkMember.wifi_id)
-            .limit(1)
-        ).scalar_one_or_none()
+        wifi_id = newest_membership_id(self._db, user_id)
         if wifi_id is None:
             wifi_id = current_network_id(self._db, user_id)
         return self._db.get(WiFiNetwork, wifi_id) if wifi_id is not None else None
 
-    def may_join(self, user_id: uuid.UUID, wifi_id: uuid.UUID) -> bool:
-        """True when this user administers the network or is a member of it."""
-        admin = self._db.execute(
-            select(WiFiNetwork.user_id).where(WiFiNetwork.wifi_id == wifi_id)
-        ).scalar_one_or_none()
-        return admin == user_id or is_member(self._db, wifi_id, user_id)
-
     def adopt_bssid(self, network: WiFiNetwork, mac_address: str, network_name: str | None) -> bool:
         """Add a further radio of this network, recognised by its SSID.
+
+        A network first seen with no SSID (Android without location access)
+        learns it from the first of its own BSSIDs that reports one (BE-007),
+        so its other bands can be recognised from then on.
 
         Returns:
             True if the network now has this BSSID; False if the SSID differs,
             the network is full, or its admin holds the BSSID in another network.
         """
         normalized = normalize_mac_address(mac_address)
-        if network_has_bssid(self._db, network.wifi_id, normalized):
-            return True
         reported = normalize_ssid(network_name)
+        if network_has_bssid(self._db, network.wifi_id, normalized):
+            if network.network_name is None and reported is not None:
+                network.network_name = reported
+                logger.info(f"Network {network.wifi_id} learnt its SSID")
+            return True
         if reported is None or reported != normalize_ssid(network.network_name):
             return False
         if self._bssid_count(network.wifi_id) >= MAX_BSSIDS_PER_NETWORK:

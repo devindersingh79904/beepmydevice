@@ -29,6 +29,17 @@ export const WS_RECONNECT_BASE_DELAY_MS = 1_000;
 export const WS_RECONNECT_MAX_DELAY_MS = 30_000;
 export const WS_MAX_RECONNECT_ATTEMPTS = 10;
 
+/**
+ * The `type` of a /ws/status frame. Must match WsEvent on the backend.
+ * `device_status` patches one listed device; any other type means "refetch".
+ */
+export const WS_EVENTS = {
+  SUBSCRIBED: 'subscribed',
+  DEVICE_STATUS: 'device_status',
+  DEVICE_ADDED: 'device_added',
+  DEVICE_REMOVED: 'device_removed',
+} as const;
+
 // --- Validation (must match backend) ----------------------------------------
 export const MIN_PASSWORD_LENGTH = 8;
 export const MAX_PASSWORD_LENGTH = 128;
@@ -47,8 +58,29 @@ export const STORAGE_KEYS = {
   AUTH_TOKEN: '@beepmydevice/auth_token',
   USER: '@beepmydevice/user',
   DEVICE_ID: '@beepmydevice/device_id',
+  /**
+   * A guest's heartbeat credential. Kept apart from AUTH_TOKEN so that a
+   * guest registration can never overwrite a signed-in session (FE-002).
+   */
+  DEVICE_TOKEN: '@beepmydevice/device_token',
   CORRELATION_ID: '@beepmydevice/correlation_id',
+  /** The terms version this install accepted while signed out (guests). */
+  TERMS_ACCEPTED_VERSION: '@beepmydevice/terms_accepted_version',
+  /** The answer to the location disclosure: 'accepted' or 'declined'. */
+  LOCATION_DISCLOSURE: '@beepmydevice/location_disclosure',
+  /** Set once the notification permission has been asked for. */
+  NOTIFICATIONS_ASKED: '@beepmydevice/notifications_asked',
+  /** Set when Android stops asking ("don't ask again"); cleared once granted. */
+  NOTIFICATIONS_BLOCKED: '@beepmydevice/notifications_blocked',
 } as const;
+
+/** Belong to this install, not to a session: kept across sign-out. */
+export const INSTALL_STORAGE_KEYS: readonly string[] = [
+  STORAGE_KEYS.TERMS_ACCEPTED_VERSION,
+  STORAGE_KEYS.LOCATION_DISCLOSURE,
+  STORAGE_KEYS.NOTIFICATIONS_ASKED,
+  STORAGE_KEYS.NOTIFICATIONS_BLOCKED,
+];
 
 // --- API paths --------------------------------------------------------------
 export const API_ROUTES = {
@@ -59,6 +91,8 @@ export const API_ROUTES = {
   FORGOT_PASSWORD: '/auth/forgot-password',
   RESET_PASSWORD: '/auth/reset-password',
   PREFERENCES: '/auth/preferences',
+  ACCEPT_TERMS: '/auth/terms',
+  ACCOUNT: '/auth/account',
   DEVICE_REGISTER: '/devices/register',
   DEVICE_LIST: '/devices/list',
   DEVICE_DETAIL: (id: string): string => `/devices/${id}`,
@@ -91,6 +125,8 @@ export const TOAST_DURATION_MS = 3_000;
 export const MODAL_ANIMATION_MS = 300;
 export const BANNER_ANIMATION_MS = 200;
 export const TOGGLE_ANIMATION_MS = 150;
+/** One frame at 60 Hz: how often a form reports its scroll position. */
+export const SCROLL_EVENT_THROTTLE_MS = 16;
 
 // --- Password strength meter ------------------------------------------------
 export const STRONG_PASSWORD_LENGTH = 12;
@@ -106,34 +142,27 @@ export const MS_PER_SECOND = 1_000;
 // --- Platform ---------------------------------------------------------------
 /** Android 13, which introduced POST_NOTIFICATIONS; asking below it errors. */
 export const ANDROID_NOTIFICATION_PERMISSION_SDK = 33;
+/** Opens this app's page in the system notification settings (Android 8+). */
+export const ANDROID_APP_NOTIFICATION_SETTINGS =
+  'android.settings.APP_NOTIFICATION_SETTINGS';
+export const ANDROID_EXTRA_APP_PACKAGE = 'android.provider.extra.APP_PACKAGE';
 
 // --- App metadata -----------------------------------------------------------
 /** Keep in step with package.json. */
 export const APP_VERSION = '1.0.0';
 
-// --- Legal ------------------------------------------------------------------
-/** Privacy policy values. Must match `LEGAL` in `web/src/utils/constants.ts`. */
-export const LEGAL = {
-  LAST_UPDATED: '2026-09-04',
-  PRIVACY_EMAIL: 'privacy@beepmydevice.com',
-  ACTIVITY_RETENTION_DAYS: 90,
-  MINIMUM_AGE: 13,
-} as const;
-
 // --- Alert playback ---------------------------------------------------------
-/** WAV: Android decodes it from res/raw with no codec involved. */
-export const ALERT_SOUND_FILE = 'alert.wav';
-const VIBRATION_BUZZ_MS = 800;
-const VIBRATION_GAP_MS = 400;
-/** Milliseconds: wait, buzz, wait, buzz… */
-export const ALERT_VIBRATION_PATTERN = [
-  0,
-  VIBRATION_BUZZ_MS,
-  VIBRATION_GAP_MS,
-  VIBRATION_BUZZ_MS,
-  VIBRATION_GAP_MS,
-  VIBRATION_BUZZ_MS,
-];
+/**
+ * How long an alert rings when nobody stops it. The notification repeats its
+ * sound (FLAG_INSISTENT) until Stop, a tap, opening the app, or this.
+ */
+const ALERT_RING_TIMEOUT_SECONDS = 120;
+export const ALERT_RING_TIMEOUT_MS = ALERT_RING_TIMEOUT_SECONDS * MS_PER_SECOND;
+/** The push `data.type` of an alert; backend ALERT_DATA_TYPE. */
+export const ALERT_MESSAGE_TYPE = 'alert';
+/** Lets the user grant Do Not Disturb access (Android 6+). */
+export const ANDROID_DND_ACCESS_SETTINGS =
+  'android.settings.NOTIFICATION_POLICY_ACCESS_SETTINGS';
 
 // --- WiFi discovery ---------------------------------------------------------
 /** Per-address probe timeout; a LAN device answers in milliseconds or not at all. */

@@ -12,6 +12,13 @@ def normalize_mac_address(mac_address: str) -> str:
     return mac_address.replace("-", ":").upper()
 
 
+def blank_to_none(value: str | None) -> str | None:
+    """An empty or whitespace-only identifier means "none" (DB-003)."""
+    if value is None or not value.strip():
+        return None
+    return value
+
+
 def is_placeholder_mac(mac_address: str) -> bool:
     """True for a BSSID the platform reports in place of the real one."""
     return normalize_mac_address(mac_address) in PLACEHOLDER_MACS

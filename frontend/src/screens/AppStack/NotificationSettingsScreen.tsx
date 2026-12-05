@@ -1,6 +1,7 @@
 /**
- * Whether an alert sounds on a silenced phone. Uses an explicit Save, unlike
- * other settings: the server picks the Android notification channel from it.
+ * Whether an alert sounds on a silenced phone, and what else keeps alerts
+ * ringing. The preference uses an explicit Save, unlike other settings: it
+ * travels in every alert push and picks the Android notification channel.
  */
 
 import React, {useEffect, useState} from 'react';
@@ -17,8 +18,14 @@ import {
   SettingsSectionHeader,
   Toast,
 } from '@components/index';
+import {
+  NOTIFICATION_SETTINGS_STRINGS as N,
+  SETUP_STRINGS,
+} from '@/constants/strings';
 import {useErrors} from '@hooks/useErrors';
 import {usePreferences} from '@hooks/usePreferences';
+import type {DeliveryChecks} from '@services/notification';
+import {useRegistration} from '@hooks/useRegistration';
 import {useToast} from '@hooks/useToast';
 import {borderWidth, colors, spacing, typography} from '@styles/theme';
 
@@ -27,6 +34,14 @@ export function NotificationSettingsScreen(): React.JSX.Element {
   const {preferences, isLoading, setPreference} = usePreferences();
   const {errors, clearErrors} = useErrors();
   const {toast, showToast, dismissToast} = useToast();
+  const {
+    notificationStatus,
+    fixNotifications,
+    deliveryChecks,
+    fixPausing,
+    allowDnd,
+  } = useRegistration();
+  const isSystemOn = notificationStatus === 'granted';
 
   const [alertOnSilent, setAlertOnSilent] = useState(
     preferences.alert_on_silent,
@@ -51,7 +66,7 @@ export function NotificationSettingsScreen(): React.JSX.Element {
     try {
       await setPreference('alert_on_silent', alertOnSilent);
       setDirty(false);
-      showToast('success', 'Saved');
+      showToast('success', N.SAVED);
     } finally {
       setSaving(false);
     }
@@ -59,36 +74,56 @@ export function NotificationSettingsScreen(): React.JSX.Element {
 
   return (
     <Screen>
-      <ScreenHeader title="Notifications" onBack={navigation.goBack} />
+      <ScreenHeader title={N.TITLE} onBack={navigation.goBack} />
       <View style={styles.body}>
         <ErrorAlert errors={errors} onDismiss={clearErrors} />
         <ScrollView contentContainerStyle={styles.scroll}>
-          <SettingsSectionHeader>ALERT BEHAVIOR</SettingsSectionHeader>
           <SettingsRow
-            label="Alert even on silent mode"
-            subLabel="Play alert sound even if device is muted"
+            label={SETUP_STRINGS.SYSTEM_NOTIFICATIONS}
+            subLabel={isSystemOn ? undefined : SETUP_STRINGS.SYSTEM_OFF_SUB}
+            value={
+              isSystemOn ? SETUP_STRINGS.SYSTEM_ON : SETUP_STRINGS.SYSTEM_OFF
+            }
+            icon="bell"
+            onPress={
+              isSystemOn
+                ? undefined
+                : (): void => {
+                    fixNotifications().catch(() => undefined);
+                  }
+            }
+          />
+          {deliveryChecks !== null ? (
+            <DeliveryRows
+              checks={deliveryChecks}
+              showDnd={alertOnSilent}
+              onFixPausing={fixPausing}
+              onAllowDnd={allowDnd}
+            />
+          ) : null}
+          <SettingsSectionHeader>{N.SECTION_BEHAVIOR}</SettingsSectionHeader>
+          <SettingsRow
+            label={N.ON_SILENT_LABEL}
+            subLabel={N.ON_SILENT_SUB}
             onPress={() => onToggle(!alertOnSilent)}
             accessory={
               <Checkbox
                 checked={alertOnSilent}
                 onChange={onToggle}
-                accessibilityLabel="Alert even on silent mode"
+                accessibilityLabel={N.ON_SILENT_LABEL}
               />
             }
           />
 
           {alertOnSilent ? (
             <View style={styles.info}>
-              <Text style={styles.infoText}>
-                When enabled, alerts will play even if your device is on silent
-                mode.
-              </Text>
+              <Text style={styles.infoText}>{N.ON_SILENT_INFO}</Text>
             </View>
           ) : null}
 
           <View style={styles.save}>
             <Button
-              label={isSaving ? 'Saving…' : 'Save'}
+              label={isSaving ? N.SAVING : N.SAVE}
               variant="primary"
               onPress={() => void onSave()}
               disabled={!isDirty || isSaving || isLoading}
@@ -98,6 +133,63 @@ export function NotificationSettingsScreen(): React.JSX.Element {
         <Toast toast={toast} onDismiss={dismissToast} />
       </View>
     </Screen>
+  );
+}
+
+function run(action: () => Promise<void>): () => void {
+  return (): void => {
+    action().catch(() => undefined);
+  };
+}
+
+interface DeliveryRowsProps {
+  checks: DeliveryChecks;
+  /** Do Not Disturb matters only to alerts that ring through silent mode. */
+  showDnd: boolean;
+  onFixPausing: () => Promise<void>;
+  onAllowDnd: () => Promise<void>;
+}
+
+/**
+ * Explain, open the setting, recheck on return (useAppActive): the same loop
+ * as the notification permission, for app pausing (REL-014) and Do Not
+ * Disturb access (REL-013). Neither is ever requested silently.
+ */
+function DeliveryRows({
+  checks,
+  showDnd,
+  onFixPausing,
+  onAllowDnd,
+}: DeliveryRowsProps): React.JSX.Element {
+  const isPausable = checks.mayBePausedWhenUnused;
+  return (
+    <>
+      <SettingsSectionHeader>{N.SECTION_DELIVERY}</SettingsSectionHeader>
+      <SettingsRow
+        label={SETUP_STRINGS.HIBERNATION_ROW}
+        subLabel={isPausable ? SETUP_STRINGS.HIBERNATION_OFF_SUB : undefined}
+        value={
+          isPausable
+            ? SETUP_STRINGS.HIBERNATION_OFF
+            : SETUP_STRINGS.HIBERNATION_ON
+        }
+        icon="shield"
+        onPress={isPausable ? run(onFixPausing) : undefined}
+      />
+      {showDnd ? (
+        <SettingsRow
+          label={SETUP_STRINGS.DND_ROW}
+          subLabel={checks.hasDndAccess ? undefined : SETUP_STRINGS.DND_EXPLAIN}
+          value={
+            checks.hasDndAccess
+              ? SETUP_STRINGS.DND_ALLOWED
+              : SETUP_STRINGS.DND_NOT_ALLOWED
+          }
+          icon="moon"
+          onPress={checks.hasDndAccess ? undefined : run(onAllowDnd)}
+        />
+      ) : null}
+    </>
   );
 }
 

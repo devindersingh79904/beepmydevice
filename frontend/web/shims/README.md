@@ -9,7 +9,6 @@ implementation.
 | `network-info.ts` | `react-native-network-info` | **Everything that matters.** `getBSSID()` returns null — no browser exposes it |
 | `firebase-messaging.ts` | `@react-native-firebase/messaging` | Push. `getToken()` returns `''` |
 | `firebase-app.ts` | `@react-native-firebase/app` | Nothing; only satisfies the import |
-| `sound.ts` | `react-native-sound` | Backed by `Audio`, but subject to the autoplay policy and cannot override a silent switch |
 | `device-info.ts` | `react-native-device-info` | Device name is the browser; battery is Chromium-only |
 | `react-native-config.ts` | `react-native-config` | Nothing; reads `import.meta.env` instead of `.env` |
 

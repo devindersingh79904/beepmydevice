@@ -21,13 +21,12 @@ from sqlalchemy.orm import Session
 from src.config import settings
 from src.models.device import Device
 from src.models.user import User
+from src.services.device_identity import DeviceIdentity
 from src.utils.constants import (
+    ALERT_DATA_TYPE,
+    ALERT_PUSH_TTL_SECONDS,
     ALERT_NOTIFICATION_BODY,
     ALERT_NOTIFICATION_TITLE,
-    ALERT_SOUND_RESOURCE,
-    ALERT_VIBRATION_PATTERN_MS,
-    ANDROID_CHANNEL_ALERT,
-    ANDROID_CHANNEL_ALERT_SILENT_OVERRIDE,
     PUSH_MAX_RETRIES,
     PUSH_RETRY_BACKOFF_SECONDS,
     PUSH_TIMEOUT_SECONDS,
@@ -35,6 +34,7 @@ from src.utils.constants import (
     DeviceType,
 )
 from src.utils.logger import get_logger, log_exception
+from src.utils.validators import blank_to_none
 
 logger = get_logger("notification_service")
 
@@ -65,9 +65,9 @@ APNS_DEAD_TOKEN_REASONS = {"BadDeviceToken", "Unregistered", "DeviceTokenNotForT
 class AlertStyle:
     """How one alert presents on the receiving device; carried in the payload.
 
-    On Android ``on_silent`` picks the channel and governs every delivery;
-    ``sound`` and ``vibration`` only affect the foreground path, since a
-    channel's sound cannot be changed after creation.
+    On Android all three govern every delivery, in every app state: the app
+    posts the alert itself and picks the notification channel from them
+    (``sound`` off: silent channel; ``on_silent``: alarm stream; ``vibration``).
     """
 
     sound: bool = True
@@ -153,11 +153,14 @@ class NotificationService:
         body: str,
         style: "AlertStyle | None" = None,
     ) -> PushOutcome:
-        """Send an Android notification through Firebase Cloud Messaging.
+        """Send an Android alert through Firebase Cloud Messaging, data-only.
 
-        When the app is not running, Android plays whatever the named channel
-        says; without a channel id it falls back to a silent one. The data block
-        drives the foreground handler.
+        A notification block would let the system draw the alert itself while
+        the app is in the background: once, for about two seconds, with no Stop
+        action. Data-only, the app's message handler (registered in index.js, so
+        it also runs when the app was killed) posts a ringing notification that
+        repeats until stopped, the same in every app state. High priority is what
+        lets that handler run on a dozing phone.
         """
         if not settings.firebase_enabled:
             logger.warning("Firebase is not configured; dropping Android push")
@@ -166,27 +169,11 @@ class NotificationService:
         from firebase_admin import messaging
 
         style = style or AlertStyle()
-        channel = (
-            ANDROID_CHANNEL_ALERT_SILENT_OVERRIDE if style.on_silent else ANDROID_CHANNEL_ALERT
-        )
         try:
             message = messaging.Message(
                 token=push_token,
-                notification=messaging.Notification(title=title, body=body),
-                data={"type": "alert", "title": title, "body": body, **style.as_data()},
-                android=messaging.AndroidConfig(
-                    priority="high",
-                    ttl=PUSH_TIMEOUT_SECONDS,
-                    notification=messaging.AndroidNotification(
-                        channel_id=channel,
-                        # Only honoured below Android 8; the channel owns sound after.
-                        sound=ALERT_SOUND_RESOURCE,
-                        default_vibrate_timings=False,
-                        vibrate_timings_millis=ALERT_VIBRATION_PATTERN_MS,
-                        priority="max",
-                        visibility="public",
-                    ),
-                ),
+                data={"type": ALERT_DATA_TYPE, "title": title, "body": body, **style.as_data()},
+                android=messaging.AndroidConfig(priority="high", ttl=ALERT_PUSH_TTL_SECONDS),
             )
             messaging.send(message, app=self._firebase())
             return PushOutcome.DELIVERED
@@ -233,7 +220,7 @@ class NotificationService:
                 "content-available": 1,
                 "interruption-level": "critical" if style.on_silent else "time-sensitive",
             },
-            "type": "alert",
+            "type": ALERT_DATA_TYPE,
         }
 
         try:
@@ -247,6 +234,8 @@ class NotificationService:
                         "apns-topic": settings.APPLE_BUNDLE_ID,
                         "apns-push-type": "alert",
                         "apns-priority": APNS_PRIORITY_IMMEDIATE,
+                        # Epoch seconds after which APNs stops trying to deliver.
+                        "apns-expiration": str(int(time.time()) + ALERT_PUSH_TTL_SECONDS),
                     },
                 )
         except Exception:
@@ -351,7 +340,9 @@ class NotificationService:
         if device is None:
             return False
 
-        device.push_token = new_token
+        # A token names one app instance: any other row holding it is this phone's past.
+        DeviceIdentity(self._db).retire(device, None, {"push_token": new_token})
+        device.push_token = blank_to_none(new_token)
         self._db.flush()
         logger.info(f"Refreshed push token for device {device_id}")
         return True

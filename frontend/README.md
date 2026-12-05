@@ -183,6 +183,41 @@ npm run build:android      # android/app/build/outputs/apk/release/
 npm run build:ios          # then archive and upload via Xcode
 ```
 
+### Release build (Google Play)
+
+Release tasks (`bundleRelease`, `assembleRelease`, `installRelease`, …) refuse
+to start until all of the following hold; debug builds need none of it.
+
+**Upload key.** Set these four in `~/.gradle/gradle.properties` (outside the
+repo, never in git) or as environment variables of the same names; a Gradle
+property wins over the environment:
+
+```properties
+BMD_UPLOAD_STORE_FILE=C:/keys/beepmydevice-upload.jks
+BMD_UPLOAD_STORE_PASSWORD=...
+BMD_UPLOAD_KEY_ALIAS=...
+BMD_UPLOAD_KEY_PASSWORD=...
+```
+
+Never put them in `.env` or `.env.example`: those are compiled into the app.
+
+**Version.** `versionName` comes from `"version"` in `package.json` (keep it
+in step with `APP_VERSION` in `src/utils/constants.ts`). `versionCode` defaults
+to 1 and must go up with every upload Play accepts: pass `-PversionCode=N` or
+set `VERSION_CODE=N`.
+
+**Production `.env`.** `API_BASE_URL` must start with `https://` and
+`WS_BASE_URL` with `wss://`, in `frontend/.env` or the file `ENVFILE` names.
+
+```bash
+VERSION_CODE=2 npm run bundle:android
+# -> android/app/build/outputs/bundle/release/app-release.aab
+```
+
+The npm scripts call `./gradlew`, which `cmd.exe` cannot run. On Windows, run
+`cd android && ./gradlew bundleRelease -PversionCode=2` from Git Bash, or
+`.\gradlew bundleRelease -PversionCode=2` from PowerShell.
+
 ## Coding Standards
 
 [`docs/CODING_STYLE.md`](docs/CODING_STYLE.md) is binding for this directory.

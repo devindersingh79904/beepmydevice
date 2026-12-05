@@ -1,4 +1,4 @@
-"""Password reset email; with no SMTP configured the link is logged at WARNING instead."""
+"""Password reset email; with no SMTP configured nothing is sent and the link is never logged."""
 
 import smtplib
 from email.message import EmailMessage
@@ -18,7 +18,7 @@ def send_password_reset(recipient: str, reset_url: str) -> bool:
 
     Returns:
         True if the message was handed to an SMTP server. False when SMTP is
-        not configured (the link is logged instead) or the send failed.
+        not configured or the send failed.
     """
     subject = "Reset your BeepMyDevice password"
     body = (
@@ -29,7 +29,8 @@ def send_password_reset(recipient: str, reset_url: str) -> bool:
     )
 
     if not settings.smtp_enabled:
-        logger.warning(f"SMTP is not configured; password reset link for {recipient}: {reset_url}")
+        # Never the link: it carries a working reset token, and logs outlive it.
+        logger.warning("SMTP is not configured; a password reset email could not be sent")
         return False
 
     message = EmailMessage()

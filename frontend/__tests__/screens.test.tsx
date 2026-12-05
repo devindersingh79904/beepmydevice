@@ -1,9 +1,14 @@
+import {TERMS_VERSION} from '../src/constants/legal';
 import React from 'react';
 import {act, fireEvent, render, screen} from '@testing-library/react-native';
 
 import {DeviceCard} from '../src/components/DeviceCard';
 import {ErrorAlert} from '../src/components/ErrorAlert';
 import {AuthProvider} from '../src/context/AuthContext';
+import {
+  RegistrationContext,
+  type RegistrationContextValue,
+} from '../src/context/RegistrationContext';
 import {DeviceProvider} from '../src/context/DeviceContext';
 import {ErrorProvider} from '../src/context/ErrorContext';
 import {DashboardScreen} from '../src/screens/AppStack/DashboardScreen';
@@ -51,11 +56,17 @@ function buildDevice(overrides: Partial<Device> = {}): Device {
   };
 }
 
+let registration: RegistrationContextValue;
+
 function Providers({children}: {children: React.ReactNode}): React.JSX.Element {
   return (
     <ErrorProvider>
       <AuthProvider>
-        <DeviceProvider>{children}</DeviceProvider>
+        <DeviceProvider>
+          <RegistrationContext.Provider value={registration}>
+            {children}
+          </RegistrationContext.Provider>
+        </DeviceProvider>
       </AuthProvider>
     </ErrorProvider>
   );
@@ -63,11 +74,26 @@ function Providers({children}: {children: React.ReactNode}): React.JSX.Element {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  registration = {
+    deviceId: null,
+    needsInvite: false,
+    locationIssue: null,
+    fixLocation: jest.fn(async () => undefined),
+    joinWithCode: jest.fn(),
+    claimThisWifi: jest.fn(),
+    reregister: jest.fn(),
+    notificationStatus: 'granted',
+    fixNotifications: jest.fn(async () => undefined),
+    deliveryChecks: null,
+    fixPausing: jest.fn(async () => undefined),
+    allowDnd: jest.fn(async () => undefined),
+  };
   authService.getStoredToken.mockResolvedValue('stored-jwt');
   authService.getStoredUser.mockResolvedValue({
     user_id: 'user-1',
     email: 'dev@example.com',
     created_at: new Date().toISOString(),
+    terms_version: TERMS_VERSION,
   });
   deviceService.getWifiNetworkName.mockResolvedValue('Home-WiFi');
   authService.getPreferences.mockResolvedValue({
@@ -282,7 +308,10 @@ describe('LoginScreen', () => {
       {code: 'AUTH_001', message: 'Invalid email or password'},
     ]);
     fireEvent.changeText(screen.getByTestId('login-email'), 'dev@example.com');
-    fireEvent.changeText(screen.getByTestId('login-password'), 'wrong-password');
+    fireEvent.changeText(
+      screen.getByTestId('login-password'),
+      'wrong-password',
+    );
     await act(async () => {
       fireEvent.press(screen.getByRole('button', {name: 'Sign in'}));
     });

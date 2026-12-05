@@ -4,12 +4,12 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, func
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, func, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.database import Base
-from src.utils.constants import DeviceStatus
+from src.utils.constants import TERMS_VERSION_MAX_LENGTH, DeviceStatus
 
 if TYPE_CHECKING:
     from src.models.user import User
@@ -19,11 +19,28 @@ if TYPE_CHECKING:
 class Device(Base):
     """A device that can be alerted.
 
-    ``push_token`` rotates, so it is never an identifier; ``install_id`` is the stable one,
-    but as a client claim it grants nothing. A null ``user_id`` means a guest.
+    ``install_id`` is the stable identity: one install is one row, whatever its
+    owner or network, because a phone is in one network at a time (D10, B2).
+    ``push_token`` rotates, but at any moment it names one app instance, so it
+    is unique too. Both are client claims and grant nothing on their own; see
+    ``DeviceService.register_device``. A null ``user_id`` means a guest.
     """
 
     __tablename__ = "devices"
+    __table_args__ = (
+        Index(
+            "uq_devices_install_id",
+            "install_id",
+            unique=True,
+            postgresql_where=text("install_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_devices_push_token",
+            "push_token",
+            unique=True,
+            postgresql_where=text("push_token IS NOT NULL"),
+        ),
+    )
 
     device_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
@@ -45,10 +62,16 @@ class Device(Base):
     device_type: Mapped[str] = mapped_column(String(50), nullable=False)
     device_os_version: Mapped[str | None] = mapped_column(String(50))
     push_token: Mapped[str | None] = mapped_column(String(500))
-    install_id: Mapped[str | None] = mapped_column(String(255), index=True)
+    install_id: Mapped[str | None] = mapped_column(String(255))
     battery_level: Mapped[int | None] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String(50), default=DeviceStatus.OFFLINE.value)
     last_heartbeat: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The BSSID of the last registration or heartbeat, so a move between networks
+    # can tell at once whether the phone is at its new home.
+    last_bssid: Mapped[str | None] = mapped_column(String(255))
+    # Set for guests only, who accept the terms with no account to record it on (D11).
+    terms_version: Mapped[str | None] = mapped_column(String(TERMS_VERSION_MAX_LENGTH))
+    terms_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

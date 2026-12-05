@@ -3,29 +3,35 @@
 import type {
   AuthToken,
   ChangePasswordRequest,
+  DeleteAccountRequest,
   ForgotPasswordRequest,
   LoginRequest,
+  LogoutRequest,
   NotificationPreferences,
   NotificationPreferencesUpdate,
   RegisterRequest,
   ResetPasswordRequest,
+  TermsAcceptance,
   User,
 } from '@/types/user';
 import {API_ROUTES, STORAGE_KEYS} from '@utils/constants';
 import {getLogger} from '@utils/logger';
-import {clearAll, getItem, setItem} from '@utils/storage';
+import {clearAll, getItem, removeItem, setItem} from '@utils/storage';
 
-import {get, post, put} from './api';
+import {get, post, put, remove} from './api';
 
 const logger = getLogger('auth-service');
 
 async function persist(token: AuthToken, email: string): Promise<void> {
   await setItem(STORAGE_KEYS.AUTH_TOKEN, token.token);
+  // The guest row it authorised is replaced by this account's registration.
+  await removeItem(STORAGE_KEYS.DEVICE_TOKEN);
   await setItem<User>(STORAGE_KEYS.USER, {
     user_id: token.user_id,
     email,
     // Not in the token response; display only.
     created_at: new Date().toISOString(),
+    terms_version: token.terms_version,
   });
 }
 
@@ -47,14 +53,46 @@ export async function login(payload: LoginRequest): Promise<AuthToken> {
 }
 
 /** Clears local storage even if the network call fails. */
+/**
+ * Ends the session and names this phone, whose push token the server then
+ * clears: it stops ringing for this account (REL-015). The local session goes
+ * either way.
+ */
 export async function logout(): Promise<void> {
   try {
-    await post<Record<string, never>, unknown>(API_ROUTES.LOGOUT, {});
+    const deviceId = await getItem<string>(STORAGE_KEYS.DEVICE_ID);
+    await post<LogoutRequest, unknown>(
+      API_ROUTES.LOGOUT,
+      deviceId === null ? {} : {device_id: deviceId},
+    );
   } catch {
     logger.warn('Logout call failed; clearing local session anyway');
   } finally {
     await clearAll();
   }
+}
+
+/** Records acceptance of `version` and returns the updated stored user. */
+export async function acceptTerms(version: string): Promise<User | null> {
+  const accepted = await post<{terms_version: string}, TermsAcceptance>(
+    API_ROUTES.ACCEPT_TERMS,
+    {terms_version: version},
+  );
+  const user = await getStoredUser();
+  if (user === null) {
+    return null;
+  }
+  const updated: User = {...user, terms_version: accepted.terms_version};
+  await setItem<User>(STORAGE_KEYS.USER, updated);
+  logger.info('Terms accepted');
+  return updated;
+}
+
+/** Deletes the account and everything it owns; needs the password again. */
+export async function deleteAccount(password: string): Promise<void> {
+  await remove<DeleteAccountRequest>(API_ROUTES.ACCOUNT, {password});
+  await clearAll();
+  logger.info('Account deleted');
 }
 
 export async function getStoredToken(): Promise<string | null> {

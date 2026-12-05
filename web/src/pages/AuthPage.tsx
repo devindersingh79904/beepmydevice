@@ -2,20 +2,15 @@
 
 import {useState} from 'react';
 import type {FormEvent, ReactElement} from 'react';
-import {Link} from 'react-router-dom';
 
 import {BrandMark} from '@/components/Icon';
-import {
-  Button,
-  Checkbox,
-  ErrorBanner,
-  Field,
-  PasswordInput,
-} from '@/components/primitives';
+import {Button, ErrorBanner, Field, PasswordInput} from '@/components/primitives';
+import {TermsConsent} from '@/components/TermsConsent';
 import {useAuth} from '@/contexts/AuthContext';
 import {useApiErrors} from '@/hooks/useApiErrors';
+import {LEGAL, LEGAL_PATHS} from '@/legal/documents';
 import * as authService from '@/services/auth.service';
-import {AUTH_MARK_SIZE, ROUTES} from '@/utils/constants';
+import {AUTH_MARK_SIZE} from '@/utils/constants';
 
 type Mode = 'login' | 'register' | 'forgot';
 
@@ -38,7 +33,7 @@ const COPY: Record<Mode, {title: string; subtitle: string; submit: string}> = {
 };
 
 export function AuthPage(): ReactElement {
-  const {signIn, signUp} = useAuth();
+  const {signIn, signUp, notice} = useAuth();
   const [mode, setMode] = useState<Mode>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -108,6 +103,12 @@ export function AuthPage(): ReactElement {
           {copy.subtitle}
         </p>
 
+        {notice !== null && (
+          <p role="status" style={{marginTop: 'var(--space-4)'}}>
+            {notice}
+          </p>
+        )}
+
         <ErrorBanner errors={errors.banner} onDismiss={errors.clear} />
 
         {sent ? (
@@ -158,20 +159,11 @@ export function AuthPage(): ReactElement {
                   />
                 </Field>
 
-                <div className="consent">
-                  <Checkbox
-                    checked={hasAgreed}
-                    onChange={setAgreed}
-                    label="I agree to the Privacy policy"
-                    tone="accent"
-                  />
-                  <span>
-                    I agree to the{' '}
-                    <Link to={ROUTES.PRIVACY} className="consent-link">
-                      Privacy policy
-                    </Link>
-                  </span>
-                </div>
+                <TermsConsent
+                  checked={hasAgreed}
+                  onChange={setAgreed}
+                  error={errors.fields.terms_version}
+                />
               </>
             )}
           </div>
@@ -213,11 +205,13 @@ export function AuthPage(): ReactElement {
         </div>
 
         <p className="auth-terms">
-          By continuing you agree to our{' '}
-          <Link to={ROUTES.PRIVACY} className="consent-link">
-            Privacy policy
-          </Link>
-          .
+          <a href={LEGAL_PATHS.TERMS} className="consent-link">
+            {LEGAL.documents.terms.title}
+          </a>
+          {' · '}
+          <a href={LEGAL_PATHS.PRIVACY} className="consent-link">
+            {LEGAL.documents.privacy.title}
+          </a>
         </p>
       </form>
     </div>

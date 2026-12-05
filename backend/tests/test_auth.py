@@ -9,8 +9,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from src.config import settings
+from src.models.device import Device
 from src.models.user import User
-from src.utils.constants import ErrorCode
+from src.utils.constants import TERMS_VERSION, ErrorCode
+from tests.conftest import register_device, register_user
 
 PASSWORD = "CorrectHorse9"
 
@@ -25,7 +27,8 @@ class TestRegister:
 
     def test_registers_new_user_and_returns_token(self, client: TestClient) -> None:
         response = client.post(
-            "/auth/register", json={"email": "new@example.com", "password": PASSWORD}
+            "/auth/register",
+            json={"email": "new@example.com", "password": PASSWORD, "terms_version": TERMS_VERSION},
         )
 
         assert response.status_code == 201
@@ -35,7 +38,7 @@ class TestRegister:
         assert uuid.UUID(content["user_id"])
 
     def test_rejects_duplicate_email(self, client: TestClient) -> None:
-        body = {"email": "dupe@example.com", "password": PASSWORD}
+        body = {"email": "dupe@example.com", "password": PASSWORD, "terms_version": TERMS_VERSION}
         client.post("/auth/register", json=body)
 
         response = client.post("/auth/register", json=body)
@@ -45,7 +48,8 @@ class TestRegister:
 
     def test_rejects_invalid_email_with_val_003(self, client: TestClient) -> None:
         response = client.post(
-            "/auth/register", json={"email": "not-an-email", "password": PASSWORD}
+            "/auth/register",
+            json={"email": "not-an-email", "password": PASSWORD, "terms_version": TERMS_VERSION},
         )
 
         assert response.status_code == 422
@@ -53,7 +57,8 @@ class TestRegister:
 
     def test_rejects_short_password_with_val_004(self, client: TestClient) -> None:
         response = client.post(
-            "/auth/register", json={"email": "short@example.com", "password": "abc"}
+            "/auth/register",
+            json={"email": "short@example.com", "password": "abc", "terms_version": TERMS_VERSION},
         )
 
         assert response.status_code == 422
@@ -61,14 +66,24 @@ class TestRegister:
 
     def test_returns_all_validation_errors_at_once(self, client: TestClient) -> None:
         """A bad email and a weak password produce two entries in errors[]."""
-        response = client.post("/auth/register", json={"email": "nope", "password": "abc"})
+        response = client.post(
+            "/auth/register",
+            json={"email": "nope", "password": "abc", "terms_version": TERMS_VERSION},
+        )
 
         codes = _codes(response)
         assert ErrorCode.INVALID_EMAIL_FORMAT.value in codes
         assert ErrorCode.PASSWORD_TOO_WEAK.value in codes
 
     def test_never_stores_plain_text_password(self, client: TestClient, db: Session) -> None:
-        client.post("/auth/register", json={"email": "hash@example.com", "password": PASSWORD})
+        client.post(
+            "/auth/register",
+            json={
+                "email": "hash@example.com",
+                "password": PASSWORD,
+                "terms_version": TERMS_VERSION,
+            },
+        )
 
         user = db.execute(select(User).where(User.email == "hash@example.com")).scalar_one()
         assert PASSWORD not in user.password_hash
@@ -79,7 +94,14 @@ class TestLogin:
     """POST /auth/login."""
 
     def test_returns_token_for_valid_credentials(self, client: TestClient) -> None:
-        client.post("/auth/register", json={"email": "login@example.com", "password": PASSWORD})
+        client.post(
+            "/auth/register",
+            json={
+                "email": "login@example.com",
+                "password": PASSWORD,
+                "terms_version": TERMS_VERSION,
+            },
+        )
 
         response = client.post(
             "/auth/login", json={"email": "login@example.com", "password": PASSWORD}
@@ -89,7 +111,14 @@ class TestLogin:
         assert response.json()["data"]["content"]["token"]
 
     def test_rejects_wrong_password_with_auth_001(self, client: TestClient) -> None:
-        client.post("/auth/register", json={"email": "wrong@example.com", "password": PASSWORD})
+        client.post(
+            "/auth/register",
+            json={
+                "email": "wrong@example.com",
+                "password": PASSWORD,
+                "terms_version": TERMS_VERSION,
+            },
+        )
 
         response = client.post(
             "/auth/login", json={"email": "wrong@example.com", "password": "NotIt12345"}
@@ -100,7 +129,14 @@ class TestLogin:
 
     def test_does_not_reveal_whether_email_exists(self, client: TestClient) -> None:
         """Unknown email and wrong password must return the same error."""
-        client.post("/auth/register", json={"email": "known@example.com", "password": PASSWORD})
+        client.post(
+            "/auth/register",
+            json={
+                "email": "known@example.com",
+                "password": PASSWORD,
+                "terms_version": TERMS_VERSION,
+            },
+        )
 
         wrong_password = client.post(
             "/auth/login", json={"email": "known@example.com", "password": "NotIt12345"}
@@ -158,7 +194,8 @@ class TestLogout:
 
     def test_revoked_token_can_no_longer_authenticate(self, client: TestClient) -> None:
         registered = client.post(
-            "/auth/register", json={"email": "bye@example.com", "password": PASSWORD}
+            "/auth/register",
+            json={"email": "bye@example.com", "password": PASSWORD, "terms_version": TERMS_VERSION},
         )
         token = registered.json()["data"]["content"]["token"]
         headers = {"Authorization": f"Bearer {token}"}
@@ -168,3 +205,54 @@ class TestLogout:
         after = client.get("/devices/list", headers=headers)
         assert after.status_code == 401
         assert _codes(after) == [ErrorCode.TOKEN_INVALID.value]
+
+    def test_named_device_stops_being_alerted(self, client: TestClient, db: Session) -> None:
+        headers = register_user(client)
+        device = register_device(client, headers, push_token="leaving-token")
+
+        response = client.post(
+            "/auth/logout", json={"device_id": device["device_id"]}, headers=headers
+        )
+
+        assert response.status_code == 200
+        row = db.get(Device, uuid.UUID(device["device_id"]))
+        assert row is not None
+        # The row stays (one install, one row); only its way to ring goes.
+        assert row.push_token is None
+        assert row.user_id is not None
+
+    def test_another_accounts_device_keeps_its_token(self, client: TestClient, db: Session) -> None:
+        owner = register_user(client)
+        device = register_device(client, owner, push_token="owner-token")
+        stranger = register_user(client)
+
+        client.post("/auth/logout", json={"device_id": device["device_id"]}, headers=stranger)
+
+        row = db.get(Device, uuid.UUID(device["device_id"]))
+        assert row is not None and row.push_token == "owner-token"
+
+    def test_a_revoked_token_cannot_silence_a_device(self, client: TestClient, db: Session) -> None:
+        headers = register_user(client)
+        device = register_device(client, headers, push_token="kept-token")
+        client.post("/auth/logout", headers=headers)
+
+        client.post("/auth/logout", json={"device_id": device["device_id"]}, headers=headers)
+
+        row = db.get(Device, uuid.UUID(device["device_id"]))
+        assert row is not None and row.push_token == "kept-token"
+
+    def test_signing_in_again_restores_the_push_token(
+        self, client: TestClient, db: Session
+    ) -> None:
+        email = "returning@example.com"
+        headers = register_user(client, email)
+        device = register_device(client, headers, push_token="first-token", install_id="phone-1")
+        client.post("/auth/logout", json={"device_id": device["device_id"]}, headers=headers)
+        login = client.post("/auth/login", json={"email": email, "password": PASSWORD})
+        fresh = {"Authorization": f"Bearer {login.json()['data']['content']['token']}"}
+
+        again = register_device(client, fresh, push_token="second-token", install_id="phone-1")
+
+        assert again["device_id"] == device["device_id"]
+        row = db.get(Device, uuid.UUID(device["device_id"]))
+        assert row is not None and row.push_token == "second-token"

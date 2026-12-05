@@ -33,8 +33,6 @@ const TITLES: Record<string, string> = {
   [ROUTES.ACTIVITY]: 'Activity',
   [ROUTES.ALERTS]: 'Alerts',
   [ROUTES.SETTINGS]: 'Settings',
-  // Reached from Settings, not the sidebar.
-  [ROUTES.PRIVACY]: 'Privacy policy',
 };
 
 /** Inset inside the 36px sidebar tile. */

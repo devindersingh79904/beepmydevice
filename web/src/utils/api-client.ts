@@ -145,8 +145,9 @@ export async function put<T>(url: string, body?: unknown): Promise<T> {
   return unwrap(response);
 }
 
-export async function del<T>(url: string): Promise<T> {
-  const response = await apiClient.delete<ApiResponse<T>>(url);
+/** `body` is for the few DELETEs that need one, such as the password confirming account deletion. */
+export async function del<T>(url: string, body?: unknown): Promise<T> {
+  const response = await apiClient.delete<ApiResponse<T>>(url, {data: body});
   return unwrap(response);
 }
 

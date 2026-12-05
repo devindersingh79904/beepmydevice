@@ -199,7 +199,7 @@ left the network, so it is outside the alert group and must not be alertable.
 ```
 POST /alerts/send
   -> 1. all targets share one wifi_id?  no -> ALERT_001
-  -> 2. sender is that network's admin? no -> ALERT_003
+  -> 2. sender its admin or a member?   no -> ALERT_003   (D12)
   -> 3. any reachable targets?          no -> ALERT_002
   -> resolve push tokens
   -> fan out via FCM / APNs, bounded concurrency
@@ -223,9 +223,13 @@ Delivery status is reported per device, so a single failed push surfaces as
 ### Real-time status
 
 The dashboard opens a WebSocket to `/ws/status` and sends its JWT as the first
-frame -- the handshake cannot carry an `Authorization` header. Heartbeats
-handled by the API are broadcast to connected dashboards, so status and battery
-update without polling.
+frame -- the handshake cannot carry an `Authorization` header. Every change to
+which devices a network lists is pushed to its admin and members: heartbeats,
+registrations, removals, moves to another network, and a device going quiet,
+which a background sweep notices every heartbeat interval (status is otherwise
+derived on read). A status frame patches one row; any other frame makes the
+client refetch its list, which both apps also do on reconnect and on returning
+to the foreground. See `docs/API.md` for the frame types.
 
 **Known limit:** `WebSocketManager` holds connections in process memory. A
 multi-process deployment needs shared pub/sub (Redis) so a heartbeat handled by

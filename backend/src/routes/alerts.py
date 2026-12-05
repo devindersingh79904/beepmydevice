@@ -19,7 +19,7 @@ from src.schemas.alert import (
 from src.services.alert_service import (
     AlertService,
     DifferentNetworksError,
-    NotNetworkAdminError,
+    NotNetworkMemberError,
 )
 from src.services.notification_service import NotificationService, PushOutcome
 from src.utils.concurrency import gather_with_limit, run_blocking
@@ -62,7 +62,7 @@ async def send_alert(
         raise _alert_error(
             ErrorCode.DIFFERENT_WIFI_NETWORKS, status.HTTP_400_BAD_REQUEST, str(exc)
         ) from exc
-    except NotNetworkAdminError as exc:
+    except NotNetworkMemberError as exc:
         raise _alert_error(
             ErrorCode.PERMISSION_DENIED, status.HTTP_403_FORBIDDEN, str(exc)
         ) from exc
@@ -149,7 +149,7 @@ async def get_device_alert_logs(
     user_id: uuid.UUID = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """List the alerts that targeted one device; scoped by network admin, so guests work."""
+    """List the alerts that targeted one device; scoped by network membership, so guests work."""
     service = AlertService(db)
     try:
         alerts, total = await run_blocking(

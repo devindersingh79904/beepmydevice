@@ -101,6 +101,39 @@ def enableProguardInReleaseBuilds = false
  */
 def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
 
+/**
+ * A Gradle property (-Pname=..., or ~/.gradle/gradle.properties) or, failing
+ * that, an environment variable of the same name. Blank counts as unset.
+ */
+def propOrEnv = { String name ->
+    def value = findProperty(name) ?: System.getenv(name)
+    return value?.toString()?.trim() ?: null
+}
+
+/**
+ * versionCode: -PversionCode=N or VERSION_CODE, default 1. Google Play rejects
+ * an upload whose versionCode is not higher than every earlier one, so bump it
+ * on every release. 2100000000 is Play's ceiling.
+ */
+def appVersionCode = (findProperty("versionCode") ?: System.getenv("VERSION_CODE") ?: "1").toString().trim()
+if (!(appVersionCode ==~ /[1-9][0-9]{0,9}/) || appVersionCode.toLong() > 2100000000L) {
+    throw new GradleException("versionCode must be an integer from 1 to 2100000000, got '${appVersionCode}'.")
+}
+
+/** versionName: frontend/package.json "version", the one place it is set. */
+def appVersionName = new groovy.json.JsonSlurper().parse(file("../../package.json")).version
+
+/**
+ * Upload-key signing for release builds. Never in git: set these in
+ * ~/.gradle/gradle.properties or as environment variables (frontend/README.md,
+ * "Release build").
+ */
+def releaseSigningNames = [
+    "BMD_UPLOAD_STORE_FILE", "BMD_UPLOAD_STORE_PASSWORD",
+    "BMD_UPLOAD_KEY_ALIAS", "BMD_UPLOAD_KEY_PASSWORD",
+]
+def releaseSigning = releaseSigningNames.collectEntries { [(it): propOrEnv(it)] }
+
 android {
     ndkVersion rootProject.ext.ndkVersion
     buildToolsVersion rootProject.ext.buildToolsVersion
@@ -111,8 +144,8 @@ android {
         applicationId "com.beepmydevice"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode appVersionCode.toInteger()
+        versionName appVersionName
     }
     signingConfigs {
         debug {
@@ -121,18 +154,64 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        release {
+            // Left incomplete when the values are unset, so debug builds still
+            // configure; the task-graph check below stops a release build first.
+            if (releaseSigning.BMD_UPLOAD_STORE_FILE) {
+                storeFile file(releaseSigning.BMD_UPLOAD_STORE_FILE)
+            }
+            storePassword releaseSigning.BMD_UPLOAD_STORE_PASSWORD
+            keyAlias releaseSigning.BMD_UPLOAD_KEY_ALIAS
+            keyPassword releaseSigning.BMD_UPLOAD_KEY_PASSWORD
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
         }
         release {
-            // Caution! In production, you need to generate your own keystore file.
-            // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            signingConfig signingConfigs.release
             minifyEnabled enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
         }
+    }
+}
+
+/**
+ * Fails a release build before any work starts, rather than letting it ship
+ * unsigned, debug-signed, or pointed at a cleartext server. Debug builds never
+ * reach this: only the tasks below trigger it.
+ */
+def releaseTaskNames = [
+    "assembleRelease", "bundleRelease", "packageRelease",
+    "packageReleaseBundle", "signReleaseBundle", "installRelease",
+]
+gradle.taskGraph.whenReady { graph ->
+    if (!graph.allTasks.any { it.project == project && it.name in releaseTaskNames }) {
+        return
+    }
+    def problems = []
+
+    def missing = releaseSigningNames.findAll { !releaseSigning[it] }
+    if (missing) {
+        problems << "Release signing values not set: ${missing.join(', ')}. " +
+            "Set them in ~/.gradle/gradle.properties (never in the repo) or as environment variables."
+    } else if (!file(releaseSigning.BMD_UPLOAD_STORE_FILE).isFile()) {
+        problems << "BMD_UPLOAD_STORE_FILE does not point at a file: ${file(releaseSigning.BMD_UPLOAD_STORE_FILE)}"
+    }
+
+    // project.env is what react-native-config's dotenv.gradle loaded from
+    // frontend/.env, or from the file ENVFILE names.
+    [API_BASE_URL: "https://", WS_BASE_URL: "wss://"].each { key, scheme ->
+        def value = project.env[key]
+        if (!value?.startsWith(scheme)) {
+            problems << "${key} must start with ${scheme} in a release build, got '${value ?: '(unset)'}'. " +
+                "Set it in frontend/.env or in the file ENVFILE names."
+        }
+    }
+
+    if (problems) {
+        throw new GradleException("Release build refused:\n  - " + problems.join("\n  - "))
     }
 }
 
@@ -147,6 +226,13 @@ dependencies {
     // firebase-analytics is deliberately not included. Messaging does not need
     // it, and this app's premise is that it does not track anyone -- adding
     // analytics would start collecting behavioural data by default.
+
+    // The one-interface artifact (no code beyond ListenableFuture, no native
+    // libraries) that androidx.core's PackageManagerCompat returns its result
+    // in. androidx.core needs it at runtime only, so NotificationStatusModule,
+    // which reads whether Android may pause this app when unused (REL-014),
+    // must declare it to compile.
+    implementation("com.google.guava:listenablefuture:1.0")
 
     if (hermesEnabled.toBoolean()) {
         implementation("com.facebook.react:hermes-android")

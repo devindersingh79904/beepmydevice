@@ -3,6 +3,7 @@
 import {createContext, useCallback, useContext, useEffect, useMemo, useState} from 'react';
 import type {ReactElement, ReactNode} from 'react';
 
+import {AUTH_STRINGS} from '@/constants/strings';
 import * as authService from '@/services/auth.service';
 import type {Session} from '@/types/models';
 import {setUnauthorizedHandler} from '@/utils/api-client';
@@ -14,6 +15,13 @@ interface AuthContextValue {
   signIn: (email: string, password: string) => Promise<void>;
   signUp: (email: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
+  /** Accepts the current Terms for the signed-in session. */
+  acceptTerms: () => Promise<void>;
+  /** Deletes the account, then signs out with {@link notice} set. Throws on a wrong password. */
+  deleteAccount: (password: string) => Promise<void>;
+  /** A one-off message for the sign-in screen, such as "your account was deleted". */
+  notice: string | null;
+  clearNotice: () => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -21,6 +29,7 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({children}: {children: ReactNode}): ReactElement {
   const [session, setSession] = useState<Session | null>(null);
   const [restoring, setRestoring] = useState(true);
+  const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
     setSession(authService.restoreSession());
@@ -39,6 +48,7 @@ export function AuthProvider({children}: {children: ReactNode}): ReactElement {
 
   const signIn = useCallback(async (email: string, password: string) => {
     setSession(await authService.login(email, password));
+    setNotice(null);
   }, []);
 
   const signUp = useCallback(async (email: string, password: string) => {
@@ -53,9 +63,33 @@ export function AuthProvider({children}: {children: ReactNode}): ReactElement {
     }
   }, []);
 
+  const acceptTerms = useCallback(async () => {
+    if (session !== null) {
+      setSession(await authService.acceptTerms(session));
+    }
+  }, [session]);
+
+  const deleteAccount = useCallback(async (password: string) => {
+    await authService.deleteAccount(password);
+    setNotice(AUTH_STRINGS.ACCOUNT_DELETED);
+    setSession(null);
+  }, []);
+
+  const clearNotice = useCallback(() => setNotice(null), []);
+
   const value = useMemo<AuthContextValue>(
-    () => ({session, restoring, signIn, signUp, signOut}),
-    [session, restoring, signIn, signUp, signOut],
+    () => ({
+      session,
+      restoring,
+      signIn,
+      signUp,
+      signOut,
+      acceptTerms,
+      deleteAccount,
+      notice,
+      clearNotice,
+    }),
+    [session, restoring, signIn, signUp, signOut, acceptTerms, deleteAccount, notice, clearNotice],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -19,6 +19,18 @@ BCRYPT_ROUNDS: Final[int] = 12
 MIN_PASSWORD_LENGTH: Final[int] = 8
 MAX_PASSWORD_LENGTH: Final[int] = 128
 AUTH_SCHEME: Final[str] = "Bearer"
+MSG_ACCOUNT_DELETED: Final[str] = "Account deleted"
+MSG_PASSWORD_INCORRECT: Final[str] = "Password is incorrect"
+
+# ---------------------------------------------------------------------------
+# Terms of Service and Privacy Policy (D11). Must match "version" in
+# web/legal/documents.json, the single source of the legal text;
+# tests/test_terms.py fails if the two drift.
+# ---------------------------------------------------------------------------
+TERMS_VERSION: Final[str] = "2026-12-05"
+TERMS_VERSION_MAX_LENGTH: Final[int] = 32
+MSG_TERMS_ACCEPTED: Final[str] = "Terms accepted"
+MSG_LOGGED_OUT: Final[str] = "Logged out"
 
 # ---------------------------------------------------------------------------
 # Guest devices: a device-scoped token authorises only the guest's own heartbeat.
@@ -35,6 +47,19 @@ HEARTBEAT_INTERVAL_SECONDS: Final[int] = 30
 HEARTBEAT_GRACE_MULTIPLIER: Final[int] = 3
 OFFLINE_THRESHOLD_SECONDS: Final[int] = HEARTBEAT_INTERVAL_SECONDS * HEARTBEAT_GRACE_MULTIPLIER
 MIN_BATTERY_LEVEL: Final[int] = 0
+
+# ---------------------------------------------------------------------------
+# Device identity (B2): one row per install. Registrations of one install or
+# push token are serialised on a transaction advisory lock keyed by these.
+# ---------------------------------------------------------------------------
+DEVICE_LOCK_INSTALL_PREFIX: Final[str] = "device-install:"
+DEVICE_LOCK_PUSH_PREFIX: Final[str] = "device-push:"
+# Seed of hashtextextended(), which turns a lock key into a bigint.
+DEVICE_LOCK_HASH_SEED: Final[int] = 0
+# A same-name, same-platform row of the account is taken for this phone's old
+# install only after this long without a heartbeat (BE-026). Days, never minutes:
+# a phone that is merely asleep or put down must stay listed and alertable.
+DEVICE_RETIRE_AFTER_DAYS: Final[int] = 30
 MAX_BATTERY_LEVEL: Final[int] = 100
 
 # ---------------------------------------------------------------------------
@@ -73,6 +98,9 @@ MSG_MEMBERS_RETRIEVED: Final[str] = "Members retrieved"
 MSG_MEMBER_REMOVED: Final[str] = "Member removed"
 MSG_MEMBERSHIPS_RETRIEVED: Final[str] = "Memberships retrieved"
 MSG_NETWORK_LEFT: Final[str] = "Left network"
+# Service-side refusals (D12): membership, not ownership, is the alert boundary.
+MSG_NOT_NETWORK_MEMBER: Final[str] = "You are not a member of this WiFi network"
+MSG_NO_NETWORK: Final[str] = "You do not belong to a WiFi network yet"
 
 # ---------------------------------------------------------------------------
 # Push notifications
@@ -81,25 +109,27 @@ PUSH_MAX_RETRIES: Final[int] = 3
 PUSH_RETRY_BACKOFF_SECONDS: Final[int] = 2
 PUSH_TIMEOUT_SECONDS: Final[int] = 10
 PUSH_MAX_CONCURRENT_SENDS: Final[int] = 10
+# How long FCM/APNs keep trying to deliver an alert to a phone that is off or
+# out of signal. PUSH_TIMEOUT_SECONDS bounds our request; this bounds the
+# provider's queue. Long enough to reach a phone that reconnects within a few
+# minutes, short enough that a stale alert does not ring once nobody is looking.
+ALERT_PUSH_TTL_SECONDS: Final[int] = 300
 ALERT_NOTIFICATION_TITLE: Final[str] = "BeepMyDevice"
 ALERT_NOTIFICATION_BODY: Final[str] = "Someone is looking for this device!"
 
-# Must match the channel ids created in MainApplication.kt; an undeclared id falls back
-# to a silent channel. A wire contract: append, never rename.
-ANDROID_CHANNEL_ALERT: Final[str] = "beepmydevice.alerts.v1"
-ANDROID_CHANNEL_ALERT_SILENT_OVERRIDE: Final[str] = "beepmydevice.alerts.critical.v1"
-
-# Base name of res/raw/alert.wav: no path, no extension.
-ALERT_SOUND_RESOURCE: Final[str] = "alert"
-
-# Wait/buzz in ms. Must match AlertChannels.kt and ALERT_VIBRATION_PATTERN in the app.
-ALERT_VIBRATION_PATTERN_MS: Final[list[int]] = [0, 500, 200, 500, 200, 500]
+# The Android push is data-only: the app posts the ringing notification itself in
+# every app state and picks the channel from these style flags (AlertChannels.kt),
+# so no channel id, sound or vibration pattern travels in the payload. Key names
+# are a wire contract with frontend/src/services/alarm.ts: append, never rename.
+ALERT_DATA_TYPE: Final[str] = "alert"
 
 # ---------------------------------------------------------------------------
 # WebSocket
 # ---------------------------------------------------------------------------
 # Bound on the wait for the auth frame, so a silent client cannot hold a socket open.
 WS_AUTH_TIMEOUT_SECONDS: Final[int] = 10
+# How often the offline sweep looks for devices whose heartbeat went quiet (BE-012).
+OFFLINE_SWEEP_INTERVAL_SECONDS: Final[int] = HEARTBEAT_INTERVAL_SECONDS
 
 # ---------------------------------------------------------------------------
 # HTTP headers
@@ -117,10 +147,28 @@ LOG_FORMAT: Final[
 LOG_DATE_FORMAT: Final[str] = "%Y-%m-%dT%H:%M:%S"
 NO_CORRELATION_ID: Final[str] = "no-correlation-id"
 
+# ---------------------------------------------------------------------------
+# Production boot checks (src.config): what ENVIRONMENT=production refuses.
+# ---------------------------------------------------------------------------
+# 256 bits, the HS256 key size; shorter keys make the JWT signature brute-forceable.
+MIN_SECRET_KEY_BYTES: Final[int] = 32
+CORS_WILDCARD: Final[str] = "*"
+# A production API must not trust a browser origin on the developer's machine.
+CORS_FORBIDDEN_HOSTS: Final[frozenset[str]] = frozenset({"localhost", "127.0.0.1", "0.0.0.0"})
+
 
 # ---------------------------------------------------------------------------
 # Enumerations
 # ---------------------------------------------------------------------------
+class Environment(str, Enum):
+    """Where the API runs. Anything else refuses to start (PLAY-051), so a typo
+    such as "prod" cannot skip the production checks or publish /docs."""
+
+    DEVELOPMENT = "development"
+    TEST = "test"
+    PRODUCTION = "production"
+
+
 class DeviceType(str, Enum):
     """Platform a registered device runs on."""
 
@@ -139,6 +187,19 @@ class DeviceStatus(str, Enum):
     ONLINE = "ONLINE"
     OFFLINE = "OFFLINE"
     UNKNOWN = "UNKNOWN"
+
+
+class WsEvent(str, Enum):
+    """The ``type`` of a /ws/status frame. Mirrored in both apps' constants.
+
+    ``device_status`` patches one listed device in place; every other type
+    tells a dashboard to refetch its list.
+    """
+
+    SUBSCRIBED = "subscribed"
+    DEVICE_STATUS = "device_status"
+    DEVICE_ADDED = "device_added"
+    DEVICE_REMOVED = "device_removed"
 
 
 class AlertStatus(str, Enum):
@@ -187,6 +248,7 @@ class ErrorCode(str, Enum):
     INVALID_FIELD_FORMAT = "VAL_002"
     INVALID_EMAIL_FORMAT = "VAL_003"
     PASSWORD_TOO_WEAK = "VAL_004"
+    TERMS_NOT_ACCEPTED = "VAL_005"
 
     # Infrastructure
     DATABASE_ERROR = "DB_001"
@@ -216,12 +278,15 @@ ERROR_MESSAGES: Final[dict[ErrorCode, str]] = {
     ErrorCode.PUSH_NOTIFICATION_FAILED: "Could not deliver the alert",
     ErrorCode.GUEST_CANNOT_SEND: (
         "Guest devices can receive alerts but cannot send them. "
-        "Sign in as the network owner to send alerts."
+        "Sign in with an account that belongs to this network to send alerts."
     ),
     ErrorCode.MISSING_REQUIRED_FIELD: "This field is required",
     ErrorCode.INVALID_FIELD_FORMAT: "This field has an invalid format",
     ErrorCode.INVALID_EMAIL_FORMAT: "Please enter a valid email address",
     ErrorCode.PASSWORD_TOO_WEAK: (f"Password must be at least {MIN_PASSWORD_LENGTH} characters"),
+    ErrorCode.TERMS_NOT_ACCEPTED: (
+        "Accept the current Terms of Service and Privacy Policy to continue"
+    ),
     ErrorCode.DATABASE_ERROR: "A database error occurred",
     ErrorCode.PUSH_SERVICE_UNAVAILABLE: "Push notification service is unavailable",
     ErrorCode.INTERNAL_ERROR: "An unexpected error occurred",
@@ -234,7 +299,7 @@ ERROR_MESSAGES: Final[dict[ErrorCode, str]] = {
 # Upper bound on a client-written scan body; more than a /24 is not a home network.
 MAX_DISCOVERED_PER_SCAN: Final[int] = 512
 
-# Observations older than this are dropped when a scan arrives.
+# Observations older than this are dropped when a scan arrives and when the list is read.
 DISCOVERY_RETENTION_HOURS: Final[int] = 24
 
 

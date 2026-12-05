@@ -80,7 +80,7 @@ export function useStatusSocket(
       socket.onmessage = event => {
         try {
           const frame = JSON.parse(String(event.data)) as DeviceStatusFrame;
-          if (typeof frame.device_id === 'string') {
+          if (typeof frame.type === 'string') {
             handlerRef.current(frame);
           }
         } catch (error) {

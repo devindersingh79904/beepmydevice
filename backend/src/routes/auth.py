@@ -3,25 +3,39 @@
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from src.config import settings
 from src.database import get_db
 from src.middleware.auth_middleware import get_current_user_id
+from src.routes.websocket import manager
 from src.schemas.user import (
     AuthTokenResponse,
     ChangePasswordRequest,
+    DeleteAccountRequest,
     ForgotPasswordRequest,
+    LogoutRequest,
     NotificationPreferences,
     ResetPasswordRequest,
+    TermsAcceptanceRequest,
+    TermsAcceptanceResponse,
     UserLoginRequest,
     UserRegisterRequest,
 )
-from src.services.auth_service import AuthService
+from src.services.auth_service import AuthService, TermsNotAcceptedError
 from src.utils.email import send_password_reset
 from src.utils.concurrency import run_blocking
-from src.utils.constants import AUTH_SCHEME, AUTHORIZATION_HEADER, ErrorCode
+from src.utils.constants import (
+    AUTH_SCHEME,
+    AUTHORIZATION_HEADER,
+    MSG_ACCOUNT_DELETED,
+    MSG_LOGGED_OUT,
+    MSG_PASSWORD_INCORRECT,
+    MSG_TERMS_ACCEPTED,
+    TERMS_VERSION,
+    ErrorCode,
+)
 from src.utils.logger import get_logger
 from src.utils.responses import single_error_response, success_response
 
@@ -30,13 +44,45 @@ logger = get_logger("auth_routes")
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 
-def _token_payload(service: AuthService, user_id: Any, token: str) -> dict[str, Any]:
+def _token_payload(
+    service: AuthService, user_id: Any, token: str, terms_version: str | None
+) -> dict[str, Any]:
     """Build the credentials block returned by register and login."""
     return AuthTokenResponse(
         user_id=user_id,
         token=token,
         expires_at=service.token_expires_at(),
+        terms_version=terms_version,
     ).model_dump(mode="json")
+
+
+def terms_not_accepted() -> HTTPException:
+    """422 VAL_005 on terms_version: the current terms were not accepted."""
+    return HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        detail=single_error_response(
+            ErrorCode.TERMS_NOT_ACCEPTED,
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            field="terms_version",
+        ),
+    )
+
+
+def _presented_token(request: Request) -> str | None:
+    """Return the bearer token on the request, or None."""
+    header = request.headers.get(AUTHORIZATION_HEADER, "")
+    scheme, _, token = header.partition(" ")
+    if scheme.lower() == AUTH_SCHEME.lower() and token.strip():
+        return token.strip()
+    return None
+
+
+def _user_gone() -> HTTPException:
+    """401 AUTH_003 for a valid token whose account no longer exists."""
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail=single_error_response(ErrorCode.TOKEN_INVALID, status.HTTP_401_UNAUTHORIZED),
+    )
 
 
 @router.post("/register", status_code=status.HTTP_201_CREATED)
@@ -44,10 +90,14 @@ async def register(
     payload: UserRegisterRequest,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Create an account and return a token."""
+    """Create an account that accepts the current terms, and return a token."""
     service = AuthService(db)
     try:
-        user_id = await run_blocking(service.register, payload.email, payload.password)
+        user_id = await run_blocking(
+            service.register, payload.email, payload.password, payload.terms_version
+        )
+    except TermsNotAcceptedError as exc:
+        raise terms_not_accepted() from exc
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -61,7 +111,7 @@ async def register(
 
     token = await run_blocking(service.create_token, user_id)
     return success_response(
-        _token_payload(service, user_id, token),
+        _token_payload(service, user_id, token, TERMS_VERSION),
         message="Registration successful",
         status_code=status.HTTP_201_CREATED,
     )
@@ -86,21 +136,77 @@ async def login(
         ) from exc
 
     user_id = await run_blocking(service.verify_token, token)
+    terms_version = await run_blocking(service.accepted_terms_version, user_id)
     return success_response(
-        _token_payload(service, user_id, token),
+        _token_payload(service, user_id, token, terms_version),
         message="Login successful",
     )
 
 
 @router.post("/logout")
-async def logout(request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
-    """Invalidate the caller token; idempotent, so no token is not an error."""
-    header = request.headers.get(AUTHORIZATION_HEADER, "")
-    scheme, _, token = header.partition(" ")
-    if scheme.lower() == AUTH_SCHEME.lower() and token.strip():
-        await run_blocking(AuthService(db).logout, token.strip())
+async def logout(
+    request: Request,
+    payload: LogoutRequest | None = Body(default=None),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Invalidate the caller token; idempotent, so no token is not an error.
 
-    return success_response({}, message="Logged out")
+    A ``device_id`` in the body names the phone signing out, which then stops
+    receiving this account's alerts (REL-015).
+    """
+    token = _presented_token(request)
+    if token is not None:
+        device_id = payload.device_id if payload is not None else None
+        await run_blocking(AuthService(db).logout, token, device_id)
+
+    return success_response({}, message=MSG_LOGGED_OUT)
+
+
+@router.post("/terms")
+async def accept_terms(
+    payload: TermsAcceptanceRequest,
+    user_id: uuid.UUID = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Record that the caller accepted the current Terms of Service and Privacy Policy."""
+    try:
+        user = await run_blocking(AuthService(db).accept_terms, user_id, payload.terms_version)
+    except TermsNotAcceptedError as exc:
+        raise terms_not_accepted() from exc
+    except LookupError as exc:
+        raise _user_gone() from exc
+
+    return success_response(
+        TermsAcceptanceResponse.model_validate(user).model_dump(mode="json"),
+        message=MSG_TERMS_ACCEPTED,
+    )
+
+
+@router.delete("/account")
+async def delete_account(
+    payload: DeleteAccountRequest,
+    user_id: uuid.UUID = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Delete the caller's account and all its data; every token of it stops working."""
+    service = AuthService(db)
+    try:
+        await run_blocking(service.delete_account, user_id, payload.password)
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=single_error_response(
+                ErrorCode.INVALID_CREDENTIALS,
+                status.HTTP_401_UNAUTHORIZED,
+                field="password",
+                message=MSG_PASSWORD_INCORRECT,
+            ),
+        ) from exc
+    except LookupError as exc:
+        raise _user_gone() from exc
+    # Its other sessions' tokens already fail; its open status sockets end too (PLAY-054).
+    await manager.close_user(user_id)
+    return success_response({}, message=MSG_ACCOUNT_DELETED)
 
 
 @router.put("/change-password")

@@ -8,6 +8,10 @@ import {
   waitFor,
 } from '@testing-library/react-native';
 
+import {
+  ConsentContext,
+  type ConsentContextValue,
+} from '../src/context/ConsentContext';
 import {ErrorProvider} from '../src/context/ErrorContext';
 import {
   RegistrationContext,
@@ -29,8 +33,9 @@ jest.mock('../src/services/api', () => {
   };
 });
 
+let mockIsAuthenticated = false;
 jest.mock('../src/hooks/useAuth', () => ({
-  useAuth: () => ({isAuthenticated: false}),
+  useAuth: () => ({isAuthenticated: mockIsAuthenticated}),
 }));
 
 const mockRefreshDevices = jest.fn();
@@ -122,6 +127,20 @@ describe('normalizeInviteCode', () => {
   });
 });
 
+let consent: ConsentContextValue;
+
+beforeEach(() => {
+  mockIsAuthenticated = false;
+  consent = {
+    isReady: true,
+    hasAcceptedTerms: true,
+    acceptTerms: jest.fn(),
+    locationDisclosure: 'accepted',
+    acceptLocationDisclosure: jest.fn(async () => 'granted' as const),
+    declineLocationDisclosure: jest.fn(),
+  };
+});
+
 function renderJoin(
   joinWithCode: RegistrationContextValue['joinWithCode'],
 ): void {
@@ -130,18 +149,39 @@ function renderJoin(
       <RegistrationContext.Provider
         value={{
           needsInvite: true,
-          needsLocationPermission: false,
+          locationIssue: null,
+          fixLocation: jest.fn(),
+          deviceId: null,
+          notificationStatus: 'granted' as const,
+          fixNotifications: jest.fn(),
+          deliveryChecks: null,
+          fixPausing: jest.fn(async () => undefined),
+          allowDnd: jest.fn(async () => undefined),
           joinWithCode,
           claimThisWifi: jest.fn(),
           reregister: jest.fn(),
         }}>
-        <JoinNetworkScreen />
+        <ConsentContext.Provider value={consent}>
+          <JoinNetworkScreen />
+        </ConsentContext.Provider>
       </RegistrationContext.Provider>
     </ErrorProvider>,
   );
 }
 
 describe('JoinNetworkScreen', () => {
+  it('shows the location disclosure before the form, and asks only on Continue', async () => {
+    consent.locationDisclosure = 'unanswered';
+    renderJoin(jest.fn());
+
+    expect(screen.queryByTestId('invite-code')).toBeNull();
+    expect(consent.acceptLocationDisclosure).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.press(screen.getByText('Continue'));
+    });
+    expect(consent.acceptLocationDisclosure).toHaveBeenCalled();
+  });
+
   it('rejects a code of the wrong length without calling the API', async () => {
     const joinWithCode = jest.fn();
     renderJoin(joinWithCode);
@@ -167,11 +207,51 @@ describe('JoinNetworkScreen', () => {
     await act(async () => {
       fireEvent.press(screen.getByText('Join network'));
     });
+    await act(async () => {
+      fireEvent.press(screen.getByText('Yes, join'));
+    });
 
     expect(joinWithCode).toHaveBeenCalledWith('abcde-fghjk');
     expect(screen.getByText("You're on Friends-WiFi")).toBeTruthy();
     expect(screen.getByText(/cannot send alerts/)).toBeTruthy();
-    expect(screen.getByText(/shows as away/)).toBeTruthy();
+    expect(screen.getByText(/appears in the device list once/)).toBeTruthy();
+  });
+
+  it('warns that the phone moves before redeeming, and cancelling redeems nothing', async () => {
+    const joinWithCode = jest.fn();
+    renderJoin(joinWithCode);
+
+    fireEvent.changeText(screen.getByTestId('invite-code'), 'ABCDE-FGHJK');
+    await act(async () => {
+      fireEvent.press(screen.getByText('Join network'));
+    });
+
+    expect(screen.getByText('Move this phone to this network?')).toBeTruthy();
+    expect(screen.getByText(/leaves any network it is on now/)).toBeTruthy();
+    await act(async () => {
+      fireEvent.press(screen.getByText('Cancel'));
+    });
+    expect(joinWithCode).not.toHaveBeenCalled();
+  });
+
+  it('warns a signed-in user that all their phones move', async () => {
+    mockIsAuthenticated = true;
+    const joinWithCode = jest
+      .fn()
+      .mockResolvedValue({kind: 'joined', networkName: 'Home', isHome: true});
+    renderJoin(joinWithCode);
+
+    fireEvent.changeText(screen.getByTestId('invite-code'), 'ABCDE-FGHJK');
+    await act(async () => {
+      fireEvent.press(screen.getByText('Join network'));
+    });
+    expect(screen.getByText('Move your phones to this network?')).toBeTruthy();
+    await act(async () => {
+      fireEvent.press(screen.getByText('Yes, join'));
+    });
+
+    expect(joinWithCode).toHaveBeenCalledWith('ABCDE-FGHJK');
+    expect(screen.getByText(/anyone in the network beeps it/)).toBeTruthy();
   });
 
   it('puts an invalid-code error on the field', async () => {
@@ -188,6 +268,9 @@ describe('JoinNetworkScreen', () => {
     await act(async () => {
       fireEvent.press(screen.getByText('Join network'));
     });
+    await act(async () => {
+      fireEvent.press(screen.getByText('Yes, join'));
+    });
 
     expect(screen.getByText(/This invite code is not valid./)).toBeTruthy();
   });
@@ -198,6 +281,9 @@ describe('JoinNetworkScreen', () => {
     fireEvent.changeText(screen.getByTestId('invite-code'), 'ABCDE-FGHJK');
     await act(async () => {
       fireEvent.press(screen.getByText('Join network'));
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByText('Yes, join'));
     });
 
     expect(screen.getByTestId('join-no-wifi')).toBeTruthy();
@@ -271,7 +357,14 @@ function renderMembers(reregister: jest.Mock = jest.fn()): void {
       <RegistrationContext.Provider
         value={{
           needsInvite: false,
-          needsLocationPermission: false,
+          locationIssue: null,
+          fixLocation: jest.fn(),
+          deviceId: null,
+          notificationStatus: 'granted' as const,
+          fixNotifications: jest.fn(),
+          deliveryChecks: null,
+          fixPausing: jest.fn(async () => undefined),
+          allowDnd: jest.fn(async () => undefined),
           joinWithCode: jest.fn(),
           claimThisWifi: jest.fn(),
           reregister,

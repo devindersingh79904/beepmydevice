@@ -13,8 +13,6 @@ export interface UseDevicesResult {
   isRefreshing: boolean;
   refresh: () => Promise<void>;
   removeDevice: (deviceId: string) => Promise<void>;
-  loadMore: () => Promise<void>;
-  hasMore: boolean;
 }
 
 export function useDevices(): UseDevicesResult {

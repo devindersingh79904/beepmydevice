@@ -4,11 +4,12 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, DateTime, String, func
+from sqlalchemy import Boolean, DateTime, Index, String, func, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.database import Base
+from src.utils.constants import TERMS_VERSION_MAX_LENGTH
 
 if TYPE_CHECKING:
     from src.models.device import Device
@@ -19,6 +20,8 @@ class User(Base):
     """A registered account; the owner of a WiFi network is its admin."""
 
     __tablename__ = "users"
+    # The service lowercases emails; this makes the database refuse a case variant too (DB-012).
+    __table_args__ = (Index("uq_users_email_lower", text("lower(email)"), unique=True),)
 
     user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
@@ -41,6 +44,10 @@ class User(Base):
     alert_on_silent: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"
     )
+
+    # The Terms of Service / Privacy Policy version last accepted, and when (D11).
+    terms_version: Mapped[str | None] = mapped_column(String(TERMS_VERSION_MAX_LENGTH))
+    terms_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     # Hashed so a leaked database hands out no working reset links; cleared on use.
     password_reset_token_hash: Mapped[str | None] = mapped_column(String(64))

@@ -19,6 +19,8 @@ export function useWebSocket(enabled: boolean): UseWebSocketResult {
       return;
     }
 
+    // The provider may have opened the socket before this subscribed.
+    setConnected(websocketService.isConnected());
     const unsubscribeStatus = websocketService.onStatusUpdate(setLastUpdate);
     const unsubscribeConnection =
       websocketService.onConnectionChange(setConnected);

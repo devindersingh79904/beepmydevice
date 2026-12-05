@@ -1,29 +1,27 @@
 /**
  * Join a network with an admin's invite code. Used signed out (a guest phone)
- * and signed in (a member's phone); a BSSID alone admits nobody.
+ * and signed in (a member's phone); a BSSID alone admits nobody. Redeeming
+ * moves phones out of the network they are in, so it is confirmed first (D12).
  */
 
 import React, {useState} from 'react';
 import {useNavigation} from '@react-navigation/native';
-import {
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import {StyleSheet, Text, View} from 'react-native';
 
 import {
   Button,
+  ConfirmDialog,
   ErrorAlert,
   Icon,
+  LocationDisclosure,
   Screen,
   ScreenHeader,
   TextField,
+  FormScrollView,
 } from '@components/index';
 import {INVITE_STRINGS as T} from '@/constants/strings';
 import {useAuth} from '@hooks/useAuth';
+import {useConsent} from '@hooks/useConsent';
 import {useErrors} from '@hooks/useErrors';
 import {useJoinNetwork, type JoinOutcome} from '@hooks/useJoinNetwork';
 import {colors, sizes, spacing, typography} from '@styles/theme';
@@ -45,6 +43,30 @@ function Joined({
       </Text>
       {outcome.isHome ? null : <Text style={styles.note}>{T.JOINED_AWAY}</Text>}
     </View>
+  );
+}
+
+/** The warning shown before a code is redeemed: what moves, and where from (D12). */
+function ConfirmJoin({
+  isGuest,
+  onConfirm,
+  onCancel,
+}: {
+  isGuest: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}): React.JSX.Element {
+  return (
+    <ConfirmDialog
+      visible
+      title={isGuest ? T.CONFIRM_JOIN_TITLE_GUEST : T.CONFIRM_JOIN_TITLE_MEMBER}
+      message={
+        isGuest ? T.CONFIRM_JOIN_MESSAGE_GUEST : T.CONFIRM_JOIN_MESSAGE_MEMBER
+      }
+      confirmLabel={T.CONFIRM_JOIN_BUTTON}
+      onConfirm={onConfirm}
+      onCancel={onCancel}
+    />
   );
 }
 
@@ -100,36 +122,59 @@ export function JoinNetworkScreen(): React.JSX.Element {
   const navigation = useNavigation();
   const {isAuthenticated} = useAuth();
   const {errors, clearErrors} = useErrors();
-  const {join, isJoining, codeError, clearCodeError, outcome} =
+  const {checkCode, join, isJoining, codeError, clearCodeError, outcome} =
     useJoinNetwork();
+  const [pendingCode, setPendingCode] = useState<string | null>(null);
+  const {locationDisclosure, acceptLocationDisclosure} = useConsent();
+
+  // Joining reads the WiFi, so the disclosure comes first (PLAY-006).
+  if (locationDisclosure !== 'accepted') {
+    return (
+      <Screen>
+        <ScreenHeader title={T.JOIN_TITLE} onBack={navigation.goBack} />
+        <LocationDisclosure
+          onContinue={() => {
+            acceptLocationDisclosure().catch(() => undefined);
+          }}
+          onNotNow={navigation.goBack}
+        />
+      </Screen>
+    );
+  }
 
   return (
     <Screen>
       <ScreenHeader title={T.JOIN_TITLE} onBack={navigation.goBack} />
       <View style={styles.body}>
         <ErrorAlert errors={errors} onDismiss={clearErrors} />
-        <KeyboardAvoidingView
-          style={styles.body}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <ScrollView
-            contentContainerStyle={styles.content}
-            keyboardShouldPersistTaps="handled">
-            {outcome?.kind === 'joined' ? (
-              <Joined outcome={outcome} isGuest={!isAuthenticated} />
-            ) : (
-              <JoinForm
-                showNoWifi={outcome?.kind === 'no-wifi'}
-                isJoining={isJoining}
-                codeError={codeError}
-                onChange={clearCodeError}
-                onJoin={code => {
-                  join(code).catch(() => undefined);
-                }}
-              />
-            )}
-          </ScrollView>
-        </KeyboardAvoidingView>
+        <FormScrollView contentContainerStyle={styles.content}>
+          {outcome?.kind === 'joined' ? (
+            <Joined outcome={outcome} isGuest={!isAuthenticated} />
+          ) : (
+            <JoinForm
+              showNoWifi={outcome?.kind === 'no-wifi'}
+              isJoining={isJoining}
+              codeError={codeError}
+              onChange={clearCodeError}
+              onJoin={code => {
+                if (checkCode(code)) {
+                  setPendingCode(code);
+                }
+              }}
+            />
+          )}
+        </FormScrollView>
       </View>
+      {pendingCode !== null ? (
+        <ConfirmJoin
+          isGuest={!isAuthenticated}
+          onConfirm={() => {
+            setPendingCode(null);
+            join(pendingCode).catch(() => undefined);
+          }}
+          onCancel={() => setPendingCode(null)}
+        />
+      ) : null}
     </Screen>
   );
 }

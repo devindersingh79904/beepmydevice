@@ -1,5 +1,7 @@
 /** Types for devices, their status and alerts. */
 
+import type {WS_EVENTS} from '@utils/constants';
+
 /** Mirrors `DeviceType` in the backend constants. */
 export type DeviceType = 'ios' | 'android' | 'windows' | 'macos';
 
@@ -34,6 +36,8 @@ export interface DeviceRegisterRequest {
   invite_code?: string;
   /** "Use this WiFi as my network": the only way to a network other than the phone's own. */
   new_network?: boolean;
+  /** TERMS_VERSION; required of a guest, which has no account to hold it. */
+  terms_version?: string;
 }
 
 /**
@@ -78,9 +82,13 @@ export interface AlertLog {
   created_at: string;
 }
 
+export type WsEventType = (typeof WS_EVENTS)[keyof typeof WS_EVENTS];
+
+/** One /ws/status frame. Null fields mean "unchanged" (or "not about one device"). */
 export interface DeviceStatusUpdate {
-  device_id: string;
-  status: DeviceStatus;
+  type: WsEventType;
+  device_id: string | null;
+  status: DeviceStatus | null;
   battery: number | null;
   timestamp: string;
 }

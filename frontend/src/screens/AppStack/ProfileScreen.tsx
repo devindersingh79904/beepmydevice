@@ -3,14 +3,7 @@
 import React, {useState} from 'react';
 import {useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
-import {
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import {StyleSheet, Text, View} from 'react-native';
 
 import {
   Avatar,
@@ -22,6 +15,7 @@ import {
   SettingsSectionHeader,
   TextField,
   Toast,
+  FormScrollView,
 } from '@components/index';
 import {isApiErrorArray} from '@services/api';
 import * as authService from '@services/auth';
@@ -83,70 +77,66 @@ export function ProfileScreen(): React.JSX.Element {
       <ScreenHeader title="Profile" onBack={navigation.goBack} />
       <View style={styles.body}>
         <ErrorAlert errors={errors} onDismiss={clearErrors} />
-        <KeyboardAvoidingView
-          style={styles.flex}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <ScrollView keyboardShouldPersistTaps="handled">
-            <SettingsSectionHeader>ACCOUNT</SettingsSectionHeader>
-            <View style={styles.identity}>
-              <Avatar name={user?.email ?? 'Account'} size="large" />
-              <View style={styles.identityText}>
-                <Text style={styles.email}>{user?.email ?? 'Signed in'}</Text>
-                <Text style={styles.meta}>
-                  {`Member since ${formatDate(user?.created_at ?? null)}`}
-                </Text>
-              </View>
+        <FormScrollView>
+          <SettingsSectionHeader>ACCOUNT</SettingsSectionHeader>
+          <View style={styles.identity}>
+            <Avatar name={user?.email ?? 'Account'} size="large" />
+            <View style={styles.identityText}>
+              <Text style={styles.email}>{user?.email ?? 'Signed in'}</Text>
+              <Text style={styles.meta}>
+                {`Member since ${formatDate(user?.created_at ?? null)}`}
+              </Text>
             </View>
+          </View>
 
-            <SettingsSectionHeader>CHANGE PASSWORD</SettingsSectionHeader>
-            <View style={styles.form}>
-              <SectionLabel>NEW CREDENTIALS</SectionLabel>
-              <View style={styles.field}>
-                <TextField
-                  label="Current password"
-                  value={currentPassword}
-                  onChangeText={setCurrentPassword}
-                  placeholder="••••••••"
-                  secure
-                  error={fieldErrors.current_password}
-                />
-              </View>
-              <View style={styles.field}>
-                <TextField
-                  label="New password"
-                  value={newPassword}
-                  onChangeText={setNewPassword}
-                  placeholder={`${MIN_PASSWORD_LENGTH}+ characters`}
-                  secure
-                  error={fieldErrors.password}
-                />
-              </View>
-              <View style={styles.field}>
-                <TextField
-                  label="Confirm new password"
-                  value={confirmation}
-                  onChangeText={setConfirmation}
-                  placeholder="Repeat password"
-                  secure
-                  hint={
-                    confirmation.length === 0
-                      ? undefined
-                      : matches
-                        ? '✓ Passwords match'
-                        : "✗ Passwords don't match"
-                  }
-                  hintTone={matches ? 'positive' : 'error'}
-                />
-              </View>
-              <Button
-                label="Update password"
-                onPress={onSubmit}
-                disabled={!canSubmit}
-                isLoading={isSubmitting}
+          <SettingsSectionHeader>CHANGE PASSWORD</SettingsSectionHeader>
+          <View style={styles.form}>
+            <SectionLabel>NEW CREDENTIALS</SectionLabel>
+            <View style={styles.field}>
+              <TextField
+                label="Current password"
+                value={currentPassword}
+                onChangeText={setCurrentPassword}
+                placeholder="••••••••"
+                secure
+                error={fieldErrors.current_password}
               />
             </View>
-          </ScrollView>
-        </KeyboardAvoidingView>
+            <View style={styles.field}>
+              <TextField
+                label="New password"
+                value={newPassword}
+                onChangeText={setNewPassword}
+                placeholder={`${MIN_PASSWORD_LENGTH}+ characters`}
+                secure
+                error={fieldErrors.password}
+              />
+            </View>
+            <View style={styles.field}>
+              <TextField
+                label="Confirm new password"
+                value={confirmation}
+                onChangeText={setConfirmation}
+                placeholder="Repeat password"
+                secure
+                hint={
+                  confirmation.length === 0
+                    ? undefined
+                    : matches
+                      ? '✓ Passwords match'
+                      : "✗ Passwords don't match"
+                }
+                hintTone={matches ? 'positive' : 'error'}
+              />
+            </View>
+            <Button
+              label="Update password"
+              onPress={onSubmit}
+              disabled={!canSubmit}
+              isLoading={isSubmitting}
+            />
+          </View>
+        </FormScrollView>
         <Toast toast={toast} onDismiss={dismissToast} />
       </View>
     </Screen>
@@ -154,7 +144,6 @@ export function ProfileScreen(): React.JSX.Element {
 }
 
 const styles = StyleSheet.create({
-  flex: {flex: 1},
   body: {flex: 1},
   identity: {
     flexDirection: 'row',

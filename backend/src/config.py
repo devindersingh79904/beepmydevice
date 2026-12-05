@@ -2,11 +2,18 @@
 
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlparse
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from src.utils.constants import JWT_EXPIRATION_DAYS
+from src.utils.constants import (
+    CORS_FORBIDDEN_HOSTS,
+    CORS_WILDCARD,
+    JWT_EXPIRATION_DAYS,
+    MIN_SECRET_KEY_BYTES,
+    Environment,
+)
 
 BASE_DIR: Path = Path(__file__).resolve().parent.parent
 
@@ -48,7 +55,8 @@ class Settings(BaseSettings):
     APPLE_USE_SANDBOX: bool = True
 
     # --- Transactional email (password reset) ------------------------------
-    # Optional: with no host the reset link is logged instead of sent.
+    # Required in production. Elsewhere, with no host no reset email is sent
+    # (and the link is never logged).
     SMTP_HOST: str = ""
     SMTP_PORT: int = 587
     SMTP_USERNAME: str = ""
@@ -57,14 +65,17 @@ class Settings(BaseSettings):
     SMTP_FROM_ADDRESS: str = "no-reply@beepmydevice.com"
     SMTP_TIMEOUT_SECONDS: int = 10
     SMTP_LINK_LIFETIME_HINT: str = "an hour"
-    # The app deep-links this path.
+    # Served by the web dashboard's /reset-password page; there is no app deep link.
     PASSWORD_RESET_URL_BASE: str = "https://app.beepmydevice.com/reset-password"
 
     # --- Server ------------------------------------------------------------
     SERVER_HOST: str = "0.0.0.0"
     SERVER_PORT: int = 8000
     DEBUG: bool = False
-    ENVIRONMENT: str = "development"
+    # Defaults to production, the safe side: it refuses to boot half-configured
+    # (see production_must_be_complete). Development and test set it explicitly;
+    # any value outside Environment refuses to start.
+    ENVIRONMENT: Environment = Environment.PRODUCTION
 
     # --- Logging -----------------------------------------------------------
     LOG_LEVEL: str = "INFO"
@@ -85,6 +96,42 @@ class Settings(BaseSettings):
             )
         return value
 
+    @model_validator(mode="after")
+    def production_must_be_complete(self) -> "Settings":
+        """Refuse to boot production unable to push, to send mail, or to keep tokens safe.
+
+        The message names every missing piece, never a secret value.
+        """
+        if not self.is_production:
+            return self
+        problems = self._production_problems()
+        if problems:
+            raise ValueError("ENVIRONMENT=production refuses to start: " + "; ".join(problems))
+        return self
+
+    def _production_problems(self) -> list[str]:
+        """List what production needs and this configuration lacks."""
+        problems = []
+        if not self.firebase_enabled:
+            problems.append(
+                "Firebase is not configured (FIREBASE_PROJECT_ID, FIREBASE_PRIVATE_KEY)"
+            )
+        if not self.smtp_enabled:
+            problems.append("SMTP is not configured (SMTP_HOST, SMTP_FROM_ADDRESS)")
+        if len(self.SECRET_KEY.encode("utf-8")) < MIN_SECRET_KEY_BYTES:
+            problems.append(f"SECRET_KEY is shorter than {MIN_SECRET_KEY_BYTES} bytes")
+        rejected = list(filter(self._is_dev_origin, self.CORS_ORIGINS))
+        if rejected:
+            problems.append(f"CORS_ORIGINS has origins not allowed in production: {rejected}")
+        return problems
+
+    @staticmethod
+    def _is_dev_origin(origin: str) -> bool:
+        """True for a wildcard or for an origin on the developer's own machine."""
+        if CORS_WILDCARD in origin:
+            return True
+        return (urlparse(origin).hostname or "").lower() in CORS_FORBIDDEN_HOSTS
+
     @staticmethod
     def _configured(*values: str) -> bool:
         """True only when every value is present and none is a .env.example placeholder.
@@ -99,7 +146,7 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         """True when running against the production environment."""
-        return self.ENVIRONMENT.lower() == "production"
+        return self.ENVIRONMENT is Environment.PRODUCTION
 
     @property
     def firebase_enabled(self) -> bool:

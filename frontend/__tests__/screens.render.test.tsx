@@ -8,13 +8,18 @@ import {
   waitFor,
 } from '@testing-library/react-native';
 
+import {
+  getLegalDocument,
+  TERMS_VERSION,
+  type LegalDocumentId,
+} from '../src/constants/legal';
 import {AuthProvider} from '../src/context/AuthContext';
 import {DeviceProvider} from '../src/context/DeviceContext';
 import {ErrorProvider} from '../src/context/ErrorContext';
 import {RegistrationContext} from '../src/context/RegistrationContext';
 import {DashboardScreen} from '../src/screens/AppStack/DashboardScreen';
 import {DeviceDetailScreen} from '../src/screens/AppStack/DeviceDetailScreen';
-import {PrivacyPolicyScreen} from '../src/screens/AppStack/PrivacyPolicyScreen';
+import {LegalDocumentScreen} from '../src/screens/AppStack/LegalDocumentScreen';
 import {ProfileScreen} from '../src/screens/AppStack/ProfileScreen';
 import {SettingsScreen} from '../src/screens/AppStack/SettingsScreen';
 import {RegisterScreen} from '../src/screens/AuthStack/RegisterScreen';
@@ -28,13 +33,14 @@ jest.mock('../src/services/websocket');
 jest.mock('../src/services/notification');
 
 const mockNavigate = jest.fn();
+let mockRouteParams: Record<string, unknown> = {deviceId: 'device-1'};
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({
     navigate: mockNavigate,
     popTo: jest.fn(),
     goBack: jest.fn(),
   }),
-  useRoute: () => ({params: {deviceId: 'device-1'}}),
+  useRoute: () => ({params: mockRouteParams}),
 }));
 
 const authService = require('../src/services/auth') as jest.Mocked<
@@ -64,7 +70,14 @@ function buildDevice(overrides: Partial<Device> = {}): Device {
 
 const registration = {
   needsInvite: false,
-  needsLocationPermission: false,
+  locationIssue: null,
+  fixLocation: jest.fn(),
+  deviceId: null,
+  notificationStatus: 'granted' as const,
+  fixNotifications: jest.fn(),
+  deliveryChecks: null,
+  fixPausing: jest.fn(async () => undefined),
+  allowDnd: jest.fn(async () => undefined),
   joinWithCode: jest.fn(),
   claimThisWifi: jest.fn(),
   reregister: jest.fn(),
@@ -105,6 +118,7 @@ beforeEach(() => {
     user_id: 'user-1',
     email: 'dev@example.com',
     created_at: new Date().toISOString(),
+    terms_version: TERMS_VERSION,
   });
   deviceService.getWifiNetworkName.mockResolvedValue('Home-WiFi');
   authService.getPreferences.mockResolvedValue({
@@ -171,49 +185,55 @@ describe('RegisterScreen', () => {
     expect(submit).toBeDisabled();
 
     fireEvent.press(
-      screen.getByRole('checkbox', {name: 'I agree to the Privacy policy'}),
+      screen.getByRole('checkbox', {
+        name: 'I have read and accept the Terms of Service and Privacy Policy',
+      }),
     );
     expect(submit).not.toBeDisabled();
   });
 });
 
-describe('PrivacyPolicyScreen', () => {
-  it('renders the sections the canvas specifies', () => {
+describe('LegalDocumentScreen', () => {
+  function renderDocument(document: LegalDocumentId): void {
+    mockRouteParams = {document};
     render(
       <Providers>
-        <PrivacyPolicyScreen />
+        <LegalDocumentScreen />
       </Providers>,
     );
+  }
 
-    expect(screen.getByText('Information we collect')).toBeTruthy();
-    expect(screen.getByText('How we use information')).toBeTruthy();
-    expect(screen.getByText('Data security')).toBeTruthy();
-    expect(screen.getByText('Contact us')).toBeTruthy();
-    expect(screen.getByText('privacy@beepmydevice.com')).toBeTruthy();
+  afterEach(() => {
+    mockRouteParams = {deviceId: 'device-1'};
   });
 
-  it('dates itself with the month spelled out', () => {
-    render(
-      <Providers>
-        <PrivacyPolicyScreen />
-      </Providers>,
-    );
+  it('renders every section of the privacy policy from the single source', () => {
+    renderDocument('privacy');
 
-    expect(screen.getByText('Last updated: 4 September 2026')).toBeTruthy();
+    for (const section of getLegalDocument('privacy').sections) {
+      expect(screen.getByText(section.heading)).toBeTruthy();
+    }
+    expect(screen.queryByText(/\{\{/)).toBeNull();
   });
 
-  it('names the router MAC rather than the SSID', () => {
-    render(
-      <Providers>
-        <PrivacyPolicyScreen />
-      </Providers>,
-    );
+  it('names what the app really collects', () => {
+    renderDocument('privacy');
 
-    expect(screen.queryByText(/SSID/)).toBeNull();
-    expect(screen.getByText(/MAC address/)).toBeTruthy();
+    expect(screen.getAllByText(/SSID/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/ANDROID_ID/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/IP addresses/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/90 days/)).toBeNull();
+  });
+
+  it('shows the version and date it was last updated', () => {
+    renderDocument('terms');
+
+    expect(
+      screen.getByText(new RegExp(`Version ${TERMS_VERSION}`)),
+    ).toBeTruthy();
+    expect(screen.getByText('Terms of Service')).toBeTruthy();
   });
 });
-
 describe('DashboardScreen', () => {
   it('shows the empty state when the network has no devices', async () => {
     render(

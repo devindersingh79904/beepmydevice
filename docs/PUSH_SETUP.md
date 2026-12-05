@@ -17,7 +17,10 @@ does not ring. Nothing fails silently: every skipped send is logged at WARNING.
 | FCM + APNs adapters, provider chosen by device type | `backend/src/services/notification_service.py` |
 | APNs over HTTP/2 with a signed `.p8` provider token, cached ~45 min | same file |
 | Push token captured at registration and refreshed when the platform rotates it | `frontend/src/services/notification.ts`, `hooks/usePushNotifications.ts` |
-| Ring at full volume, override silent switch, vibrate | `frontend/src/services/notification.ts` |
+| Data-only alert push; the app posts a ringing notification (repeats until Stop or 2 min) in foreground, background and killed state, channel chosen from the owner's sound / vibration / ring-on-silent preferences | `frontend/src/services/alarm.ts`, `index.js`, `frontend/android/.../AlertAlarm.kt`, `AlertChannels.kt` |
+| Monochrome status-bar icon and accent colour | `res/drawable-*/ic_notification.png`, `res/values/colors.xml`, `AndroidManifest.xml` |
+| Do Not Disturb access and "pause app if unused" exemption, explained and opened from the app, rechecked on return | `NotificationSettingsScreen.tsx`, `useSetupNotices.ts`, `NotificationStatusModule.kt` |
+| Logout stops alerts to the phone (server clears its push token, app deletes the FCM token) | `auth_service.logout`, `usePushNotifications.ts` |
 | Alert sound bundled | `frontend/assets/sounds/alert.wav`, linked into both platforms |
 | Owner's notification preference honoured before sending | `NotificationService.send_alert_to` |
 | Gradle plugin, manifest permissions, `UIBackgroundModes`, bundle IDs | `frontend/android`, `frontend/ios` |

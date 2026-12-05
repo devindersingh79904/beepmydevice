@@ -24,9 +24,16 @@ export const INVITE_STRINGS = {
   JOIN_BUTTON: 'Join network',
   NETWORK_FALLBACK: 'the network',
   JOIN_NOTE:
-    'Joining makes your account a member of that network. Your phones move into it, apart from any on a network you set up yourself, and any phone you sign in to later joins it too. Its owner can beep them and remove you; only the owner sends alerts.',
+    'Joining makes your account a member of that network. Your phones move into it, apart from any on a network you set up yourself, and any phone you sign in to later joins it too. You can see and beep its devices; its owner can remove you.',
   joined: (network: string): string =>
-    `You are now a member of ${network}. Your phones ring when its owner beeps them, wherever they are; they show as away until they are on its WiFi.`,
+    `You are now a member of ${network}. Your phones ring when anyone in it beeps them, wherever they are, and appear in its device list once they are on its WiFi.`,
+  // Shown before redeeming (D12): joining moves phones out of where they are now.
+  CONFIRM_JOIN_TITLE: 'Move your phones to this network?',
+  CONFIRM_JOIN_MESSAGE:
+    'Your phones leave the network they are on now and ring for this one instead, apart from any on a network you set up yourself. A network made for you automatically that is left empty is deleted, with its alert history.',
+  CONFIRM_JOIN_BUTTON: 'Yes, join',
+  JOINING: 'Joining…',
+  CANCEL: 'Cancel',
   NAV_LABEL: 'Invites',
 } as const;
 
@@ -53,4 +60,108 @@ export const MEMBER_STRINGS = {
     "Your phones there are taken off it and stop ringing for it. You'll need a new invite code to rejoin.",
   CANCEL: 'Cancel',
   NETWORK_FALLBACK: 'that network',
+} as const;
+
+/** Document titles come from `legal/documents.json`, so a link never names a stale one. */
+export const LEGAL_STRINGS = {
+  ACCEPT_PREFIX: 'I have read and accept the',
+  AND: 'and',
+  acceptLabel: (terms: string, privacy: string): string =>
+    `I have read and accept the ${terms} and ${privacy}`,
+  OPENS_IN_NEW_TAB: '(opens in a new tab)',
+  VIEW: 'View',
+} as const;
+
+export const AUTH_STRINGS = {
+  ACCOUNT_DELETED: 'Your account was deleted.',
+} as const;
+
+export const TERMS_GATE_STRINGS = {
+  TITLE: 'Updated Terms',
+  BODY: 'The Terms of Service or the Privacy Policy changed since you last accepted them. Please read them and accept to continue.',
+  versionNote: (version: string): string => `Version ${version}`,
+  ACCEPT: 'Accept and continue',
+  ACCEPTING: 'Saving…',
+  SIGN_OUT: 'Sign out',
+} as const;
+
+export const DELETE_ACCOUNT_STRINGS = {
+  DANGER_ZONE: 'Danger zone',
+  NAME: 'Delete account',
+  NOTE: 'Deletes your account and everything it owns. This cannot be undone.',
+  BUTTON: 'Delete account',
+  TITLE: 'Delete your account?',
+  INTRO: 'This permanently deletes:',
+  ITEMS: [
+    'every network you own, with every device in it, including guests and members’ phones, its invites, members and alert history;',
+    'every phone registered to your account;',
+    'your memberships of other people’s networks;',
+    'your email address, password and preferences.',
+  ],
+  IRREVERSIBLE: 'It cannot be undone. Enter your password to confirm.',
+  PASSWORD_LABEL: 'Password',
+  CANCEL: 'Cancel',
+  CONFIRM: 'Delete account',
+  DELETING: 'Deleting…',
+} as const;
+
+export const RESET_PASSWORD_STRINGS = {
+  TITLE: 'Choose a new password',
+  SUBTITLE: 'Enter it twice. The link in your email works once.',
+  NEW_LABEL: 'New password',
+  CONFIRM_LABEL: 'Confirm password',
+  SUBMIT: 'Set password',
+  WORKING: 'Working…',
+  tooShort: (min: number): string => `Use at least ${min} characters.`,
+  MISMATCH: 'The two passwords do not match.',
+  DONE: 'Your password was changed. Sign in with the new one.',
+  MISSING_TOKEN:
+    'This reset link is incomplete. Open the link from the email again, or ask for a new one from the sign-in page.',
+  INVALID_TOKEN_HINT: 'Ask for a new link from the sign-in page.',
+  TO_SIGN_IN: 'Go to sign in',
+} as const;
+
+export const ERROR_BOUNDARY_STRINGS = {
+  TITLE: 'Something went wrong',
+  BODY: 'The dashboard hit an unexpected error. Reloading usually fixes it.',
+  RELOAD: 'Reload',
+} as const;
+
+export const DASHBOARD_STRINGS = {
+  ALERTABLE_LABEL: 'Can be alerted',
+  ALERTABLE_ALL: 'Every device on this network',
+  alertableOthers: (count: number): string => `${count} on another network`,
+  ALERTS_TODAY_LABEL: 'Alerts today',
+  ALERTS_TODAY_NOTE: 'Since midnight',
+  FEED_LABEL: 'Status feed',
+  FEED_LIVE: 'Live',
+  FEED_RECONNECTING: 'Reconnecting',
+  FEED_LIVE_NOTE: 'Device status is up to date',
+  FEED_RECONNECTING_NOTE: 'Showing the last known state',
+  DEVICES_TITLE: 'Your devices',
+  VIEW_ALL: 'View all',
+  SEND_ALERT: 'Send alert',
+  COLUMN_DEVICE: 'Device',
+  COLUMN_TYPE: 'Type',
+  COLUMN_STATUS: 'Status',
+  COLUMN_BATTERY: 'Battery',
+  COLUMN_LAST_SEEN: 'Last seen',
+  COLUMN_ACTIONS: 'Actions',
+  COLUMN_ADDRESS: 'Address',
+  NOT_ALERTABLE_HINT: 'This device has not sent a heartbeat recently',
+  NO_DEVICES_TITLE: 'No devices found',
+  NO_DEVICES_BODY:
+    'Register your first device using the mobile app — a browser cannot join a WiFi alert group on its own.',
+  WIFI_TITLE: 'Devices on your WiFi',
+  // FE-006: registered devices are listed once, above; this panel is what a scan found.
+  WIFI_INTRO:
+    'Other things a phone found on this network, without the app. Devices with the app installed are listed under Your devices.',
+  UNNAMED_DEVICE: 'Unnamed device',
+  UNKNOWN_TYPE: 'Unknown',
+  IGNORE: 'Ignore',
+  NOTHING_SCANNED_TITLE: 'Nothing scanned yet',
+  NOTHING_SCANNED_BODY:
+    'Open the mobile app and press Scan this WiFi to see what else is on your network.',
+  DISCOVERY_NOTE:
+    'Discovered devices are found by asking the network who is advertising a service and by probing each address in turn. That finds TVs, printers, speakers and routers — it does not find phones or laptops, which advertise nothing and answer nothing. This is what was discovered, not everything that is connected.',
 } as const;

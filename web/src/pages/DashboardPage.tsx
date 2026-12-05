@@ -15,6 +15,7 @@ import {
   Stat,
   StatusTag,
 } from '@/components/primitives';
+import {DASHBOARD_STRINGS as T} from '@/constants/strings';
 import {useDevices} from '@/contexts/DeviceContext';
 import {useAlerts} from '@/hooks/useAlerts';
 import {useDiscovered} from '@/hooks/useDiscovered';
@@ -25,7 +26,7 @@ import {ACTIVITY_SAMPLE_SIZE, ROUTES} from '@/utils/constants';
 import {deviceTypeLabel, relativeTime} from '@/utils/format';
 
 const COLUMNS = 6;
-const WIFI_COLUMNS = 6;
+const WIFI_COLUMNS = 5;
 
 export function DashboardPage(): ReactElement {
   const {devices, loading, loaded, errors, live} = useDevices();
@@ -43,27 +44,27 @@ export function DashboardPage(): ReactElement {
       <section className="stat-grid">
         {/* Counts alertable, not online: offline phones can still be beeped. */}
         <Stat
-          label="Can be alerted"
+          label={T.ALERTABLE_LABEL}
           value={String(alertable)}
           note={
             devices.length === alertable
-              ? 'Every device on this network'
-              : `${devices.length - alertable} on another network`
+              ? T.ALERTABLE_ALL
+              : T.alertableOthers(devices.length - alertable)
           }
           icon="smartphone"
         />
         <Stat
-          label="Alerts today"
+          label={T.ALERTS_TODAY_LABEL}
           value={String(today)}
-          note="Since midnight"
+          note={T.ALERTS_TODAY_NOTE}
           icon="bell"
           muted={today === 0}
         />
         {/* The API exposes no network name or signal, so this shows the feed state. */}
         <Stat
-          label="Status feed"
-          value={live ? 'Live' : 'Reconnecting'}
-          note={live ? 'Device status is up to date' : 'Showing the last known state'}
+          label={T.FEED_LABEL}
+          value={live ? T.FEED_LIVE : T.FEED_RECONNECTING}
+          note={live ? T.FEED_LIVE_NOTE : T.FEED_RECONNECTING_NOTE}
           icon="wifi"
           muted={!live}
           small
@@ -72,10 +73,10 @@ export function DashboardPage(): ReactElement {
 
       <section className="panel">
         <div className="panel-head">
-          <h2 className="panel-title">Your devices</h2>
+          <h2 className="panel-title">{T.DEVICES_TITLE}</h2>
           <div style={{display: 'flex', gap: 'var(--space-2)'}}>
             <Link className="btn btn-ghost btn-sm" to={ROUTES.DEVICES}>
-              View all
+              {T.VIEW_ALL}
             </Link>
             <Button
               variant="primary"
@@ -84,7 +85,7 @@ export function DashboardPage(): ReactElement {
               disabled={alertable === 0}
               onClick={() => setAlertTargets([])}
             >
-              Send alert
+              {T.SEND_ALERT}
             </Button>
           </div>
         </div>
@@ -93,12 +94,12 @@ export function DashboardPage(): ReactElement {
           <table className="table">
             <thead>
               <tr>
-                <th>Device</th>
-                <th>Type</th>
-                <th>Status</th>
-                <th>Battery</th>
-                <th>Last seen</th>
-                <th>Actions</th>
+                <th>{T.COLUMN_DEVICE}</th>
+                <th>{T.COLUMN_TYPE}</th>
+                <th>{T.COLUMN_STATUS}</th>
+                <th>{T.COLUMN_BATTERY}</th>
+                <th>{T.COLUMN_LAST_SEEN}</th>
+                <th>{T.COLUMN_ACTIONS}</th>
               </tr>
             </thead>
 
@@ -125,13 +126,9 @@ export function DashboardPage(): ReactElement {
                         small
                         disabled={!isAlertable(device)}
                         onClick={() => setAlertTargets([device.device_id])}
-                        title={
-                          isAlertable(device)
-                            ? undefined
-                            : 'This device has not sent a heartbeat recently'
-                        }
+                        title={isAlertable(device) ? undefined : T.NOT_ALERTABLE_HINT}
                       >
-                        Send alert
+                        {T.SEND_ALERT}
                       </Button>
                     </td>
                   </tr>
@@ -142,10 +139,7 @@ export function DashboardPage(): ReactElement {
         </div>
 
         {loaded && devices.length === 0 && (
-          <EmptyState
-            title="No devices found"
-            body="Register your first device using the mobile app — a browser cannot join a WiFi alert group on its own."
-          />
+          <EmptyState title={T.NO_DEVICES_TITLE} body={T.NO_DEVICES_BODY} />
         )}
       </section>
 
@@ -166,44 +160,20 @@ export function DashboardPage(): ReactElement {
 
 /* --- devices on your WiFi ----------------------------------------------- */
 
-type RegistrationFilter = 'all' | 'registered' | 'unregistered';
-
-const FILTERS: readonly {key: RegistrationFilter; label: string}[] = [
-  {key: 'all', label: 'All'},
-  {key: 'registered', label: 'Registered'},
-  {key: 'unregistered', label: 'Unregistered'},
-];
-
 /**
- * Registered devices plus what a phone discovered on this network, kept
- * distinct. No Scan button: a browser cannot scan; the mobile app does.
+ * What a phone discovered on this network and is not a registered device
+ * (FE-006): each registered device appears once, in Your devices above. No
+ * Scan button: a browser cannot scan; the mobile app does.
  */
 function WifiPanel(): ReactElement {
-  const {devices} = useDevices();
   const {discovered, loading, loaded, errors, ignore} = useDiscovered();
-  const [filter, setFilter] = useState<RegistrationFilter>('all');
-
-  const showRegistered = filter !== 'unregistered';
-  const showUnregistered = filter !== 'registered';
-  const total = devices.length + discovered.length;
 
   return (
     <section className="panel">
       <div className="panel-head">
-        <h2 className="panel-title">Devices on your WiFi</h2>
-        <div className="seg">
-          {FILTERS.map(option => (
-            <button
-              key={option.key}
-              type="button"
-              aria-pressed={filter === option.key}
-              onClick={() => setFilter(option.key)}
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
+        <h2 className="panel-title">{T.WIFI_TITLE}</h2>
       </div>
+      <p className="panel-note">{T.WIFI_INTRO}</p>
 
       <ErrorBanner errors={errors} />
 
@@ -211,12 +181,11 @@ function WifiPanel(): ReactElement {
         <table className="table">
           <thead>
             <tr>
-              <th>Device</th>
-              <th>Type</th>
-              <th>Address</th>
-              <th>Registration</th>
-              <th>Last seen</th>
-              <th>Actions</th>
+              <th>{T.COLUMN_DEVICE}</th>
+              <th>{T.COLUMN_TYPE}</th>
+              <th>{T.COLUMN_ADDRESS}</th>
+              <th>{T.COLUMN_LAST_SEEN}</th>
+              <th>{T.COLUMN_ACTIONS}</th>
             </tr>
           </thead>
 
@@ -224,63 +193,29 @@ function WifiPanel(): ReactElement {
             <SkeletonRows columns={WIFI_COLUMNS} />
           ) : (
             <tbody>
-              {showRegistered &&
-                devices.map(device => (
-                  <tr key={device.device_id}>
-                    <td>
-                      <DeviceCell device={device} />
-                    </td>
-                    <td>{deviceTypeLabel(device.device_type)}</td>
-                    {/* Registered devices have no stored IP. */}
-                    <td className="text-muted">—</td>
-                    <td>
-                      <span className="tag tag-accent">App installed</span>
-                    </td>
-                    <td>{relativeTime(device.last_heartbeat)}</td>
-                    <td />
-                  </tr>
-                ))}
-
-              {showUnregistered &&
-                discovered.map(item => (
-                  <tr key={item.discovered_id}>
-                    <td>{item.device_name ?? 'Unnamed device'}</td>
-                    <td>{item.device_type ?? 'Unknown'}</td>
-                    <td>{item.ip_address}</td>
-                    <td>
-                      <span className="tag tag-neutral">Unregistered</span>
-                    </td>
-                    <td>{relativeTime(item.last_seen)}</td>
-                    <td>
-                      <Button
-                        variant="ghost"
-                        small
-                        onClick={() => void ignore(item.discovered_id)}
-                      >
-                        Ignore
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
+              {discovered.map(item => (
+                <tr key={item.discovered_id}>
+                  <td>{item.device_name ?? T.UNNAMED_DEVICE}</td>
+                  <td>{item.device_type ?? T.UNKNOWN_TYPE}</td>
+                  <td>{item.ip_address}</td>
+                  <td>{relativeTime(item.last_seen)}</td>
+                  <td>
+                    <Button variant="ghost" small onClick={() => void ignore(item.discovered_id)}>
+                      {T.IGNORE}
+                    </Button>
+                  </td>
+                </tr>
+              ))}
             </tbody>
           )}
         </table>
       </div>
 
-      {loaded && total === 0 && (
-        <EmptyState
-          title="Nothing scanned yet"
-          body="Open the mobile app and press Scan this WiFi to see what else is on your network."
-        />
+      {loaded && discovered.length === 0 && (
+        <EmptyState title={T.NOTHING_SCANNED_TITLE} body={T.NOTHING_SCANNED_BODY} />
       )}
 
-      <p className="panel-note">
-        Discovered devices are found by asking the network who is advertising a
-        service and by probing each address in turn. That finds TVs, printers,
-        speakers and routers — it does not find phones or laptops, which
-        advertise nothing and answer nothing. This is what was discovered, not
-        everything that is connected.
-      </p>
+      <p className="panel-note">{T.DISCOVERY_NOTE}</p>
     </section>
   );
 }

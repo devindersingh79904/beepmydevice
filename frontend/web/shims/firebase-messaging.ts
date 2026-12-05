@@ -30,7 +30,12 @@ export const getToken = async (_messaging: Messaging): Promise<string> => {
   return '';
 };
 
+export const deleteToken = async (_messaging: Messaging): Promise<void> => undefined;
+
 export const requestPermission = async (_messaging: Messaging): Promise<number> =>
+  AuthorizationStatus.DENIED;
+
+export const hasPermission = async (_messaging: Messaging): Promise<number> =>
   AuthorizationStatus.DENIED;
 
 export const onTokenRefresh = (_messaging: Messaging): Unsubscribe => noop;

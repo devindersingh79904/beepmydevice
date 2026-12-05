@@ -1,6 +1,7 @@
 """FastAPI application entry point (``uvicorn src.main:app --reload``)."""
 
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 from collections.abc import AsyncGenerator
 from typing import Any
 
@@ -22,9 +23,13 @@ logger = get_logger("main")
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
-    """Log server startup and shutdown."""
-    logger.info(f"Starting BeepMyDevice API in {settings.ENVIRONMENT} mode")
+    """Log startup and shutdown, and run the offline sweep in between (BE-012)."""
+    logger.info(f"Starting BeepMyDevice API in {settings.ENVIRONMENT.value} mode")
+    sweep = asyncio.create_task(websocket.run_offline_sweep())
     yield
+    sweep.cancel()
+    with suppress(asyncio.CancelledError):
+        await sweep
     logger.info("Shutting down BeepMyDevice API")
 
 
@@ -33,6 +38,7 @@ app = FastAPI(
     description="WiFi-based cross-account device alert system",
     version="1.0.0",
     lifespan=lifespan,
+    # Development and test only; ENVIRONMENT admits no other value.
     docs_url="/docs" if not settings.is_production else None,
     redoc_url="/redoc" if not settings.is_production else None,
     # Must be gated separately, or the spec stays public in production.
@@ -92,7 +98,8 @@ app.openapi = custom_openapi  # type: ignore[method-assign]
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
-    allow_credentials=True,
+    # Bearer tokens travel in a header, never a cookie, so no browser credentials.
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -186,4 +193,4 @@ async def unhandled_exception_handler(
 @app.get("/health", tags=["Health"])
 async def health_check() -> dict[str, Any]:
     """Liveness probe for the load balancer and uptime monitoring."""
-    return {"status": "ok", "environment": settings.ENVIRONMENT}
+    return {"status": "ok", "environment": settings.ENVIRONMENT.value}

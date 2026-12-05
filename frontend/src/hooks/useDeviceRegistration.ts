@@ -1,14 +1,17 @@
 /** Registers this device and keeps its heartbeat going. */
 
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import DeviceInfo from 'react-native-device-info';
 
+import {TERMS_VERSION} from '@/constants/legal';
+import {useAppActive} from '@hooks/useAppActive';
 import {isApiErrorArray} from '@services/api';
 import * as deviceService from '@services/device';
 import {INVITE_ERROR_CODES} from '@/types/api';
 import type {DeviceRegisterRequest} from '@/types/device';
 import {HEARTBEAT_INTERVAL_MS, STORAGE_KEYS} from '@utils/constants';
 import {getLogger} from '@utils/logger';
+import {coalesce, createMutex, type Mutex} from '@utils/serial';
 import {getItem, removeItem} from '@utils/storage';
 
 const logger = getLogger('use-device-registration');
@@ -24,10 +27,15 @@ export type JoinResult =
   | {kind: 'joined'; networkName: string | null; isHome: boolean}
   | {kind: 'no-wifi'};
 
+/** Why the WiFi BSSID could not be read; each has its own way out. */
+export type LocationIssue = 'denied' | 'blocked' | 'approximate' | 'no-wifi';
+
 export interface UseDeviceRegistrationResult {
   deviceId: string | null;
-  /** True when the WiFi BSSID could not be read; the UI must ask for location. */
-  needsLocationPermission: boolean;
+  /** Set when the WiFi BSSID could not be read; the UI must say why. */
+  locationIssue: LocationIssue | null;
+  /** Asks again, or opens the settings where only they can help, then retries. */
+  fixLocation: () => Promise<void>;
   /** True when the server refused a guest without an invite (INVITE_002). */
   needsInvite: boolean;
   /** Register this phone with an admin's invite code. */
@@ -61,7 +69,18 @@ async function buildPayload(
     push_token: pushToken ?? '',
     wifi_mac: wifiMac,
     network_name: (await deviceService.getWifiNetworkName()) ?? undefined,
+    // Recorded for a guest; an account holds its own acceptance.
+    terms_version: TERMS_VERSION,
   };
+}
+
+async function diagnoseLocation(wasBlocked: boolean): Promise<LocationIssue> {
+  const permission = await deviceService.getLocationPermission();
+  if (permission === 'granted') {
+    return 'no-wifi';
+  }
+  // A check cannot tell "don't ask again" from "not asked"; a request can.
+  return permission === 'denied' && wasBlocked ? 'blocked' : permission;
 }
 
 /**
@@ -69,37 +88,69 @@ async function buildPayload(
  *   with a token, and appears twice.
  * @param isAuthReady - False while the session is restored and `userId` is
  *   null even for a signed-in user.
+ * @param canCollect - Consent (terms and the location disclosure) is given.
+ *   Until then nothing about this phone or its WiFi leaves it (PLAY-005).
  */
 export function useDeviceRegistration(
   pushToken: string | null,
   isPushReady: boolean,
   userId: string | null,
   isAuthReady: boolean,
+  canCollect: boolean,
 ): UseDeviceRegistrationResult {
   const [deviceId, setDeviceId] = useState<string | null>(null);
-  const [needsLocationPermission, setNeedsLocationPermission] = useState(false);
+  const [locationIssue, setLocationIssue] = useState<LocationIssue | null>(
+    null,
+  );
   const [needsInvite, setNeedsInvite] = useState(false);
   const heartbeatTimer = useRef<ReturnType<typeof setInterval> | null>(null);
-  // A ref, not state: two calls in one render would both read stale state.
+  const isLocationBlocked = useRef(false);
+  // A beat can outlast the interval; a second one must not pile up behind it.
+  const isBeating = useRef(false);
+  // True while a registration request is out; a beat then has nothing to add.
   const isRegistering = useRef(false);
+  // Every registration request runs alone, in call order (FE-002): one that
+  // overlaps another is queued, never dropped.
+  const [lock] = useState(createMutex);
+  const mutex = useCallback<Mutex>(
+    task =>
+      lock(async () => {
+        isRegistering.current = true;
+        try {
+          return await task();
+        } finally {
+          isRegistering.current = false;
+        }
+      }),
+    [lock],
+  );
   const previousUserId = useRef<string | null | typeof UNSET_USER>(UNSET_USER);
   const registeredMac = useRef<string | null>(null);
+  // Read when a queued registration starts, not when it was asked for, so a
+  // run queued before a token rotation still sends the new token (FE-002).
+  const latestPushToken = useRef(pushToken);
+  latestPushToken.current = pushToken;
 
-  const register = useCallback(async (): Promise<void> => {
-    if (isRegistering.current) {
-      return;
-    }
-    isRegistering.current = true;
+  /** The BSSID, or null after recording why it cannot be read. */
+  const readWifiMac = useCallback(async (): Promise<string | null> => {
+    const wifiMac = await deviceService.getWifiMacAddress();
+    setLocationIssue(
+      wifiMac === null
+        ? await diagnoseLocation(isLocationBlocked.current)
+        : null,
+    );
+    return wifiMac;
+  }, []);
+
+  const registerOnce = useCallback(async (): Promise<void> => {
     try {
-      const wifiMac = await deviceService.getWifiMacAddress();
+      const wifiMac = await readWifiMac();
       if (wifiMac === null) {
-        setNeedsLocationPermission(true);
         return;
       }
-      setNeedsLocationPermission(false);
 
       const result = await deviceService.registerDevice(
-        await buildPayload(wifiMac, pushToken),
+        await buildPayload(wifiMac, latestPushToken.current),
       );
       setDeviceId(result.device_id);
       setNeedsInvite(false);
@@ -116,23 +167,29 @@ export function useDeviceRegistration(
       } else {
         logger.error('Could not register this device', error);
       }
-    } finally {
-      isRegistering.current = false;
     }
-  }, [pushToken]);
+  }, [readWifiMac]);
+
+  /**
+   * Calls while one is in flight (a sign-in during the launch registration, a
+   * push token rotated mid-request) share one rerun after it, with the latest
+   * token and account.
+   */
+  const register = useMemo(
+    () => coalesce(registerOnce, mutex),
+    [registerOnce, mutex],
+  );
 
   /** Register with a request to move this phone, and report where it now is. */
   const registerMoving = useCallback(
-    async (move: MoveRequest): Promise<JoinResult> => {
-      const wifiMac = await deviceService.getWifiMacAddress();
-      if (wifiMac === null) {
-        setNeedsLocationPermission(true);
-        return {kind: 'no-wifi'};
-      }
-      isRegistering.current = true;
-      try {
+    (move: MoveRequest): Promise<JoinResult> =>
+      mutex(async (): Promise<JoinResult> => {
+        const wifiMac = await readWifiMac();
+        if (wifiMac === null) {
+          return {kind: 'no-wifi'};
+        }
         const result = await deviceService.registerDevice({
-          ...(await buildPayload(wifiMac, pushToken)),
+          ...(await buildPayload(wifiMac, latestPushToken.current)),
           ...move,
         });
         setDeviceId(result.device_id);
@@ -143,11 +200,8 @@ export function useDeviceRegistration(
           networkName: result.network_name,
           isHome: result.status !== 'UNKNOWN',
         };
-      } finally {
-        isRegistering.current = false;
-      }
-    },
-    [pushToken],
+      }),
+    [mutex, readWifiMac],
   );
 
   const joinWithCode = useCallback(
@@ -169,11 +223,13 @@ export function useDeviceRegistration(
   }, [register]);
 
   useEffect(() => {
-    if (!isPushReady || !isAuthReady) {
+    if (!isPushReady || !isAuthReady || !canCollect) {
       return;
     }
 
-    // Sequential, so retiring the old row cannot race the new registration.
+    // Nothing is deleted from here: the server keys a phone's row on its
+    // install id, which outlives every sign-out. Signing in turns a guest row
+    // into this account's; signing out leaves the owned row in place (FE-001).
     const settle = async (): Promise<void> => {
       const stored = await getItem<string>(STORAGE_KEYS.DEVICE_ID);
       const previous = previousUserId.current;
@@ -185,25 +241,22 @@ export function useDeviceRegistration(
         setDeviceId(null);
         registeredMac.current = null;
         await removeItem(STORAGE_KEYS.DEVICE_ID);
-
-        // Signing in retires the guest row this install made while signed
-        // out; signing out keeps the owned row, which is the real device.
-        if (stored !== null && previous === null && userId !== null) {
-          try {
-            await deviceService.removeDevice(stored);
-          } catch {
-            logger.warn('Could not retire the guest device row');
-          }
-        }
       } else if (stored !== null) {
         setDeviceId(stored);
       }
 
+      // Signed out, a phone joins only through Join network with an invite
+      // code; it never registers as a bare guest. A guest it already is keeps
+      // its row through its device token.
+      if (userId === null && (hasChanged || stored === null)) {
+        return;
+      }
       await register();
     };
 
     settle().catch(error => logger.error('Device registration failed', error));
-  }, [register, isPushReady, isAuthReady, userId]);
+    // pushToken: a rotated token is registered at once.
+  }, [register, isPushReady, isAuthReady, userId, canCollect, pushToken]);
 
   // A ref so a new push token does not restart the heartbeat interval.
   const registerRef = useRef(register);
@@ -211,15 +264,35 @@ export function useDeviceRegistration(
     registerRef.current = register;
   }, [register]);
 
+  // A permission granted in the settings counts as soon as the app returns.
+  const retryIfStuck = useCallback((): void => {
+    if (canCollect && locationIssue !== null) {
+      registerRef.current().catch(() => undefined);
+    }
+  }, [canCollect, locationIssue]);
+  useAppActive(retryIfStuck);
+
+  const fixLocation = useCallback(async (): Promise<void> => {
+    if (locationIssue === 'blocked') {
+      await deviceService.openAppSettings();
+      return;
+    }
+    if (locationIssue === 'denied' || locationIssue === 'approximate') {
+      const permission = await deviceService.requestLocationPermission();
+      isLocationBlocked.current = permission === 'blocked';
+    }
+    await registerRef.current();
+  }, [locationIssue]);
+
   useEffect(() => {
-    if (deviceId === null) {
+    if (deviceId === null || !canCollect) {
       return;
     }
 
     const beat = async (): Promise<void> => {
-      const wifiMac = await deviceService.getWifiMacAddress();
-      if (wifiMac === null) {
-        setNeedsLocationPermission(true);
+      const wifiMac = await readWifiMac();
+      // The registration under way reads the WiFi itself and settles the MAC.
+      if (wifiMac === null || isRegistering.current) {
         return;
       }
       // A heartbeat from an unregistered BSSID would mark the device UNKNOWN.
@@ -239,7 +312,15 @@ export function useDeviceRegistration(
     };
 
     const runBeat = (): void => {
-      beat().catch(() => undefined);
+      if (isBeating.current) {
+        return;
+      }
+      isBeating.current = true;
+      beat()
+        .catch(() => undefined)
+        .finally(() => {
+          isBeating.current = false;
+        });
     };
 
     runBeat();
@@ -250,11 +331,12 @@ export function useDeviceRegistration(
         clearInterval(heartbeatTimer.current);
       }
     };
-  }, [deviceId]);
+  }, [deviceId, canCollect, readWifiMac]);
 
   return {
     deviceId,
-    needsLocationPermission,
+    locationIssue,
+    fixLocation,
     needsInvite,
     joinWithCode,
     claimThisWifi,

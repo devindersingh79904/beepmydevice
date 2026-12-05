@@ -1,0 +1,254 @@
+{
+  "_review_notice": "DRAFT - AI-drafted text that requires legal review before publication. Before release: replace every value under \"operator\" (each is a clearly marked [PLACEHOLDER]), have a lawyer review all three documents, and bump \"version\" (and TERMS_VERSION in backend/src/utils/constants.py) whenever the Terms or the Privacy Policy change, so both apps ask everyone to accept again. This note is source-only and is never rendered. Keep every statement true to what the code collects, sends and keeps (docs/RELEASE_READINESS.md, Data safety inventory).",
+  "version": "2026-12-05",
+  "last_updated": "2026-12-05",
+  "minimum_age": 13,
+  "operator": {
+    "name": "[OPERATOR LEGAL NAME]",
+    "contact_email": "[CONTACT EMAIL]",
+    "postal_address": "[OPERATOR POSTAL ADDRESS]",
+    "governing_law": "[COUNTRY OR STATE WHOSE LAW GOVERNS]",
+    "log_retention": "[NUMBER] days"
+  },
+  "documents": {
+    "privacy": {
+      "title": "Privacy Policy",
+      "path": "/privacy",
+      "summary": "What BeepMyDevice collects, why, who else receives it, how long it is kept, and how to delete it.",
+      "sections": [
+        {
+          "heading": "Who we are",
+          "body": [
+            "BeepMyDevice (the mobile app, the web dashboard at app.beepmydevice.com and the server behind them) is operated by {{operator_name}}, {{postal_address}} (\"we\", \"us\"). Contact us at {{contact_email}}.",
+            "BeepMyDevice makes devices on one home WiFi network ring on request. Devices are grouped by network, not by account."
+          ]
+        },
+        {
+          "heading": "What we collect",
+          "body": [
+            "From your account:",
+            {
+              "list": [
+                "Email address, to create your account, sign you in and send password-reset emails.",
+                "Password, stored only as a bcrypt hash that nobody can read back.",
+                "Which version of the Terms and this policy you accepted, and when.",
+                "Your notification preferences (notifications, sound, vibration, ring when silent)."
+              ]
+            },
+            "From each phone that is registered (signed in or as a guest):",
+            {
+              "list": [
+                "The device name from the phone's system settings, read automatically. It often contains a person's name (for example \"Anna's phone\"); you can change it in the phone's settings.",
+                "Device type (Android or iOS) and operating-system version.",
+                "An install identifier (on Android the ANDROID_ID, on iOS the identifier for vendor), so the same phone is not listed twice.",
+                "The push notification token issued by Google Firebase Cloud Messaging or Apple, so an alert can reach the phone.",
+                "The WiFi router identifier (BSSID) and network name (SSID) of the WiFi the phone is connected to, read at registration and with every heartbeat (about every 30 seconds while the app runs). This is how phones on the same network are grouped and how an alert is authorised.",
+                "Battery level and the time of the last heartbeat, shown as online, offline or away.",
+                "For guests (phones that join without an account): the Terms version accepted and when."
+              ]
+            },
+            "When you use the service:",
+            {
+              "list": [
+                "Alerts: who sent them, to which devices, on which network, when, and whether they were handed to the push service.",
+                "Invites and memberships: which accounts joined which network and when. Invite codes are stored only as a hash.",
+                "Network scan (optional, only when a network owner taps Scan): the IP addresses, advertised names and service types of other devices on that WiFi, such as TVs, printers and speakers. Advertised names can contain a person's name.",
+                "Server logs: IP address, time, the request made, and account or device identifiers. Some events also record an email address or a router identifier (BSSID)."
+              ]
+            },
+            "We do not collect GPS or other position data, contacts, photos, files, advertising identifiers, or analytics or crash reports."
+          ]
+        },
+        {
+          "heading": "Location permission",
+          "body": [
+            "Android and iOS treat the WiFi router identifier and network name as location information, so the app asks for location permission to read them. The app reads only those two values, only while it is open, and sends them to our server to group your devices. It never reads your GPS position and never tracks where you are.",
+            "A router identifier can be matched to a place using public WiFi databases. We use it only as a network identifier."
+          ]
+        },
+        {
+          "heading": "How we use it",
+          "body": [
+            {
+              "list": [
+                "To run the service: group devices by network, show their status and battery, and deliver alerts.",
+                "To keep it secure: authorise every alert, stop strangers joining a network without an invite, and investigate abuse.",
+                "To manage your account, including password reset."
+              ]
+            },
+            "We do not sell your data, use it for advertising, or build profiles. The legal basis is performing our contract with you (the Terms) and our legitimate interest in keeping the service secure."
+          ]
+        },
+        {
+          "heading": "Who can see it",
+          "body": [
+            {
+              "list": [
+                "The owner of a network sees the name, type, battery level, status and guest badge of every device in it, and the email address of every member.",
+                "A member sees the name of each network they joined.",
+                "Google (Firebase Cloud Messaging) and Apple (Push Notification service) deliver alerts as our service providers. They receive the push token, the alert (a fixed text, no personal content) and the phone's IP address. On Android the Firebase SDK also creates a Firebase Installation ID. Google's privacy policy: https://policies.google.com/privacy. Apple's: https://www.apple.com/legal/privacy/.",
+                "Our hosting provider stores the database and logs on our behalf."
+              ]
+            },
+            "We disclose data to authorities only when the law requires it."
+          ]
+        },
+        {
+          "heading": "How long we keep it",
+          "body": [
+            {
+              "list": [
+                "Account data, devices, networks, memberships and alert history: until the account is deleted. Deleting an account deletes the networks it owns, with every device, invite, membership and alert in them.",
+                "A device is also deleted when its network owner removes it.",
+                "Network scan results: 24 hours.",
+                "Password-reset links: 60 minutes, and only until used.",
+                "Server logs: {{log_retention}}."
+              ]
+            }
+          ]
+        },
+        {
+          "heading": "Security",
+          "body": [
+            "Traffic between the app or dashboard and our servers is encrypted (HTTPS). The optional network scan talks directly to devices on your own WiFi; that local traffic does not pass through our servers and is not encrypted by us. Passwords are stored only as bcrypt hashes, and an alert can be sent only by the owner of the network the target devices belong to."
+          ]
+        },
+        {
+          "heading": "Your choices and rights",
+          "body": [
+            {
+              "list": [
+                "Delete your account and its data at any time: in the app (Settings > Account > Delete account), in the dashboard (Settings > Account > Delete account), or by email. See https://app.beepmydevice.com/delete-account.",
+                "Turn notifications or location off in your phone's settings. Without location the app cannot tell which WiFi it is on; without notifications the phone cannot be beeped.",
+                "Ask us for a copy of your data, or to correct it, at {{contact_email}}."
+              ]
+            },
+            "Depending on where you live you may have further rights, including to complain to your data protection authority."
+          ]
+        },
+        {
+          "heading": "Children",
+          "body": [
+            "BeepMyDevice is not intended for children under {{minimum_age}}. We do not knowingly collect their data, and we delete it when we learn of it."
+          ]
+        },
+        {
+          "heading": "Changes",
+          "body": [
+            "When this policy or the Terms change, the version date above changes and both apps ask you to accept the new version before you continue."
+          ]
+        }
+      ]
+    },
+    "terms": {
+      "title": "Terms of Service",
+      "path": "/terms",
+      "summary": "The agreement between you and the operator of BeepMyDevice.",
+      "sections": [
+        {
+          "heading": "The agreement",
+          "body": [
+            "These Terms are an agreement between you and {{operator_name}} (\"we\", \"us\") for the BeepMyDevice app, dashboard and service. By creating an account, or by joining a network as a guest, you accept these Terms and the Privacy Policy. If you do not accept them, do not use BeepMyDevice."
+          ]
+        },
+        {
+          "heading": "Who may use it",
+          "body": [
+            "You must be at least {{minimum_age}} years old. You must give a valid email address for an account and keep your password secret. You are responsible for what happens under your account."
+          ]
+        },
+        {
+          "heading": "What the service does",
+          "body": [
+            "BeepMyDevice makes registered devices on the same home WiFi network ring. The owner of a network can alert the devices in it; others join only with an invite code from the owner. Alerts are delivered through Google and Apple push services and need an internet connection, notification permission and, to register, location permission.",
+            "Delivery is not guaranteed. A phone that is switched off, offline, in a power-saving mode, or has notifications turned off may not ring. Do not rely on BeepMyDevice for safety, emergencies or anything where a missed alert could cause harm."
+          ]
+        },
+        {
+          "heading": "Acceptable use",
+          "body": [
+            "You agree not to:",
+            {
+              "list": [
+                "alert, scan or track devices or people without their permission;",
+                "join, or try to join, a network you were not invited to;",
+                "use BeepMyDevice to harass anyone or to break the law;",
+                "interfere with, overload or reverse-engineer the service, or access it other than through the app, the dashboard or the documented API."
+              ]
+            },
+            "The network scan lists devices on your WiFi. Use it only on a network you own or manage."
+          ]
+        },
+        {
+          "heading": "Networks, members and guests",
+          "body": [
+            "If you own a network you decide who may join it, and you can remove members and guests at any time. If you join someone else's network, its owner can see your device's name, status and battery and can make it ring, until you leave or they remove you."
+          ]
+        },
+        {
+          "heading": "Ending your use",
+          "body": [
+            "You can stop at any time and delete your account in the app, in the dashboard or by email (see https://app.beepmydevice.com/delete-account). We may suspend or close an account that breaks these Terms. We may change or stop the service; if we stop it, we will try to tell account holders in advance."
+          ]
+        },
+        {
+          "heading": "Disclaimer and liability",
+          "body": [
+            "BeepMyDevice is provided free of charge, \"as is\" and \"as available\", without warranties of any kind, to the extent the law allows. To the extent the law allows, we are not liable for indirect or consequential loss, or for any loss caused by an alert that was not delivered. Nothing in these Terms limits liability that cannot be limited by law."
+          ]
+        },
+        {
+          "heading": "Changes and governing law",
+          "body": [
+            "When these Terms change, the version date above changes and both apps ask you to accept the new version before you continue. These Terms are governed by the law of {{governing_law}}. Questions: {{contact_email}}."
+          ]
+        }
+      ]
+    },
+    "delete-account": {
+      "title": "Delete your account",
+      "path": "/delete-account",
+      "summary": "How to delete a BeepMyDevice account and its data, with or without the app.",
+      "sections": [
+        {
+          "heading": "In the app",
+          "body": [
+            "Open BeepMyDevice, go to Settings > Account > Delete account, enter your password and confirm. The account is deleted immediately."
+          ]
+        },
+        {
+          "heading": "In the web dashboard",
+          "body": [
+            "Sign in at https://app.beepmydevice.com, open Settings > Account > Delete account, enter your password and confirm."
+          ]
+        },
+        {
+          "heading": "Without the app",
+          "body": [
+            "If you cannot sign in, email {{contact_email}} from the address of the account with the subject \"Delete my account\". We confirm that the address is yours, delete the account, and reply when it is done."
+          ]
+        },
+        {
+          "heading": "What is deleted",
+          "body": [
+            {
+              "list": [
+                "Your email address, password hash, preferences and terms acceptance.",
+                "Every phone registered to your account, with its name, identifiers, push token, WiFi identifiers and battery level.",
+                "Every network you own, with all devices in it (including guests and members' phones), its invites, memberships, scan results and alert history.",
+                "Your memberships of other people's networks."
+              ]
+            },
+            "Nothing is kept afterwards except server logs, which are deleted after {{log_retention}}."
+          ]
+        },
+        {
+          "heading": "Guest phones",
+          "body": [
+            "A phone that joined as a guest has no account. To delete its data, ask the network owner to remove it (it is deleted at once), or email {{contact_email}} with the device name and the network it joined."
+          ]
+        }
+      ]
+    }
+  }
+}

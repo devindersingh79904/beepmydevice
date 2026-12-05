@@ -3,20 +3,22 @@
 import React, {useState} from 'react';
 import {useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
-import {
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import {Pressable, StyleSheet, Text, View} from 'react-native';
 
-import {Button, ErrorAlert, Logo, Screen, TextField} from '@components/index';
+import {
+  Button,
+  ErrorAlert,
+  FormScrollView,
+  Logo,
+  PermissionNotices,
+  Screen,
+  TextField,
+} from '@components/index';
 import {INVITE_STRINGS} from '@/constants/strings';
 import {useAuth} from '@hooks/useAuth';
 import {useErrors} from '@hooks/useErrors';
+import {useRegistration} from '@hooks/useRegistration';
+import {useSetupNotices} from '@hooks/useSetupNotices';
 import type {AuthStackParamList} from '@/navigation/AuthNavigator';
 import {colors, spacing, typography} from '@styles/theme';
 
@@ -28,6 +30,9 @@ export function LoginScreen(): React.JSX.Element {
   const navigation = useNavigation<Navigation>();
   const {login} = useAuth();
   const {errors, fieldErrors, clearErrors} = useErrors();
+  // Only a phone that joined as a guest has anything to ring.
+  const {deviceId} = useRegistration();
+  const notices = useSetupNotices();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -58,79 +63,73 @@ export function LoginScreen(): React.JSX.Element {
   return (
     <Screen>
       <ErrorAlert errors={errors} onDismiss={clearErrors} />
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView
-          contentContainerStyle={styles.content}
-          keyboardShouldPersistTaps="handled">
-          <View style={styles.logo}>
-            <Logo variant="auth" />
-          </View>
-          <Text style={styles.title}>Welcome back</Text>
-          <Text style={styles.subtitle}>Sign in to reach your devices</Text>
+      {deviceId !== null ? <PermissionNotices notices={notices} /> : null}
+      <FormScrollView contentContainerStyle={styles.content}>
+        <View style={styles.logo}>
+          <Logo variant="auth" />
+        </View>
+        <Text style={styles.title}>Welcome back</Text>
+        <Text style={styles.subtitle}>Sign in to reach your devices</Text>
 
-          <View style={styles.field}>
-            <TextField
-              label="Email"
-              testID="login-email"
-              value={email}
-              onChangeText={value => {
-                setEmail(value);
-                setEmailError(undefined);
-              }}
-              placeholder="you@example.com"
-              keyboardType="email-address"
-              error={emailError ?? fieldErrors.email}
-            />
-          </View>
+        <View style={styles.field}>
           <TextField
-            label="Password"
-            testID="login-password"
-            value={password}
+            label="Email"
+            testID="login-email"
+            value={email}
             onChangeText={value => {
-              setPassword(value);
-              setPasswordError(undefined);
+              setEmail(value);
+              setEmailError(undefined);
             }}
-            placeholder="••••••••"
-            secure
-            error={passwordError ?? fieldErrors.password}
+            placeholder="you@example.com"
+            keyboardType="email-address"
+            error={emailError ?? fieldErrors.email}
           />
+        </View>
+        <TextField
+          label="Password"
+          testID="login-password"
+          value={password}
+          onChangeText={value => {
+            setPassword(value);
+            setPasswordError(undefined);
+          }}
+          placeholder="••••••••"
+          secure
+          error={passwordError ?? fieldErrors.password}
+        />
 
+        <Pressable
+          accessibilityRole="link"
+          onPress={() => navigation.navigate('ForgotPassword')}
+          style={styles.forgot}>
+          <Text style={styles.link}>Forgot password?</Text>
+        </Pressable>
+
+        <Button label="Sign in" onPress={onSubmit} isLoading={isSubmitting} />
+
+        <View style={styles.footer}>
+          <Text style={styles.footerText}>Don't have an account? </Text>
           <Pressable
             accessibilityRole="link"
-            onPress={() => navigation.navigate('ForgotPassword')}
-            style={styles.forgot}>
-            <Text style={styles.link}>Forgot password?</Text>
+            onPress={() => navigation.navigate('Register')}>
+            <Text style={styles.link}>Sign up</Text>
           </Pressable>
+        </View>
 
-          <Button label="Sign in" onPress={onSubmit} isLoading={isSubmitting} />
-
-          <View style={styles.footer}>
-            <Text style={styles.footerText}>Don't have an account? </Text>
-            <Pressable
-              accessibilityRole="link"
-              onPress={() => navigation.navigate('Register')}>
-              <Text style={styles.link}>Sign up</Text>
-            </Pressable>
-          </View>
-
-          <View style={styles.footer}>
-            <Text style={styles.footerText}>{INVITE_STRINGS.LOGIN_PROMPT}</Text>
-            <Pressable
-              accessibilityRole="link"
-              onPress={() => navigation.navigate('JoinNetwork')}>
-              <Text style={styles.link}>{INVITE_STRINGS.LOGIN_LINK}</Text>
-            </Pressable>
-          </View>
-        </ScrollView>
-      </KeyboardAvoidingView>
+        <View style={styles.footer}>
+          <Text style={styles.footerText}>{INVITE_STRINGS.LOGIN_PROMPT}</Text>
+          <Pressable
+            accessibilityRole="link"
+            onPress={() => navigation.navigate('JoinNetwork')}>
+            <Text style={styles.link}>{INVITE_STRINGS.LOGIN_LINK}</Text>
+          </Pressable>
+        </View>
+      </FormScrollView>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  flex: {flex: 1},
   content: {
     flexGrow: 1,
     paddingHorizontal: spacing.s20,

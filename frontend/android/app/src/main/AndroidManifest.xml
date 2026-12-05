@@ -4,9 +4,12 @@
     <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- The BSSID is the alert group's identity. Android classes it as location
-         data and returns null without this, so the app cannot function
-         without it being granted. -->
+         data and returns null without FINE location granted, so the app
+         cannot function without it. COARSE is declared beside it because
+         Android 12+ refuses a FINE request that does not also ask for COARSE,
+         and lets the user pick "approximate" (which still hides the BSSID). -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
@@ -14,6 +17,10 @@
          silently and the device simply never rings. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Lets the user grant Do Not Disturb access from the Notifications
+         screen; only then does Android honour the alarm channel's request to
+         ring through Do Not Disturb. Never requested silently. -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
 
     <application
       android:name=".MainApplication"
@@ -32,14 +39,31 @@
 
            tools:replace is required, not optional. The messaging library
            declares this same meta-data from its own manifest, taking the value
-           from firebase.json; with no firebase.json present that substitution
-           resolves to the empty string. The merger refuses to choose between
+           from firebase.json's messaging_android_notification_channel_id;
+           frontend/firebase.json does not set that key (the id lives in
+           strings.xml), so the substitution resolves to the empty string. The merger refuses to choose between
            the two, and without this override the library's empty value is what
            a build would ship: exactly the silent fallback described above. -->
       <meta-data
         android:name="com.google.firebase.messaging.default_notification_channel_id"
         android:value="@string/alert_channel_id"
         tools:replace="android:value" />
+      <!-- The status bar draws a small icon as a mask, so a full-colour
+           launcher icon shows as a white square. Alerts are posted by the app
+           (AlertAlarm.kt) with these same two; Firebase uses them for any
+           push that carries its own notification block. -->
+      <meta-data
+        android:name="com.google.firebase.messaging.default_notification_icon"
+        android:resource="@drawable/ic_notification" />
+      <meta-data
+        android:name="com.google.firebase.messaging.default_notification_color"
+        android:resource="@color/notification_color"
+        tools:replace="android:resource" />
+      <!-- The alert's Stop action. Not exported: only the app's own
+           PendingIntent reaches it. -->
+      <receiver
+        android:name=".AlertStopReceiver"
+        android:exported="false" />
       <activity
         android:name=".MainActivity"
         android:label="@string/app_name"

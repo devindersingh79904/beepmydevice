@@ -21,11 +21,15 @@ class AlertLog(Base):
     alert_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
+    # Cascades, so deleting an account or a network can never fail on its history.
     sender_user_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("users.user_id"), nullable=False, index=True
+        UUID(as_uuid=True),
+        ForeignKey("users.user_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     wifi_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("wifi_networks.wifi_id"), nullable=False
+        UUID(as_uuid=True), ForeignKey("wifi_networks.wifi_id", ondelete="CASCADE"), nullable=False
     )
     target_devices: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
     status: Mapped[str] = mapped_column(String(50), nullable=False)

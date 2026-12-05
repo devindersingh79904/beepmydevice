@@ -11,13 +11,13 @@ from sqlalchemy.orm import Session
 from src.models.device import Device
 from src.models.network_bssid import NetworkBssid
 from src.models.wifi_network import WiFiNetwork
-from src.routes import websocket as websocket_routes
 from src.utils.constants import (
     DEFAULT_PAGE_SIZE,
     MAX_PAGE_SIZE,
     OFFLINE_THRESHOLD_SECONDS,
     DeviceStatus,
     ErrorCode,
+    WsEvent,
 )
 from tests.conftest import (
     OTHER_MAC,
@@ -34,6 +34,15 @@ def _bssid_networks(db: Session, mac: str) -> set[uuid.UUID]:
     """Every network holding this BSSID, as first MAC or alias."""
     return set(
         db.execute(select(NetworkBssid.wifi_id).where(NetworkBssid.mac_address == mac)).scalars()
+    )
+
+
+def _rows_of_install(db: Session, install_id: str) -> int:
+    """How many device rows hold this install id."""
+    return int(
+        db.execute(
+            select(func.count()).select_from(Device).where(Device.install_id == install_id)
+        ).scalar_one()
     )
 
 
@@ -299,10 +308,13 @@ class TestDeviceRegistration:
         adopted = db.get(Device, uuid.UUID(old["device_id"]))
         assert adopted.install_id == "android-id-1"
 
-    def test_a_guest_row_cannot_be_taken_over_by_its_install_id(
+    def test_an_install_id_alone_never_captures_a_guest_row(
         self, client: TestClient, auth_headers: dict[str, str], db: Session
     ) -> None:
-        """BE-021: an install id is a client claim; only the device token finds a guest row."""
+        """BE-021 under B2: one row per install, but a claimed install id gets a fresh row.
+
+        The old row's ID, device token and push token never reach the claimant.
+        """
         register_device(client, auth_headers)
         victim = register_guest(
             client, auth_headers, install_id="guest-install", push_token="victim-token"
@@ -311,9 +323,16 @@ class TestDeviceRegistration:
         attacker = register_guest(
             client, auth_headers, install_id="guest-install", push_token="attacker-token"
         )
+        stale = client.post(
+            "/devices/register",
+            json=device_payload(install_id="guest-install"),
+            headers={"Authorization": f"Bearer {victim['device_token']}"},
+        )
 
         assert attacker["device_id"] != victim["device_id"]
-        assert db.get(Device, uuid.UUID(victim["device_id"])).push_token == "victim-token"
+        assert db.get(Device, uuid.UUID(victim["device_id"])) is None
+        assert _codes(stale) == [ErrorCode.INVITE_REQUIRED.value]
+        assert _rows_of_install(db, "guest-install") == 1
 
     def test_registers_device_and_returns_id(
         self, client: TestClient, auth_headers: dict[str, str]
@@ -470,9 +489,10 @@ class TestDeviceList:
         names = {device["device_name"] for device in _content(response)}
         assert names == {"Mine"}
 
-    def test_a_member_does_not_see_a_network_they_do_not_administer(
+    def test_a_member_lists_the_network_they_belong_to(
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:
+        """D12: any member sees the network's devices, not only its admin."""
         register_device(client, auth_headers, device_name="Admin phone")
         member = register_user(client, "member@example.com")
         register_device(
@@ -484,7 +504,32 @@ class TestDeviceList:
 
         response = client.get("/devices/list", headers=member)
 
-        assert _content(response) == []
+        assert {d["device_name"] for d in _content(response)} == {"Admin phone", "Member phone"}
+
+    def test_a_member_reads_a_device_but_cannot_remove_it(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        """D12: reading is for members; removing stays with the admin."""
+        admin_phone = register_device(client, auth_headers, device_name="Admin phone")
+        member = register_user(client)
+        register_device(client, member, invite_code=create_invite(client, auth_headers))
+
+        detail = client.get(f"/devices/{admin_phone['device_id']}", headers=member)
+        removal = client.delete(f"/devices/{admin_phone['device_id']}", headers=member)
+
+        assert detail.status_code == 200
+        assert removal.status_code == 403
+
+    def test_a_stranger_cannot_read_a_device(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        phone = register_device(client, auth_headers)
+        stranger = register_user(client)
+
+        response = client.get(f"/devices/{phone['device_id']}", headers=stranger)
+
+        assert response.status_code == 403
+        assert _codes(response) == [ErrorCode.UNAUTHORIZED.value]
 
     def test_flags_guest_devices_with_is_guest(
         self, client: TestClient, auth_headers: dict[str, str]
@@ -595,36 +640,24 @@ class TestHeartbeat:
         assert ErrorCode.INVALID_FIELD_FORMAT.value in _codes(response)
 
     def test_broadcasts_status_change_over_websocket(
-        self,
-        client: TestClient,
-        auth_headers: dict[str, str],
-        monkeypatch: pytest.MonkeyPatch,
+        self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:
         device = register_device(client, auth_headers)
-        broadcasts: list[tuple[object, ...]] = []
 
-        async def record(
-            device_id: object,
-            status: object,
-            battery_level: object,
-            audience: object = None,
-        ) -> bool:
-            broadcasts.append((device_id, status, battery_level, audience))
-            return True
+        with client.websocket_connect("/ws/status") as socket:
+            socket.send_text(auth_headers["Authorization"].removeprefix("Bearer "))
+            assert socket.receive_json()["type"] == WsEvent.SUBSCRIBED.value
+            client.put(
+                f"/devices/{device['device_id']}/heartbeat",
+                json={"battery_level": 77, "wifi_mac": VALID_MAC},
+                headers=auth_headers,
+            )
+            frame = socket.receive_json()
 
-        monkeypatch.setattr(websocket_routes.manager, "broadcast_device_update", record)
-
-        client.put(
-            f"/devices/{device['device_id']}/heartbeat",
-            json={"battery_level": 77, "wifi_mac": VALID_MAC},
-            headers=auth_headers,
-        )
-
-        assert len(broadcasts) == 1
-        assert broadcasts[0][1] == DeviceStatus.ONLINE.value
-        assert broadcasts[0][2] == 77
-        # Aimed at the network admin, never at every connected dashboard.
-        assert broadcasts[0][3] is not None
+        assert frame["type"] == WsEvent.DEVICE_STATUS.value
+        assert frame["device_id"] == device["device_id"]
+        assert frame["status"] == DeviceStatus.ONLINE.value
+        assert frame["battery"] == 77
 
     def test_accepts_guest_device_token(
         self, client: TestClient, auth_headers: dict[str, str]
@@ -744,10 +777,10 @@ class TestStatusGoesStale:
         )
         self._age(db, device["device_id"], OFFLINE_THRESHOLD_SECONDS + 1)
 
-        response = client.get("/devices/list", headers=auth_headers)
+        response = client.get(f"/devices/{device['device_id']}", headers=auth_headers)
 
         # UNKNOWN is about membership, not liveness.
-        assert _content(response)[0]["status"] == DeviceStatus.UNKNOWN.value
+        assert _content(response)["status"] == DeviceStatus.UNKNOWN.value
 
     def test_a_device_that_never_heartbeat_is_offline(
         self, client: TestClient, auth_headers: dict[str, str], db: Session

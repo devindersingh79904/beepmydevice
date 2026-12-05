@@ -2,6 +2,7 @@
 
 import {useCallback, useEffect, useState} from 'react';
 
+import {useOnReturn} from '@/hooks/useOnReturn';
 import * as deviceService from '@/services/device.service';
 import type {ApiError} from '@/types/api';
 import type {DiscoveredDevice} from '@/types/models';
@@ -52,6 +53,9 @@ export function useDiscovered(): DiscoveredState {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  // A phone may have scanned while this tab was in the background (FE-005).
+  useOnReturn(() => void refresh());
 
   return {discovered, loading, loaded, errors, ignore, refresh};
 }

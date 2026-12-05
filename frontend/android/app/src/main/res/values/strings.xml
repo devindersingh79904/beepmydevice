@@ -1,15 +1,25 @@
 <resources>
     <string name="app_name">BeepMyDevice</string>
 
-    <!-- Notification channel ids. These are a wire contract: the backend names
-         one of them on every push (ANDROID_CHANNEL_ALERT in
-         backend/src/utils/constants.py) and AndroidManifest.xml names the
-         first as Firebase's fallback. They live here so the manifest, which
-         cannot read a Kotlin constant, and AlertChannels.kt agree by
-         construction rather than by someone remembering to edit both.
+    <!-- Alert notification channels (AlertChannels.kt). The app posts every
+         alert itself from a data-only push, so the backend names no channel;
+         AlertChannels.idFor builds the id from the owner's preferences.
 
-         Versioned because Android freezes a channel's sound and importance
-         when it creates it: changing how an alert sounds means a new id. -->
-    <string name="alert_channel_id" translatable="false">beepmydevice.alerts.v1</string>
-    <string name="alert_channel_id_silent_override" translatable="false">beepmydevice.alerts.critical.v1</string>
+         alert_channel_id is the default, idFor(NOTIFICATION, vibrate = true),
+         spelled out here because AndroidManifest.xml names it as Firebase's
+         fallback for a push that carries a notification block of its own
+         (a Firebase console test message, say) and cannot read Kotlin.
+
+         Versioned because Android freezes a channel's sound, stream and
+         vibration when it creates it: changing how an alert sounds means a
+         new id. v1 channels are deleted at launch. -->
+    <string name="alert_channel_prefix" translatable="false">beepmydevice.alert.v2</string>
+    <string name="alert_channel_id" translatable="false">beepmydevice.alert.v2.notification</string>
+
+    <!-- Channel names and descriptions, as the system notification settings show them. -->
+    <string name="alert_channel_name_notification">Device alerts</string>
+    <string name="alert_channel_name_alarm">Device alerts (ring on silent)</string>
+    <string name="alert_channel_name_silent">Device alerts (no sound)</string>
+    <string name="alert_channel_name_no_vibration">%1$s, no vibration</string>
+    <string name="alert_channel_description">Someone on your WiFi is trying to find this phone. Rings until you stop it.</string>
 </resources>

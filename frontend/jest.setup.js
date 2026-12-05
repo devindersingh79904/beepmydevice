@@ -49,6 +49,7 @@ jest.mock('react-native-device-info', () => ({
     // ANDROID_ID / identifierForVendor: the stable identity the backend
     // matches a re-registration on.
     getUniqueId: jest.fn(async () => 'test-install-id'),
+    getBundleId: jest.fn(() => 'com.beepmydevice'),
   },
 }));
 
@@ -83,25 +84,31 @@ jest.mock('@react-native-firebase/messaging', () => ({
   AuthorizationStatus: {AUTHORIZED: 1, PROVISIONAL: 2, DENIED: 0},
   getMessaging: jest.fn(() => ({})),
   requestPermission: jest.fn(async () => 1),
+  hasPermission: jest.fn(async () => 1),
   getToken: jest.fn(async () => 'push-token'),
+  deleteToken: jest.fn(async () => undefined),
   onMessage: jest.fn(() => jest.fn()),
   onTokenRefresh: jest.fn(() => jest.fn()),
   setBackgroundMessageHandler: jest.fn(),
 }));
 
-jest.mock('react-native-sound', () => {
-  const Sound = jest.fn(function MockSound(_file, _bundle, callback) {
-    this.setVolume = jest.fn();
-    this.play = jest.fn();
-    this.release = jest.fn();
-    if (callback) {
-      callback(null);
-    }
-  });
-  Sound.setCategory = jest.fn();
-  Sound.MAIN_BUNDLE = 'main';
-  return {__esModule: true, default: Sound};
-});
+// The app's own Android modules (android/.../NotificationStatusModule.kt and
+// AlertAlarm.kt). Status reports everything enabled and nothing restricted; a
+// test that wants a blocked state overrides getStatus with
+// mockResolvedValueOnce(...).
+require('react-native').NativeModules.NotificationStatus = {
+  getStatus: jest.fn().mockResolvedValue({
+    notificationsEnabled: true,
+    alertChannelsEnabled: true,
+    dndAccessGranted: false,
+    unusedAppRestrictions: false,
+  }),
+  openUnusedAppSettings: jest.fn().mockResolvedValue(undefined),
+};
+require('react-native').NativeModules.AlertAlarm = {
+  show: jest.fn().mockResolvedValue(true),
+  stop: jest.fn().mockResolvedValue(undefined),
+};
 
 jest.mock('react-native-vector-icons/Feather', () => 'Feather');
 jest.mock('react-native-vector-icons/MaterialCommunityIcons', () => 'MCIcons');

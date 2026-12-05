@@ -102,7 +102,8 @@ Never edit a table by hand. Generate a migration:
 
 ```bash
 cd backend
-python -m alembic revision --autogenerate -m "add device_groups table"
+python -m alembic revision --autogenerate --rev-id 0011 -m "add device_groups table"
+# the next number in migrations/versions/: files are NNNN_slug.py, in order
 # review the generated file — autogenerate misses renames and constraints
 python -m alembic upgrade head
 ```

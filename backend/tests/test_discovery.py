@@ -12,7 +12,7 @@ from src.models.discovered_device import DiscoveredDevice
 from src.models.wifi_network import WiFiNetwork
 from src.schemas.discovery import DiscoveredDeviceInput
 from src.services.discovery_service import DiscoveryService, UnknownScanNetworkError
-from src.utils.constants import MAX_DISCOVERED_PER_SCAN, ErrorCode
+from src.utils.constants import DISCOVERY_RETENTION_HOURS, MAX_DISCOVERED_PER_SCAN, ErrorCode
 from tests.conftest import OTHER_MAC, VALID_MAC, register_device, register_user
 
 
@@ -236,6 +236,26 @@ class TestRescanning:
 
 class TestReadingDiscovered:
     """GET /devices/discovered."""
+
+    def test_reading_deletes_observations_past_the_retention_window(
+        self, client: TestClient, auth_headers: dict[str, str], db: Session
+    ) -> None:
+        """PLAY-017: retention holds even when the network never scans again."""
+        register_device(client, auth_headers)
+        _submit(client, auth_headers, [_observation("192.168.1.77"), _observation("192.168.1.78")])
+        stale = db.execute(
+            select(DiscoveredDevice).where(DiscoveredDevice.ip_address == "192.168.1.77")
+        ).scalar_one()
+        stale.last_seen = datetime.now(timezone.utc) - timedelta(
+            hours=DISCOVERY_RETENTION_HOURS, minutes=1
+        )
+        db.flush()
+
+        rows = _content(client.get("/devices/discovered", headers=auth_headers))
+
+        assert [row["ip_address"] for row in rows] == ["192.168.1.78"]
+        remaining = db.execute(select(DiscoveredDevice.ip_address)).scalars().all()
+        assert list(remaining) == ["192.168.1.78"]
 
     def test_empty_for_an_account_that_has_never_scanned(
         self, client: TestClient, auth_headers: dict[str, str]

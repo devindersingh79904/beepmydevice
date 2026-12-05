@@ -7,16 +7,18 @@ from datetime import datetime, timedelta, timezone
 
 import bcrypt
 from jose import ExpiredSignatureError, JWTError, jwt
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from src.config import settings
+from src.models.device import Device
 from src.models.user import User
 from src.utils.constants import (
     BCRYPT_ROUNDS,
     PASSWORD_RESET_EXPIRE_MINUTES,
     PASSWORD_RESET_TOKEN_BYTES,
+    TERMS_VERSION,
 )
 from src.utils.logger import get_logger
 
@@ -36,6 +38,26 @@ class TokenExpiredError(PermissionError):
 
 class TokenInvalidError(PermissionError):
     """A token was missing, malformed, revoked, or of the wrong type."""
+
+
+class TermsNotAcceptedError(ValueError):
+    """The current Terms of Service and Privacy Policy were not accepted (VAL_005)."""
+
+
+def require_current_terms(terms_version: str | None) -> None:
+    """Raise unless the client accepted the current terms; missing and stale are alike.
+
+    Raises:
+        TermsNotAcceptedError: If ``terms_version`` is not ``TERMS_VERSION``.
+    """
+    if terms_version != TERMS_VERSION:
+        raise TermsNotAcceptedError("The current terms have not been accepted")
+
+
+def stamp_current_terms(record: User | Device) -> None:
+    """Record on an account, or on a guest device, that the current terms were accepted now."""
+    record.terms_version = TERMS_VERSION
+    record.terms_accepted_at = datetime.now(timezone.utc)
 
 
 def verify_user_token(token: str) -> uuid.UUID:
@@ -78,17 +100,20 @@ class AuthService:
         """Store the injected request-scoped session."""
         self._db = db
 
-    def register(self, email: str, password: str) -> uuid.UUID:
-        """Create an account and return its ID.
+    def register(self, email: str, password: str, terms_version: str | None) -> uuid.UUID:
+        """Create an account that has accepted the current terms and return its ID.
 
         Raises:
+            TermsNotAcceptedError: If ``terms_version`` is not the current one.
             ValueError: If the email is already registered.
         """
+        require_current_terms(terms_version)
         normalized_email = email.strip().lower()
         user = User(
             email=normalized_email,
             password_hash=self.hash_password(password),
         )
+        stamp_current_terms(user)
         self._db.add(user)
         try:
             # Flush, not commit: get_db owns the transaction boundary.
@@ -143,15 +168,28 @@ class AuthService:
         return datetime.now(timezone.utc) + timedelta(days=settings.ACCESS_TOKEN_EXPIRE_DAYS)
 
     def verify_token(self, token: str) -> uuid.UUID:
-        """Decode a JWT and return the user it identifies.
+        """Decode a JWT and return the user it identifies, who must still exist.
+
+        The existence check is what ends every session of a deleted account,
+        not only the one that deleted it (PLAY-050).
 
         Raises:
-            PermissionError: If the token is expired, malformed or unsigned.
+            PermissionError: If the token is expired, malformed or unsigned, or
+                its account has been deleted.
         """
-        return verify_user_token(token)
+        user_id = verify_user_token(token)
+        if self._db.get(User, user_id) is None:
+            raise TokenInvalidError("Token belongs to a deleted account")
+        return user_id
 
-    def logout(self, token: str) -> bool:
-        """Invalidate a token; True once it can no longer authenticate."""
+    def logout(self, token: str, device_id: uuid.UUID | None = None) -> bool:
+        """Invalidate a token; True once it can no longer authenticate.
+
+        With ``device_id``, the phone signing out also stops being alerted for
+        this account (REL-015): its push token is cleared, while the row, its
+        install id and its place in the network stay (B2/B3: one install is one
+        row). Signing in again re-registers the phone's current token into it.
+        """
         try:
             claims = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
         except JWTError:
@@ -159,10 +197,67 @@ class AuthService:
             return True
 
         token_id = claims.get("jti")
+        is_live_user_token = claims.get("type") == "user" and token_id not in _revoked_token_ids
+        if device_id is not None and is_live_user_token:
+            self._silence_device(str(claims.get("sub")), device_id)
         if token_id:
             _revoked_token_ids.add(token_id)
         logger.info("Token revoked")
         return True
+
+    def _silence_device(self, user_id: str, device_id: uuid.UUID) -> None:
+        """Clear the push token of the caller's own device; anyone else's is left alone."""
+        device = self._db.get(Device, device_id)
+        if device is None or str(device.user_id) != user_id:
+            return
+        device.push_token = None
+        self._db.flush()
+        logger.info(f"Signed-out device {device_id} will no longer be alerted")
+
+    # -- terms and account lifecycle -----------------------------------------
+
+    def accepted_terms_version(self, user_id: uuid.UUID) -> str | None:
+        """Return the terms version this user last accepted, or None if never.
+
+        Raises:
+            LookupError: If the user no longer exists.
+        """
+        return self.get_preferences(user_id).terms_version
+
+    def accept_terms(self, user_id: uuid.UUID, terms_version: str | None) -> User:
+        """Record that a user accepted the current terms.
+
+        Raises:
+            TermsNotAcceptedError: If ``terms_version`` is not the current one.
+            LookupError: If the user no longer exists.
+        """
+        require_current_terms(terms_version)
+        user = self.get_preferences(user_id)
+        stamp_current_terms(user)
+        self._db.flush()
+        logger.info(f"User {user_id} accepted terms {TERMS_VERSION}")
+        return user
+
+    def delete_account(self, user_id: uuid.UUID, password: str) -> None:
+        """Delete an account and everything hanging off it, in this transaction.
+
+        One statement: the database cascades to the networks the user
+        administers (their devices, guests' and members' included, invites,
+        memberships, BSSIDs, discoveries and alert history), the user's devices
+        on other networks, their memberships, invites and the alerts they sent.
+
+        Raises:
+            LookupError: If the user no longer exists.
+            PermissionError: If ``password`` does not match.
+        """
+        user = self.get_preferences(user_id)
+        if not self.verify_password(password, user.password_hash):
+            logger.warning(f"Rejected account deletion for {user_id}: wrong password")
+            raise PermissionError("Password is incorrect")
+
+        self._db.execute(delete(User).where(User.user_id == user_id))
+        self._db.flush()
+        logger.info(f"Deleted account {user_id} and its data")
 
     # -- password management ------------------------------------------------
 

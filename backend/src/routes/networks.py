@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from src.database import get_db
 from src.middleware.auth_middleware import get_current_user_id
+from src.routes.websocket import announce
 from src.schemas.network import (
     InviteCreatedResponse,
     InviteResponse,
@@ -29,6 +30,8 @@ from src.services.invite_service import (
     TooManyInvitesError,
 )
 from src.services.membership_service import MembershipService, MemberNotFoundError
+from src.services.network_service import current_network_id
+from src.services.websocket_manager import device_frame
 from src.utils.concurrency import run_blocking
 from src.utils.constants import (
     MSG_INVITE_CREATED,
@@ -40,6 +43,7 @@ from src.utils.constants import (
     MSG_NETWORK_JOINED,
     MSG_NETWORK_LEFT,
     ErrorCode,
+    WsEvent,
 )
 from src.utils.responses import single_error_response, success_response
 
@@ -140,12 +144,12 @@ async def join_network(
         network = await run_blocking(_service(db).join_as_user, user_id, payload.code)
     except InvalidInviteError as exc:
         raise invite_error(ErrorCode.INVITE_INVALID, status.HTTP_403_FORBIDDEN) from exc
-    return success_response(
-        JoinNetworkResponse(wifi_id=network.wifi_id, network_name=network.network_name).model_dump(
-            mode="json"
-        ),
-        message=MSG_NETWORK_JOINED,
-    )
+    joined = JoinNetworkResponse(
+        wifi_id=network.wifi_id, network_name=network.network_name
+    ).model_dump(mode="json")
+    # The joiner's phones moved in with them.
+    await announce(db, [network.wifi_id], device_frame(WsEvent.DEVICE_ADDED))
+    return success_response(joined, message=MSG_NETWORK_JOINED)
 
 
 @router.get("/members")
@@ -172,6 +176,8 @@ async def remove_member(
         removed = await run_blocking(MembershipService(db).remove_member, user_id, member_user_id)
     except MemberNotFoundError as exc:
         raise _member_not_found() from exc
+    wifi_id = await run_blocking(current_network_id, db, user_id)
+    await announce(db, [wifi_id], device_frame(WsEvent.DEVICE_REMOVED))
     return success_response({"devices_removed": removed}, message=MSG_MEMBER_REMOVED)
 
 
@@ -199,4 +205,5 @@ async def leave_network(
         removed = await run_blocking(MembershipService(db).leave, user_id, wifi_id)
     except MemberNotFoundError as exc:
         raise _member_not_found() from exc
+    await announce(db, [wifi_id], device_frame(WsEvent.DEVICE_REMOVED))
     return success_response({"devices_removed": removed}, message=MSG_NETWORK_LEFT)

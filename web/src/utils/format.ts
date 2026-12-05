@@ -77,15 +77,6 @@ export function shortDate(iso: string): string {
   return date.toLocaleDateString(undefined, {day: 'numeric', month: 'short', year: 'numeric'});
 }
 
-/** "31 August 2026". Locale pinned so a legal date cannot be misread. */
-export function longDate(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) {
-    return 'Unknown';
-  }
-  return date.toLocaleDateString('en-GB', {day: 'numeric', month: 'long', year: 'numeric'});
-}
-
 export function deviceTypeLabel(type: DeviceType): string {
   return DEVICE_TYPE_LABEL[type] ?? type;
 }

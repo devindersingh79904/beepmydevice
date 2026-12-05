@@ -7,10 +7,9 @@ from sqlalchemy.orm import Session
 
 from src.models.alert_log import AlertLog
 from src.models.device import Device
-from src.models.wifi_network import WiFiNetwork
-from src.services.device_service import effective_status, is_alertable
-from src.services.network_service import current_network_id
-from src.utils.constants import DeviceStatus
+from src.services.device_service import effective_status, in_network_now, is_alertable
+from src.services.network_service import dashboard_network_id, is_admin_or_member
+from src.utils.constants import MSG_NO_NETWORK, MSG_NOT_NETWORK_MEMBER
 from src.utils.logger import get_logger
 
 logger = get_logger("alert_service")
@@ -23,8 +22,8 @@ class DifferentNetworksError(PermissionError):
     """
 
 
-class NotNetworkAdminError(PermissionError):
-    """The sender does not administer the target network (ALERT_003)."""
+class NotNetworkMemberError(PermissionError):
+    """The sender neither administers nor belongs to the target network (ALERT_003)."""
 
 
 class NoReachableTargetsError(ValueError):
@@ -35,8 +34,9 @@ class AlertService:
     """Decides whether an alert may be sent, and records that it was.
 
     Security-critical. Three checks, in order, all-or-nothing: targets share one
-    network, the sender administers it, and no target has left it (UNKNOWN).
-    Targets need not be owned by the sender -- guests have no owner.
+    network, the sender is its admin or a member (D12), and no target has left
+    it (UNKNOWN). Targets need not be owned by the sender -- guests have no
+    owner. Guests cannot send at all: a device token never reaches this class.
     """
 
     def __init__(self, db: Session) -> None:
@@ -45,7 +45,7 @@ class AlertService:
 
     def resolve_targets(
         self,
-        admin_user_id: uuid.UUID,
+        sender_id: uuid.UUID,
         device_ids: list[uuid.UUID],
     ) -> tuple[uuid.UUID, list[Device]]:
         """Run the three authorization checks and return the approved targets.
@@ -55,17 +55,17 @@ class AlertService:
 
         Raises:
             PermissionError: If the targets span multiple networks, or the
-                sender is not that network's admin.
+                sender neither administers nor belongs to that network.
             ValueError: If a named target cannot be alerted, or if a
                 whole-network alert finds nothing reachable.
         """
         if device_ids:
-            return self._resolve_named_targets(admin_user_id, device_ids)
-        return self._resolve_network_targets(admin_user_id)
+            return self._resolve_named_targets(sender_id, device_ids)
+        return self._resolve_network_targets(sender_id)
 
     def _resolve_named_targets(
         self,
-        admin_user_id: uuid.UUID,
+        sender_id: uuid.UUID,
         device_ids: list[uuid.UUID],
     ) -> tuple[uuid.UUID, list[Device]]:
         """Authorize an explicit target list."""
@@ -81,12 +81,12 @@ class AlertService:
         # Check 1 -- one network.
         wifi_ids = {target.wifi_id for target in targets}
         if len(wifi_ids) > 1:
-            logger.warning(f"User {admin_user_id} tried to alert across {len(wifi_ids)} networks")
+            logger.warning(f"User {sender_id} tried to alert across {len(wifi_ids)} networks")
             raise DifferentNetworksError("All target devices must be on the same WiFi network")
         wifi_id = wifi_ids.pop()
 
-        # Check 2 -- the sender administers that network.
-        self._require_admin(admin_user_id, wifi_id)
+        # Check 2 -- the sender is that network's admin or a member of it (D12).
+        self._require_member(sender_id, wifi_id)
 
         # Check 3 -- no named target has left the network; reject, never drop.
         unreachable = [target for target in targets if not is_alertable(target)]
@@ -98,52 +98,38 @@ class AlertService:
             raise NoReachableTargetsError(f"Device(s) cannot be alerted: {names}")
         return wifi_id, targets
 
-    def _resolve_network_targets(self, admin_user_id: uuid.UUID) -> tuple[uuid.UUID, list[Device]]:
-        """Authorize a whole-network alert, excluding UNKNOWN devices in SQL.
+    def _resolve_network_targets(self, sender_id: uuid.UUID) -> tuple[uuid.UUID, list[Device]]:
+        """Authorize a whole-network alert: exactly the devices the list shows.
 
         OFFLINE devices are kept: a push still reaches a sleeping phone.
         """
-        wifi_id = self._current_network(admin_user_id)
-        self._require_admin(admin_user_id, wifi_id)
-        targets = list(
-            self._db.execute(
-                select(Device).where(
-                    Device.wifi_id == wifi_id,
-                    Device.status != DeviceStatus.UNKNOWN.value,
-                )
-            ).scalars()
-        )
+        wifi_id = self._current_network(sender_id)
+        self._require_member(sender_id, wifi_id)
+        targets = list(self._db.execute(select(Device).where(in_network_now(wifi_id))).scalars())
         if not targets:
             raise NoReachableTargetsError("No devices on this network are currently reachable")
         return wifi_id, targets
 
     def _current_network(self, user_id: uuid.UUID) -> uuid.UUID:
-        """Return the network this user is alerting on.
+        """Return the network this user is alerting on: the one their list shows.
 
         Raises:
-            ValueError: If the user administers no network.
+            ValueError: If the user neither administers nor belongs to a network.
         """
-        wifi_id = current_network_id(self._db, user_id)
+        wifi_id = dashboard_network_id(self._db, user_id)
         if wifi_id is None:
-            raise NoReachableTargetsError("You do not have a registered WiFi network")
+            raise NoReachableTargetsError(MSG_NO_NETWORK)
         return wifi_id
 
-    def _require_admin(self, user_id: uuid.UUID, wifi_id: uuid.UUID) -> None:
-        """Raise unless this user administers the network.
+    def _require_member(self, user_id: uuid.UUID, wifi_id: uuid.UUID) -> None:
+        """Raise unless this user administers the network or was invited into it.
 
         Raises:
-            PermissionError: If the user is not the network's admin.
+            PermissionError: If the user does not belong to the network.
         """
-        if not self.verify_admin(user_id, wifi_id):
-            logger.warning(f"User {user_id} is not admin of network {wifi_id}")
-            raise NotNetworkAdminError("You do not administer this WiFi network")
-
-    def verify_admin(self, user_id: uuid.UUID, wifi_id: uuid.UUID) -> bool:
-        """Return True if this user owns the network and may alert on it."""
-        owner_id = self._db.execute(
-            select(WiFiNetwork.user_id).where(WiFiNetwork.wifi_id == wifi_id)
-        ).scalar_one_or_none()
-        return owner_id is not None and owner_id == user_id
+        if not is_admin_or_member(self._db, wifi_id, user_id):
+            logger.warning(f"User {user_id} does not belong to network {wifi_id}")
+            raise NotNetworkMemberError(MSG_NOT_NETWORK_MEMBER)
 
     def get_alert_logs(
         self,
@@ -180,18 +166,19 @@ class AlertService:
     ) -> tuple[list[AlertLog], int]:
         """List the alerts that targeted one device, newest first.
 
-        Scoped by network admin, not ownership, so guests are covered; and to
-        the device's current network, so a device that moved does not carry the
-        old network's alerts (and its other device IDs) to its new admin.
+        Scoped by network membership (D12), not ownership, so guests are
+        covered; and to the device's current network, so a device that moved
+        does not carry the old network's alerts (and its other device IDs) to
+        its new network.
 
         Raises:
             LookupError: If no such device exists.
-            PermissionError: If the caller does not administer its network.
+            PermissionError: If the caller does not belong to its network.
         """
         device = self._db.get(Device, device_id)
         if device is None:
             raise LookupError(f"No device with ID {device_id}")
-        self._require_admin(user_id, device.wifi_id)
+        self._require_member(user_id, device.wifi_id)
 
         # target_devices holds IDs as text, which is how log_alert wrote them.
         targeted = AlertLog.target_devices.contains([str(device_id)]) & (

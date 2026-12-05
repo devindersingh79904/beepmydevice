@@ -18,14 +18,17 @@ export async function getPaginated<T>(
   params?: PaginationParams,
 ): Promise<{items: T[]; pagination: PaginationMeta}> {
   const response = await apiClient.get<ApiData<T[]>>(path, {params});
+  // Keeps a malformed response from crashing a screen mid-render.
+  const items = Array.isArray(response.data.content)
+    ? response.data.content
+    : [];
   return {
-    items: response.data.content,
-    // Keeps a malformed response from crashing a screen mid-render.
+    items,
     pagination: response.data.pagination ?? {
       current_page: 1,
       total_pages: 1,
-      total_count: response.data.content.length,
-      page_size: response.data.content.length,
+      total_count: items.length,
+      page_size: items.length,
       has_next: false,
       has_prev: false,
     },
@@ -48,8 +51,12 @@ export async function put<TRequest, TResponse>(
   return response.data.content;
 }
 
-export async function remove(path: string): Promise<void> {
-  await apiClient.delete(path);
+/** A body only where the endpoint needs one, e.g. a password re-check. */
+export async function remove<TRequest>(
+  path: string,
+  body?: TRequest,
+): Promise<void> {
+  await apiClient.delete(path, body === undefined ? undefined : {data: body});
 }
 
 export function isApiErrorArray(value: unknown): value is ApiError[] {

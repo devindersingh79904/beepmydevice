@@ -2,7 +2,7 @@
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-import {STORAGE_KEYS} from './constants';
+import {INSTALL_STORAGE_KEYS, STORAGE_KEYS} from './constants';
 import {getLogger} from './logger';
 
 const logger = getLogger('storage');
@@ -36,11 +36,15 @@ export async function removeItem(key: StorageKey): Promise<void> {
   }
 }
 
-/** Called on logout. */
+/** Called on logout. Keeps the install's own answers (terms, disclosure). */
 export async function clearAll(): Promise<void> {
   try {
     // Not AsyncStorage.clear(), which would also wipe libraries' keys.
-    await AsyncStorage.multiRemove(Object.values(STORAGE_KEYS));
+    await AsyncStorage.multiRemove(
+      Object.values(STORAGE_KEYS).filter(
+        key => !INSTALL_STORAGE_KEYS.includes(key),
+      ),
+    );
   } catch (error) {
     logger.error('Could not clear storage', error);
   }
