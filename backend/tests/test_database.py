@@ -6,6 +6,8 @@ from unittest.mock import MagicMock
 
 import pytest
 from fastapi import HTTPException
+from fastapi.exceptions import RequestValidationError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from src import database
 
@@ -65,3 +67,39 @@ class TestGetDb:
 
         session.commit.assert_called_once()
         session.rollback.assert_not_called()
+
+
+class TestExpectedClientErrors:
+    """A 4xx is an answer: at most one line, never ERROR, never a traceback."""
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            RequestValidationError(
+                [{"loc": ("body", "email"), "msg": "bad", "type": "value_error"}]
+            ),
+            HTTPException(status_code=403),
+            StarletteHTTPException(status_code=429),
+        ],
+    )
+    def test_rolls_back_with_one_quiet_line(
+        self, session: MagicMock, db_log: pytest.LogCaptureFixture, error: Exception
+    ) -> None:
+        _throw_into_get_db(error)
+
+        session.rollback.assert_called_once()
+        session.close.assert_called_once()
+        assert len(db_log.records) <= 1
+        assert all(record.levelno < logging.ERROR for record in db_log.records)
+        assert all(record.exc_info is None for record in db_log.records)
+
+    def test_a_server_side_http_error_is_an_error_without_a_traceback(
+        self, session: MagicMock, db_log: pytest.LogCaptureFixture
+    ) -> None:
+        """SEC-006: a raised HTTPException's chained cause can carry request data."""
+        _throw_into_get_db(HTTPException(status_code=503))
+
+        session.rollback.assert_called_once()
+        [record] = db_log.records
+        assert record.levelno == logging.ERROR
+        assert record.exc_info is None

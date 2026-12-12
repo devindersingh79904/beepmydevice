@@ -109,7 +109,7 @@ python -m alembic upgrade head
 ```
 
 Revision ids are sequential: the id is the four-digit number the file name
-starts with (`0001` … `0010`, then `0011`). `migrations/env.py` assigns the
+starts with (`0001` … `0012`; head `0012`). `migrations/env.py` assigns the
 next number itself (`process_revision_directives` in
 `migrations/revision_ids.py`); `--rev-id NNNN` still overrides it. Because
 `alembic.ini` sets `revision_environment = true`, even a plain
@@ -123,9 +123,27 @@ is `LEGACY_REVISION_IDS` and is kept forever.
 
 Roll back one step with `python -m alembic downgrade -1`.
 
-`scripts/init_db.py` creates tables directly from the models. It is a
-convenience for a throwaway local database only — anything that must reach
+Create a schema with `python -m alembic upgrade head`. Anything that must reach
 production goes through a migration.
+
+Two development tools live in `scripts/`. Both refuse to run unless
+`ENVIRONMENT` is `development` or `test`, before opening a connection, and
+neither is ever run by the container entrypoint.
+
+```bash
+python -m scripts.init_db       # create missing tables from the models (no Alembic stamp)
+python -m scripts.seed_data     # one admin, their network, one device per type
+python -m scripts.seed_data --email me@example.com --password '<at least 8 chars>'
+```
+
+`seed_data` creates one account through the same services as the API, the
+network it administers (BSSID `DA:7A:5E:ED:00:01`, `Seeded-Home-WiFi`) and an
+iOS, Android, Windows and macOS device with no push token. The default email is
+`admin@example.com` (email validation refuses `.local`). The password is random
+(`secrets`) unless `--password` gives one that meets the server's rules; a
+generated one is printed once to stdout and never logged. An email that already
+has an account is refused and nothing changes. There is no global admin role:
+the admin of a network is the account that owns it.
 
 ---
 

@@ -16,7 +16,7 @@ from src.models.network_invite import NetworkInvite
 from src.models.user import User
 from src.services.auth_service import TermsNotAcceptedError
 from src.services.device_service import DeviceService
-from src.utils.constants import TERMS_VERSION, ErrorCode
+from src.utils.constants import ALERT_LOG_RETENTION_DAYS, TERMS_VERSION, ErrorCode
 from tests.conftest import (
     VALID_MAC,
     create_invite,
@@ -58,6 +58,13 @@ def test_terms_version_matches_the_published_legal_documents() -> None:
     published = json.loads(LEGAL_DOCUMENTS.read_text(encoding="utf-8"))["version"]
 
     assert TERMS_VERSION == published
+
+
+def test_privacy_policy_states_the_alert_history_retention() -> None:
+    """The policy must say how long alert history is kept, as the prune enforces it."""
+    policy = json.dumps(json.loads(LEGAL_DOCUMENTS.read_text(encoding="utf-8"))["documents"])
+
+    assert f"Alert history: {ALERT_LOG_RETENTION_DAYS} days" in policy
 
 
 class TestRegistrationTerms:

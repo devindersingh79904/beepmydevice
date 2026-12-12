@@ -2,10 +2,19 @@
  * Join a network with an admin's invite code. Used signed out (a guest phone)
  * and signed in (a member's phone); a BSSID alone admits nobody. Redeeming
  * moves phones out of the network they are in, so it is confirmed first (D12).
+ *
+ * A guest's first join is also where it accepts the terms, which is what lets
+ * the app ask for notifications and fetch a push token at all. The join does
+ * not wait for that token: it is sent with whatever token exists (often none),
+ * and `useDeviceRegistration` registers the phone again, under the device ID
+ * the join stored, as soon as the token arrives -- the same path as a rotated
+ * token. Waiting instead would hang the join on a notification prompt the
+ * guest may put off.
  */
 
 import React, {useState} from 'react';
 import {useNavigation} from '@react-navigation/native';
+import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import {StyleSheet, Text, View} from 'react-native';
 
 import {
@@ -16,10 +25,13 @@ import {
   LocationDisclosure,
   Screen,
   ScreenHeader,
+  TermsConsent,
   TextField,
   FormScrollView,
 } from '@components/index';
+import type {LegalDocumentId} from '@/constants/legal';
 import {INVITE_STRINGS as T} from '@/constants/strings';
+import type {AuthStackParamList} from '@/navigation/AuthNavigator';
 import {useAuth} from '@hooks/useAuth';
 import {useConsent} from '@hooks/useConsent';
 import {useErrors} from '@hooks/useErrors';
@@ -70,10 +82,19 @@ function ConfirmJoin({
   );
 }
 
+/** The terms checkbox a guest ticks here, its one place to accept them (D11). */
+interface GuestTerms {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  onOpen: (document: LegalDocumentId) => void;
+}
+
 interface JoinFormProps {
   showNoWifi: boolean;
   isJoining: boolean;
   codeError: string | undefined;
+  /** Set for a guest that has not accepted the current terms yet. */
+  terms: GuestTerms | null;
   onChange: () => void;
   onJoin: (code: string) => void;
 }
@@ -82,6 +103,7 @@ function JoinForm({
   showNoWifi,
   isJoining,
   codeError,
+  terms,
   onChange,
   onJoin,
 }: JoinFormProps): React.JSX.Element {
@@ -109,37 +131,75 @@ function JoinForm({
           error={codeError}
         />
       </View>
+      {terms !== null ? (
+        <View style={styles.field}>
+          <TermsConsent
+            checked={terms.checked}
+            onChange={terms.onChange}
+            onOpenTerms={() => terms.onOpen('terms')}
+            onOpenPrivacy={() => terms.onOpen('privacy')}
+          />
+        </View>
+      ) : null}
       <Button
         label={T.JOIN_BUTTON}
         onPress={() => onJoin(code)}
+        disabled={terms !== null && !terms.checked}
         isLoading={isJoining}
       />
     </>
   );
 }
 
+/**
+ * The checkbox for a guest that has not accepted the current terms (`terms` is
+ * null otherwise: an account accepted them on Sign up), and the step that
+ * records a guest's acceptance before its code is sent. Accepted here, once.
+ */
+function useGuestTerms(
+  isAuthenticated: boolean,
+  onOpen: (document: LegalDocumentId) => void,
+): {terms: GuestTerms | null; acceptBeforeJoin: () => Promise<void>} {
+  const [hasAgreed, setAgreed] = useState(false);
+  const {hasAcceptedTerms, acceptTerms} = useConsent();
+  const isOwed = !isAuthenticated && !hasAcceptedTerms;
+  return {
+    terms: isOwed ? {checked: hasAgreed, onChange: setAgreed, onOpen} : null,
+    acceptBeforeJoin: () => (isOwed ? acceptTerms() : Promise.resolve()),
+  };
+}
+
+/** Joining reads the WiFi, so the disclosure comes first (PLAY-006). */
+function JoinDisclosure({onBack}: {onBack: () => void}): React.JSX.Element {
+  const {acceptLocationDisclosure} = useConsent();
+  return (
+    <Screen>
+      <ScreenHeader title={T.JOIN_TITLE} onBack={onBack} />
+      <LocationDisclosure
+        onContinue={() => {
+          acceptLocationDisclosure().catch(() => undefined);
+        }}
+        onNotNow={onBack}
+      />
+    </Screen>
+  );
+}
+
 export function JoinNetworkScreen(): React.JSX.Element {
-  const navigation = useNavigation();
+  const navigation =
+    useNavigation<NativeStackNavigationProp<AuthStackParamList>>();
   const {isAuthenticated} = useAuth();
   const {errors, clearErrors} = useErrors();
   const {checkCode, join, isJoining, codeError, clearCodeError, outcome} =
     useJoinNetwork();
   const [pendingCode, setPendingCode] = useState<string | null>(null);
-  const {locationDisclosure, acceptLocationDisclosure} = useConsent();
+  const {locationDisclosure} = useConsent();
+  const guest = useGuestTerms(isAuthenticated, document =>
+    navigation.navigate('Legal', {document}),
+  );
 
-  // Joining reads the WiFi, so the disclosure comes first (PLAY-006).
   if (locationDisclosure !== 'accepted') {
-    return (
-      <Screen>
-        <ScreenHeader title={T.JOIN_TITLE} onBack={navigation.goBack} />
-        <LocationDisclosure
-          onContinue={() => {
-            acceptLocationDisclosure().catch(() => undefined);
-          }}
-          onNotNow={navigation.goBack}
-        />
-      </Screen>
-    );
+    return <JoinDisclosure onBack={navigation.goBack} />;
   }
 
   return (
@@ -155,6 +215,7 @@ export function JoinNetworkScreen(): React.JSX.Element {
               showNoWifi={outcome?.kind === 'no-wifi'}
               isJoining={isJoining}
               codeError={codeError}
+              terms={guest.terms}
               onChange={clearCodeError}
               onJoin={code => {
                 if (checkCode(code)) {
@@ -170,7 +231,11 @@ export function JoinNetworkScreen(): React.JSX.Element {
           isGuest={!isAuthenticated}
           onConfirm={() => {
             setPendingCode(null);
-            join(pendingCode).catch(() => undefined);
+            // A guest's acceptance is recorded before anything is sent.
+            guest
+              .acceptBeforeJoin()
+              .then(() => join(pendingCode))
+              .catch(() => undefined);
           }}
           onCancel={() => setPendingCode(null)}
         />

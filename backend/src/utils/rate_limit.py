@@ -62,10 +62,37 @@ class RateLimiter:
     def _prune(self) -> None:
         """Drop every counter whose events have all expired, bounding memory."""
         now = self._clock()
-        for counter in [name for name, events in self._expiries.items() if events[-1] <= now]:
+        # A counter emptied by _live has no last event and is just as dead.
+        for counter in [
+            name for name, events in self._expiries.items() if not events or events[-1] <= now
+        ]:
             del self._expiries[counter]
 
     @staticmethod
     def _counter(rule: RateLimit, key: str) -> str:
         """The counter of one key under one limit."""
         return f"{rule.name}:{key}"
+
+
+class IntervalGate:
+    """Lets one recurring job through at most once per interval (in process memory).
+
+    The first call is always let through, so a job gated this way still runs
+    soon after the process starts.
+    """
+
+    def __init__(
+        self, interval_seconds: float, clock: Callable[[], float] = time.monotonic
+    ) -> None:
+        """Gate at ``interval_seconds``; ``clock`` is injectable so tests can move time."""
+        self._interval = interval_seconds
+        self._clock = clock
+        self._last: float | None = None
+
+    def due(self) -> bool:
+        """True, and the interval restarts, when the job may run now; else False."""
+        now = self._clock()
+        if self._last is not None and now - self._last < self._interval:
+            return False
+        self._last = now
+        return True

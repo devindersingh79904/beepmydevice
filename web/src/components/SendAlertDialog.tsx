@@ -1,6 +1,8 @@
 /**
  * The send-alert modal. Sound and Vibration save the recipient's preferences
  * rather than riding with the alert; the custom message has no endpoint yet.
+ * A selection over `MAX_ALERT_TARGETS` cannot be sent and says why; an empty
+ * selection (the whole network) has no limit.
  */
 
 import {useMemo, useState} from 'react';
@@ -15,12 +17,13 @@ import {
   StatusTag,
   Toggle,
 } from '@/components/primitives';
+import {ALERT_STRINGS} from '@/constants/strings';
 import {useApiErrors} from '@/hooks/useApiErrors';
 import * as alertService from '@/services/alert.service';
 import {isAlertable} from '@/services/device.service';
 import * as authService from '@/services/auth.service';
 import type {Device, NotificationPreferences, SendAlertResult} from '@/types/models';
-import {NOT_YET_AVAILABLE, SHORT_ID_LENGTH} from '@/utils/constants';
+import {MAX_ALERT_TARGETS, NOT_YET_AVAILABLE, SHORT_ID_LENGTH} from '@/utils/constants';
 import {deviceLabel, deviceTypeLabel} from '@/utils/format';
 
 interface SendAlertDialogProps {
@@ -45,6 +48,7 @@ export function SendAlertDialog({
   const errors = useApiErrors();
 
   const allSelected = reachable.length > 0 && selected.size === reachable.length;
+  const isOverLimit = alertService.exceedsTargetLimit([...selected]);
 
   const toggle = (deviceId: string): void => {
     setSelected(current => {
@@ -145,7 +149,7 @@ export function SendAlertDialog({
           <Button
             variant="primary"
             onClick={() => void send()}
-            disabled={sending || reachable.length === 0}
+            disabled={sending || reachable.length === 0 || isOverLimit}
           >
             {sending
               ? 'Sending…'
@@ -157,6 +161,11 @@ export function SendAlertDialog({
       }
     >
       <ErrorBanner errors={errors.banner} onDismiss={errors.clear} />
+      {isOverLimit && (
+        <p className="field-error" role="alert">
+          {ALERT_STRINGS.tooManyTargets(MAX_ALERT_TARGETS)}
+        </p>
+      )}
 
       {reachable.length === 0 ? (
         <p>

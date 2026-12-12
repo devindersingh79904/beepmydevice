@@ -1,7 +1,9 @@
 /** Render checks for screens with no behaviour of their own; see screens.test.tsx. */
 
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import React from 'react';
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -14,6 +16,7 @@ import {
   type LegalDocumentId,
 } from '../src/constants/legal';
 import {AuthProvider} from '../src/context/AuthContext';
+import {ConsentProvider} from '../src/context/ConsentContext';
 import {DeviceProvider} from '../src/context/DeviceContext';
 import {ErrorProvider} from '../src/context/ErrorContext';
 import {RegistrationContext} from '../src/context/RegistrationContext';
@@ -25,6 +28,7 @@ import {SettingsScreen} from '../src/screens/AppStack/SettingsScreen';
 import {RegisterScreen} from '../src/screens/AuthStack/RegisterScreen';
 import {SplashScreen} from '../src/screens/AuthStack/SplashScreen';
 import type {Device} from '../src/types/device';
+import {STORAGE_KEYS} from '../src/utils/constants';
 
 jest.mock('../src/services/auth');
 jest.mock('../src/services/device');
@@ -86,13 +90,15 @@ const registration = {
 function Providers({children}: {children: React.ReactNode}): React.JSX.Element {
   return (
     <ErrorProvider>
-      <AuthProvider>
-        <DeviceProvider>
-          <RegistrationContext.Provider value={registration}>
-            {children}
-          </RegistrationContext.Provider>
-        </DeviceProvider>
-      </AuthProvider>
+      <ConsentProvider>
+        <AuthProvider>
+          <DeviceProvider>
+            <RegistrationContext.Provider value={registration}>
+              {children}
+            </RegistrationContext.Provider>
+          </DeviceProvider>
+        </AuthProvider>
+      </ConsentProvider>
     </ErrorProvider>
   );
 }
@@ -191,6 +197,53 @@ describe('RegisterScreen', () => {
     );
     expect(submit).not.toBeDisabled();
   });
+
+  it('does not ask a guest that accepted on Join network to tick the box again', async () => {
+    await AsyncStorage.setItem(
+      STORAGE_KEYS.TERMS_ACCEPTED_VERSION,
+      JSON.stringify(TERMS_VERSION),
+    );
+    authService.getStoredToken.mockResolvedValue(null);
+    authService.getStoredUser.mockResolvedValue(null);
+    authService.register.mockResolvedValue({
+      user_id: 'user-1',
+      token: 'jwt',
+      token_type: 'bearer',
+      expires_at: '',
+      refresh_token: 'refresh',
+      refresh_expires_at: '',
+      terms_version: TERMS_VERSION,
+    });
+    render(
+      <Providers>
+        <RegisterScreen />
+      </Providers>,
+    );
+
+    expect(await screen.findByTestId('terms-already-accepted')).toBeTruthy();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    fireEvent.changeText(screen.getByTestId('register-email'), 'a@b.com');
+    fireEvent.changeText(
+      screen.getByTestId('register-password'),
+      'sup3rsecret',
+    );
+    fireEvent.changeText(
+      screen.getByTestId('register-confirmation'),
+      'sup3rsecret',
+    );
+    const submit = screen.getByRole('button', {name: 'Create account'});
+    expect(submit).not.toBeDisabled();
+
+    await act(async () => {
+      fireEvent.press(submit);
+    });
+
+    // The account still records the version this install accepted.
+    expect(authService.register).toHaveBeenCalledWith(
+      expect.objectContaining({terms_version: TERMS_VERSION}),
+    );
+    await AsyncStorage.clear();
+  });
 });
 
 describe('LegalDocumentScreen', () => {
@@ -222,7 +275,9 @@ describe('LegalDocumentScreen', () => {
     expect(screen.getAllByText(/SSID/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/ANDROID_ID/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/IP addresses/).length).toBeGreaterThan(0);
-    expect(screen.queryByText(/90 days/)).toBeNull();
+    // The retention the server enforces (ALERT_LOG_RETENTION_DAYS); the
+    // backend's test_terms.py fails if the two drift.
+    expect(screen.getByText(/Alert history: 90 days/)).toBeTruthy();
   });
 
   it('shows the version and date it was last updated', () => {

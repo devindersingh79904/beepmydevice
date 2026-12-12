@@ -1,5 +1,6 @@
 /** Alerts. A browser can send because the server authorizes on the sender belonging to the network (D12). */
 
+import {ALERT_STRINGS} from '@/constants/strings';
 import type {AlertLog, Device, SendAlertResult} from '@/types/models';
 import type {Paged} from '@/types/api';
 import {
@@ -7,15 +8,27 @@ import {
   API_ROUTES,
   DEFAULT_PAGE_SIZE,
   FIRST_PAGE,
+  MAX_ALERT_TARGETS,
   SHORT_ID_LENGTH,
 } from '@/utils/constants';
 import {getPaged, post} from '@/utils/api-client';
 
+/** True when one alert would name more devices than the server accepts. */
+export function exceedsTargetLimit(deviceIds: readonly string[]): boolean {
+  return deviceIds.length > MAX_ALERT_TARGETS;
+}
+
 /**
  * Send an alert. An empty `deviceIds` targets every device on the network.
  * Sound and vibration are the recipient's preferences, not sent per alert.
+ *
+ * @throws RangeError, before any request, when `deviceIds` names more than
+ *   `MAX_ALERT_TARGETS` devices: the server would refuse it with a 422.
  */
 export async function sendAlert(deviceIds: string[] = []): Promise<SendAlertResult> {
+  if (exceedsTargetLimit(deviceIds)) {
+    throw new RangeError(ALERT_STRINGS.tooManyTargets(MAX_ALERT_TARGETS));
+  }
   return post<SendAlertResult>(API_ROUTES.ALERT_SEND, {device_ids: deviceIds});
 }
 

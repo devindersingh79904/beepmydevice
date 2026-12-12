@@ -69,6 +69,10 @@ class TestProductionBootChecks:
     def test_refuses_without_smtp(self) -> None:
         assert "SMTP is not configured" in _refusal(SMTP_HOST="")
 
+    def test_refuses_smtp_without_tls(self) -> None:
+        """R-004: a reset link sent in clear text is a working credential on the wire."""
+        assert "SMTP_USE_TLS is false" in _refusal(SMTP_USE_TLS=False)
+
     def test_refuses_a_short_secret_key_without_echoing_it(self) -> None:
         short = "s3cr3t-but-too-short"
 

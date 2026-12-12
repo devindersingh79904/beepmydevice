@@ -13,21 +13,7 @@ from src.utils.constants import (
     DeviceStatus,
     DeviceType,
 )
-from src.utils.validators import (
-    MAC_ADDRESS_PATTERN,
-    blank_to_none,
-    is_placeholder_mac,
-    validate_push_token,
-)
-
-
-def _validate_mac(value: str) -> str:
-    """Reject a malformed or placeholder MAC; it is the trust boundary."""
-    if not MAC_ADDRESS_PATTERN.match(value):
-        raise ValueError("must be a MAC address, e.g. 00:1A:2B:3C:4D:5E")
-    if is_placeholder_mac(value):
-        raise ValueError("is a placeholder, not a real BSSID; location access is needed")
-    return value
+from src.utils.validators import blank_to_none, validate_bssid, validate_push_token
 
 
 class DeviceRegisterRequest(BaseModel):
@@ -52,7 +38,7 @@ class DeviceRegisterRequest(BaseModel):
     # ignored when signed in. Optional here so missing and stale both answer VAL_005.
     terms_version: str | None = None
 
-    _check_mac = field_validator("wifi_mac")(_validate_mac)
+    _check_mac = field_validator("wifi_mac")(validate_bssid)
     _blank_install_id = field_validator("install_id")(blank_to_none)
     _check_push_token = field_validator("push_token")(validate_push_token)
 
@@ -63,7 +49,7 @@ class HeartbeatRequest(BaseModel):
     battery_level: int | None = Field(default=None, ge=MIN_BATTERY_LEVEL, le=MAX_BATTERY_LEVEL)
     wifi_mac: str
 
-    _check_mac = field_validator("wifi_mac")(_validate_mac)
+    _check_mac = field_validator("wifi_mac")(validate_bssid)
 
 
 class DeviceResponse(BaseModel):

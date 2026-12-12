@@ -5,6 +5,8 @@ has no timeout. That a frame did *not* arrive is shown by the next one being
 something else.
 """
 
+import asyncio
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -17,7 +19,14 @@ from starlette.websockets import WebSocketDisconnect
 
 from src.models.device import Device
 from src.routes.websocket import push_offline_transitions
-from src.services.websocket_manager import WS_POLICY_VIOLATION
+from src.services import websocket_manager
+from src.services.session_service import Principal
+from src.services.websocket_manager import (
+    WS_POLICY_VIOLATION,
+    WS_TRY_AGAIN_LATER,
+    WebSocketManager,
+    device_frame,
+)
 from src.utils.constants import OFFLINE_THRESHOLD_SECONDS, DeviceStatus, WsEvent
 from tests.conftest import (
     VALID_MAC,
@@ -236,3 +245,50 @@ class TestListChanges:
 
         listed = client.get("/devices/list", headers=auth_headers).json()["data"]["content"]
         assert [d["status"] for d in listed] == [DeviceStatus.ONLINE.value]
+
+
+class _FakeSocket:
+    """Stands in for a dashboard socket whose sends take ``delay`` seconds."""
+
+    def __init__(self) -> None:
+        self.delay = 0.0
+        self.frames: list[dict[str, object]] = []
+        self.closed_with: int | None = None
+
+    async def send_json(self, frame: dict[str, object]) -> None:
+        await asyncio.sleep(self.delay)
+        self.frames.append(frame)
+
+    async def close(self, code: int) -> None:
+        self.closed_with = code
+
+
+class TestSlowClient:
+    """Reviewer M9: one slow dashboard must not stall the request that announces a change."""
+
+    SLOW_SECONDS = 5.0
+
+    def test_a_slow_socket_is_dropped_and_the_others_still_hear(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(websocket_manager, "WS_SEND_TIMEOUT_SECONDS", 0.05)
+        user = uuid.uuid4()
+        manager = WebSocketManager()
+        slow, fast = _FakeSocket(), _FakeSocket()
+
+        async def scenario() -> tuple[int, float]:
+            # Slow first: a sequential send would wait it out before the fast one.
+            for name, socket in (("slow", slow), ("fast", fast)):
+                await manager.register(name, socket, Principal(user, uuid.uuid4()))  # type: ignore[arg-type]
+            slow.delay = self.SLOW_SECONDS
+            started = time.monotonic()
+            delivered = await manager.send(device_frame(WsEvent.DEVICE_REMOVED), {user})
+            return delivered, time.monotonic() - started
+
+        delivered, elapsed = asyncio.run(scenario())
+
+        assert delivered == 1
+        assert elapsed < self.SLOW_SECONDS / 2
+        assert [frame["type"] for frame in fast.frames][-1] == WsEvent.DEVICE_REMOVED.value
+        assert slow.closed_with == WS_TRY_AGAIN_LATER
+        assert len(manager.session_ids()) == 1

@@ -108,7 +108,7 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def production_must_be_complete(self) -> "Settings":
-        """Refuse to boot production unable to push, to send mail, or to keep tokens safe.
+        """Refuse to boot production unable to push, to send mail securely, or to keep tokens safe.
 
         The message names every missing piece, never a secret value.
         """
@@ -127,6 +127,8 @@ class Settings(BaseSettings):
                 "Firebase is not configured (FIREBASE_PROJECT_ID, FIREBASE_PRIVATE_KEY)",
             ),
             (not self.smtp_enabled, "SMTP is not configured (SMTP_HOST, SMTP_FROM_ADDRESS)"),
+            # A reset link is a working credential; it must not cross the wire in clear.
+            (not self.SMTP_USE_TLS, "SMTP_USE_TLS is false; reset links would travel unencrypted"),
             (
                 len(self.SECRET_KEY.encode("utf-8")) < MIN_SECRET_KEY_BYTES,
                 f"SECRET_KEY is shorter than {MIN_SECRET_KEY_BYTES} bytes",

@@ -15,21 +15,28 @@ token at a time, each for WS_AUTH_TIMEOUT_SECONDS.
 
 import asyncio
 import uuid
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 from sqlalchemy.orm import Session
 
 from src.database import SessionScope, get_session_scope, session_scope
 from src.models.device import Device
+from src.services.alert_service import AlertService
 from src.services.auth_service import AuthService
 from src.services.device_service import DeviceService, effective_status
 from src.services.network_service import network_audience
 from src.services.session_service import Principal, SessionService
 from src.services.websocket_manager import WS_POLICY_VIOLATION, WebSocketManager, device_frame
 from src.utils.concurrency import run_blocking
-from src.utils.constants import PERIODIC_TASK_INTERVAL_SECONDS, WS_AUTH_TIMEOUT_SECONDS, WsEvent
+from src.utils.constants import (
+    ALERT_LOG_PRUNE_INTERVAL_SECONDS,
+    PERIODIC_TASK_INTERVAL_SECONDS,
+    WS_AUTH_TIMEOUT_SECONDS,
+    WsEvent,
+)
 from src.utils.logger import get_logger, log_exception
+from src.utils.rate_limit import IntervalGate
 
 logger = get_logger("websocket_routes")
 
@@ -37,6 +44,9 @@ router = APIRouter(tags=["WebSocket"])
 
 # One registry per process, shared by every connection.
 manager = WebSocketManager()
+
+# The alert-history prune runs on the periodic loop, but at most this often.
+alert_prune_gate = IntervalGate(ALERT_LOG_PRUNE_INTERVAL_SECONDS)
 
 
 def _principal_for(scope: SessionScope, auth_token: str) -> Principal | None:
@@ -181,12 +191,43 @@ async def close_ended_sessions(scope: SessionScope) -> int:
     return await manager.close_sessions(held - await run_blocking(still_open))
 
 
+async def prune_alert_history(scope: SessionScope, gate: IntervalGate | None = None) -> int:
+    """Delete alert history past ALERT_LOG_RETENTION_DAYS (R-011), at most once
+    per ALERT_LOG_PRUNE_INTERVAL_SECONDS; a call before then touches nothing.
+
+    Args:
+        scope: Opens the database session.
+        gate: The interval gate; the process-wide ``alert_prune_gate`` by default.
+
+    Returns:
+        How many rows were deleted; 0 when the gate held it back.
+    """
+    if not (gate if gate is not None else alert_prune_gate).due():
+        return 0
+
+    def prune() -> int:
+        with scope() as db:
+            return AlertService(db).prune_expired_logs()
+
+    return await run_blocking(prune)
+
+
+# Each run every PERIODIC_TASK_INTERVAL_SECONDS by run_periodic_tasks.
+PERIODIC_TASKS: tuple[Callable[[SessionScope], Awaitable[int]], ...] = (
+    push_offline_transitions,
+    close_ended_sessions,
+    prune_alert_history,
+)
+
+
 async def run_periodic_tasks() -> None:
     """Every PERIODIC_TASK_INTERVAL_SECONDS, until cancelled: push the devices
-    that went quiet, and close sockets whose session ended (SEC-015)."""
+    that went quiet, close sockets whose session ended (SEC-015), and prune
+    expired alert history (R-011, itself at most once per
+    ALERT_LOG_PRUNE_INTERVAL_SECONDS)."""
     while True:
         await asyncio.sleep(PERIODIC_TASK_INTERVAL_SECONDS)
-        for task in (push_offline_transitions, close_ended_sessions):
+        for task in PERIODIC_TASKS:
             try:
                 await task(session_scope)
             except Exception:  # pylint: disable=broad-exception-caught

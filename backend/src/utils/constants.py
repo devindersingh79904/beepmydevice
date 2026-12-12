@@ -55,7 +55,7 @@ TOKEN_HASH_LENGTH: Final[int] = 64
 # web/legal/documents.json, the single source of the legal text;
 # tests/test_terms.py fails if the two drift.
 # ---------------------------------------------------------------------------
-TERMS_VERSION: Final[str] = "2026-12-05"
+TERMS_VERSION: Final[str] = "2026-12-13"
 TERMS_VERSION_MAX_LENGTH: Final[int] = 32
 MSG_TERMS_ACCEPTED: Final[str] = "Terms accepted"
 MSG_LOGGED_OUT: Final[str] = "Logged out"
@@ -66,6 +66,8 @@ MSG_LOGGED_OUT: Final[str] = "Logged out"
 GUEST_TOKEN_EXPIRE_DAYS: Final[int] = 30
 PASSWORD_RESET_EXPIRE_MINUTES: Final[int] = 60
 PASSWORD_RESET_TOKEN_BYTES: Final[int] = 32
+# The 43-character secret with room to spare; anything longer is not a token.
+PASSWORD_RESET_TOKEN_MAX_LENGTH: Final[int] = 128
 GUEST_DEVICE_NAME_FALLBACK: Final[str] = "Unknown device"
 
 # ---------------------------------------------------------------------------
@@ -162,6 +164,8 @@ RESET_PASSWORD_IP_LIMIT: Final[RateLimit] = RateLimit("reset-ip", 10, 15 * SECON
 INVITE_REDEEM_IP_LIMIT: Final[RateLimit] = RateLimit("invite-ip", 10, 15 * SECONDS_PER_MINUTE)
 DEVICE_REGISTER_IP_LIMIT: Final[RateLimit] = RateLimit("device-ip", 60, SECONDS_PER_HOUR)
 GUEST_REGISTER_IP_LIMIT: Final[RateLimit] = RateLimit("guest-ip", 10, SECONDS_PER_HOUR)
+# Per address: a scan runs when the user opens or refreshes the discovery list.
+SCAN_IP_LIMIT: Final[RateLimit] = RateLimit("scan-ip", 30, 15 * SECONDS_PER_MINUTE)
 # Per device, after authentication: a phone sends two a minute.
 HEARTBEAT_DEVICE_LIMIT: Final[RateLimit] = RateLimit("heartbeat", 10, SECONDS_PER_MINUTE)
 # Past this many tracked keys, a request first drops the keys whose window ended.
@@ -175,6 +179,13 @@ PUSH_MAX_RETRIES: Final[int] = 3
 PUSH_RETRY_BACKOFF_SECONDS: Final[int] = 2
 PUSH_TIMEOUT_SECONDS: Final[int] = 10
 PUSH_MAX_CONCURRENT_SENDS: Final[int] = 10
+# Longest one target can take (R-016): every attempt times out, plus the
+# backoff between attempts (2 s, then 4 s): 3 x 10 + 6 = 36 s. A send is
+# ceil(targets / PUSH_MAX_CONCURRENT_SENDS) such waves at worst. The request
+# holds no database transaction meanwhile (routes/alerts.py commits first).
+PUSH_TARGET_WORST_CASE_SECONDS: Final[int] = PUSH_MAX_RETRIES * PUSH_TIMEOUT_SECONDS + sum(
+    PUSH_RETRY_BACKOFF_SECONDS * attempt for attempt in range(1, PUSH_MAX_RETRIES)
+)
 # The width of devices.push_token.
 PUSH_TOKEN_MAX_LENGTH: Final[int] = 500
 # How long FCM/APNs keep trying to deliver an alert to a phone that is off or
@@ -183,6 +194,9 @@ PUSH_TOKEN_MAX_LENGTH: Final[int] = 500
 # minutes, short enough that a stale alert does not ring once nobody is looking.
 ALERT_PUSH_TTL_SECONDS: Final[int] = 300
 ALERT_NOTIFICATION_TITLE: Final[str] = "BeepMyDevice"
+# Most devices one POST /alerts/send may name: one full page of the device list.
+# An empty list (the whole network) is how a client reaches more.
+MAX_ALERT_TARGETS: Final[int] = MAX_PAGE_SIZE
 ALERT_NOTIFICATION_BODY: Final[str] = "Someone is looking for this device!"
 
 # The Android push is data-only: the app posts the ringing notification itself in
@@ -191,6 +205,14 @@ ALERT_NOTIFICATION_BODY: Final[str] = "Someone is looking for this device!"
 # are a wire contract with frontend/src/services/alarm.ts: append, never rename.
 ALERT_DATA_TYPE: Final[str] = "alert"
 
+# alert_logs rows older than this are deleted by the periodic pass (R-011).
+# The privacy policy states this number ("Alert history: 90 days",
+# web/legal/documents.json): change both together, and bump TERMS_VERSION.
+ALERT_LOG_RETENTION_DAYS: Final[int] = 90
+# At most this often: the pass rides the PERIODIC_TASK_INTERVAL_SECONDS loop,
+# and a 90-day window gains nothing from a DELETE every 30 seconds.
+ALERT_LOG_PRUNE_INTERVAL_SECONDS: Final[int] = SECONDS_PER_HOUR
+
 # ---------------------------------------------------------------------------
 # WebSocket
 # ---------------------------------------------------------------------------
@@ -198,6 +220,10 @@ ALERT_DATA_TYPE: Final[str] = "alert"
 WS_AUTH_TIMEOUT_SECONDS: Final[int] = 5
 # Sockets accepted but not yet authenticated, process-wide; past it a handshake is refused.
 WS_MAX_PENDING_CONNECTIONS: Final[int] = 100
+# Bound on one frame to one socket. Sends to a network's dashboards run together
+# inside the request that announced the change (a heartbeat, a registration),
+# so a client that has not read for this long is closed, not waited for (M9).
+WS_SEND_TIMEOUT_SECONDS: Final[int] = 2
 # How often the periodic pass looks for devices whose heartbeat went quiet
 # (BE-012) and for sockets whose session has ended (SEC-015).
 PERIODIC_TASK_INTERVAL_SECONDS: Final[int] = HEARTBEAT_INTERVAL_SECONDS
@@ -221,6 +247,9 @@ NO_CORRELATION_ID: Final[str] = "no-correlation-id"
 # at this size and keeps this many old files, so it cannot fill a disk (DEP-008).
 LOG_FILE_MAX_BYTES: Final[int] = 10 * 1024 * 1024
 LOG_FILE_BACKUP_COUNT: Final[int] = 5
+# After a rotation fails (another process holds the file, R-013), how long the
+# file keeps growing before the next try.
+LOG_ROLLOVER_RETRY_SECONDS: Final[int] = 60
 
 # ---------------------------------------------------------------------------
 # Production boot checks (src.config): what ENVIRONMENT=production refuses.

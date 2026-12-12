@@ -372,6 +372,21 @@ class DeviceService:
             raise PermissionError(MSG_NOT_NETWORK_MEMBER)
         return device
 
+    def get_administered_device(self, user_id: uuid.UUID, device_id: uuid.UUID) -> Device:
+        """Fetch one device for the admin of its network; guests have no owner to ask.
+
+        Loads the network here, under ``run_blocking``, not lazily on the event loop (R-010).
+
+        Raises:
+            LookupError: If no device has that ID.
+            PermissionError: If the user does not administer its network.
+        """
+        device = self.get_device(device_id)
+        if device.wifi_network.user_id != user_id:
+            logger.warning(f"User {user_id} touched device {device_id} on another network")
+            raise PermissionError("Only the network admin may manage this device")
+        return device
+
     def get_dashboard_wifi_id(self, user_id: uuid.UUID) -> uuid.UUID:
         """Return the network whose devices this user sees (D12).
 

@@ -78,13 +78,32 @@ const websocketService = require('../src/services/websocket') as jest.Mocked<
 jest.mock('../src/hooks/useAuth');
 const useAuthMock = require('../src/hooks/useAuth') as {useAuth: jest.Mock};
 
-beforeEach(() => {
-  jest.clearAllMocks();
-  useConsentMock.useConsent.mockReturnValue({
+/** What useConsent returns, with every callback a resolving mock. */
+function consentState(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
     isReady: true,
     hasAcceptedTerms: true,
+    hasStaleTerms: false,
+    isTermsDeferred: false,
+    acceptTerms: jest.fn(async () => undefined),
+    deferTerms: jest.fn(),
     locationDisclosure: 'accepted',
-  });
+    ...overrides,
+  };
+}
+
+const STALE_ACCOUNT = {
+  user_id: 'u1',
+  email: 'dev@example.com',
+  created_at: '',
+  terms_version: '2000-01-01',
+};
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  useConsentMock.useConsent.mockReturnValue(consentState());
   authService.getStoredToken.mockResolvedValue(null);
   authService.getStoredUser.mockResolvedValue(null);
   deviceService.getWifiMacAddress.mockResolvedValue('00:1A:2B:3C:4D:5E');
@@ -479,6 +498,49 @@ describe('useDeviceRegistration', () => {
     });
     expect(result.current.needsInvite).toBe(false);
     expect(result.current.deviceId).toBe('guest-1');
+  });
+
+  it('sends the push token as soon as it arrives after a guest join that had none', async () => {
+    const AsyncStorage =
+      require('@react-native-async-storage/async-storage').default;
+    await AsyncStorage.clear();
+    // The real service stores the row it was given; the mock must too.
+    deviceService.registerDevice.mockImplementation(async () => {
+      await AsyncStorage.setItem(
+        STORAGE_KEYS.DEVICE_ID,
+        JSON.stringify('guest-1'),
+      );
+      return {
+        device_id: 'guest-1',
+        is_guest: true,
+        device_token: 'device-token',
+        network_name: 'Friends-WiFi',
+        status: 'ONLINE',
+      };
+    });
+    const {result, rerender} = renderHook(
+      ({token, ready}: {token: string | null; ready: boolean}) =>
+        useDeviceRegistration(token, ready, null, true, true),
+      {initialProps: {token: null as string | null, ready: false}},
+    );
+
+    // Consent was given a moment ago: no token yet, and the join goes anyway.
+    await act(async () => {
+      await result.current.joinWithCode('ABCDE-FGHJK');
+    });
+    expect(deviceService.registerDevice).toHaveBeenCalledTimes(1);
+    expect(deviceService.registerDevice).toHaveBeenLastCalledWith(
+      expect.objectContaining({invite_code: 'ABCDE-FGHJK', push_token: ''}),
+    );
+
+    rerender({token: 'push-token', ready: true});
+    await waitFor(() =>
+      expect(deviceService.registerDevice).toHaveBeenCalledTimes(2),
+    );
+    const [resent] = deviceService.registerDevice.mock.calls[1];
+    expect(resent.push_token).toBe('push-token');
+    expect(resent.invite_code).toBeUndefined();
+    await AsyncStorage.clear();
   });
 
   it('claims this WiFi as a network of its own on request', async () => {
@@ -883,12 +945,28 @@ describe('RootNavigator', () => {
     expect(screen.queryByText('AUTH STACK')).toBeNull();
   });
 
-  it('asks a new install to accept the terms before anything else', () => {
-    useConsentMock.useConsent.mockReturnValue({
-      isReady: true,
-      hasAcceptedTerms: false,
-      locationDisclosure: 'unanswered',
+  it('takes a new install straight to sign-in: terms are accepted on Sign up, once', () => {
+    useConsentMock.useConsent.mockReturnValue(
+      consentState({
+        hasAcceptedTerms: false,
+        locationDisclosure: 'unanswered',
+      }),
+    );
+    useAuthMock.useAuth.mockReturnValue({
+      isAuthenticated: false,
+      isLoading: false,
     });
+
+    render(<RootNavigator />);
+
+    expect(screen.getByText('AUTH STACK')).toBeTruthy();
+    expect(screen.queryByText('CONSENT TermsAccept')).toBeNull();
+  });
+
+  it('asks a signed-out guest that accepted an earlier version to accept again', () => {
+    useConsentMock.useConsent.mockReturnValue(
+      consentState({hasAcceptedTerms: false, hasStaleTerms: true}),
+    );
     useAuthMock.useAuth.mockReturnValue({
       isAuthenticated: false,
       isLoading: false,
@@ -900,30 +978,97 @@ describe('RootNavigator', () => {
     expect(screen.queryByText('AUTH STACK')).toBeNull();
   });
 
-  it('asks an account to accept again when the terms version changes', () => {
+  it('lets a stale guest sign in instead of accepting the update', () => {
+    useConsentMock.useConsent.mockReturnValue(
+      consentState({
+        hasAcceptedTerms: false,
+        hasStaleTerms: true,
+        isTermsDeferred: true,
+      }),
+    );
+    useAuthMock.useAuth.mockReturnValue({
+      isAuthenticated: false,
+      isLoading: false,
+    });
+
+    render(<RootNavigator />);
+
+    expect(screen.getByText('AUTH STACK')).toBeTruthy();
+    expect(screen.queryByText('CONSENT TermsAccept')).toBeNull();
+  });
+
+  it('asks an account to accept again when neither it nor this install holds the new version', () => {
+    useConsentMock.useConsent.mockReturnValue(
+      consentState({hasAcceptedTerms: false, hasStaleTerms: true}),
+    );
+    const acceptTerms = jest.fn(async () => undefined);
     useAuthMock.useAuth.mockReturnValue({
       isAuthenticated: true,
       isLoading: false,
-      user: {
-        user_id: 'u1',
-        email: 'dev@example.com',
-        created_at: '',
-        terms_version: '2000-01-01',
-      },
+      user: STALE_ACCOUNT,
+      acceptTerms,
     });
 
     render(<RootNavigator />);
 
     expect(screen.getByText('CONSENT TermsAccept')).toBeTruthy();
     expect(screen.queryByText('APP STACK')).toBeNull();
+    expect(acceptTerms).not.toHaveBeenCalled();
+  });
+
+  it('records the install acceptance on a stale account without showing the terms again', async () => {
+    const acceptTerms = jest.fn(async () => undefined);
+    useAuthMock.useAuth.mockReturnValue({
+      isAuthenticated: true,
+      isLoading: false,
+      user: STALE_ACCOUNT,
+      acceptTerms,
+    });
+
+    render(<RootNavigator />);
+
+    // The splash, not the terms, while the server is told.
+    expect(screen.getByText('BeepMyDevice')).toBeTruthy();
+    expect(screen.queryByText('CONSENT TermsAccept')).toBeNull();
+    await waitFor(() => expect(acceptTerms).toHaveBeenCalledTimes(1));
+  });
+
+  it('falls back to the terms screen, once, when the silent acceptance fails', async () => {
+    const acceptTerms = jest.fn(async () => {
+      throw new Error('offline');
+    });
+    useAuthMock.useAuth.mockReturnValue({
+      isAuthenticated: true,
+      isLoading: false,
+      user: STALE_ACCOUNT,
+      acceptTerms,
+    });
+
+    render(<RootNavigator />);
+
+    expect(await screen.findByText('CONSENT TermsAccept')).toBeTruthy();
+    expect(acceptTerms).toHaveBeenCalledTimes(1);
+  });
+
+  it('records an account acceptance on this install too', async () => {
+    const consent = consentState({hasAcceptedTerms: false});
+    useConsentMock.useConsent.mockReturnValue(consent);
+    useAuthMock.useAuth.mockReturnValue({
+      isAuthenticated: true,
+      isLoading: false,
+      user: {...STALE_ACCOUNT, terms_version: TERMS_VERSION},
+    });
+
+    render(<RootNavigator />);
+
+    expect(screen.getByText('APP STACK')).toBeTruthy();
+    await waitFor(() => expect(consent.acceptTerms).toHaveBeenCalledTimes(1));
   });
 
   it('shows the location disclosure to an account that has not answered it', () => {
-    useConsentMock.useConsent.mockReturnValue({
-      isReady: true,
-      hasAcceptedTerms: false,
-      locationDisclosure: 'unanswered',
-    });
+    useConsentMock.useConsent.mockReturnValue(
+      consentState({locationDisclosure: 'unanswered'}),
+    );
     useAuthMock.useAuth.mockReturnValue({
       isAuthenticated: true,
       isLoading: false,

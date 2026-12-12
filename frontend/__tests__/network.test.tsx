@@ -134,7 +134,10 @@ beforeEach(() => {
   consent = {
     isReady: true,
     hasAcceptedTerms: true,
+    hasStaleTerms: false,
     acceptTerms: jest.fn(),
+    isTermsDeferred: false,
+    deferTerms: jest.fn(),
     locationDisclosure: 'accepted',
     acceptLocationDisclosure: jest.fn(async () => 'granted' as const),
     declineLocationDisclosure: jest.fn(),
@@ -193,6 +196,42 @@ describe('JoinNetworkScreen', () => {
 
     expect(joinWithCode).not.toHaveBeenCalled();
     expect(screen.getByText(/Enter the 10-character code/)).toBeTruthy();
+  });
+
+  it('has a guest accept the terms here, once, before the code is sent', async () => {
+    consent.hasAcceptedTerms = false;
+    const order: string[] = [];
+    consent.acceptTerms = jest.fn(async () => {
+      order.push('accept');
+    });
+    const joinWithCode = jest.fn(async () => {
+      order.push('join');
+      return {kind: 'joined' as const, networkName: 'Home', isHome: true};
+    });
+    renderJoin(joinWithCode);
+
+    fireEvent.changeText(screen.getByTestId('invite-code'), 'ABCDE-FGHJK');
+    await act(async () => {
+      fireEvent.press(screen.getByText('Join network'));
+    });
+    // Not ticked: the button is inert and nothing is redeemed.
+    expect(screen.queryByText('Yes, join')).toBeNull();
+
+    fireEvent.press(screen.getByLabelText(/accept the Terms of Service/));
+    await act(async () => {
+      fireEvent.press(screen.getByText('Join network'));
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByText('Yes, join'));
+    });
+
+    expect(order).toEqual(['accept', 'join']);
+  });
+
+  it('shows no terms checkbox to a guest that has already accepted them', () => {
+    renderJoin(jest.fn());
+
+    expect(screen.queryByLabelText(/accept the Terms of Service/)).toBeNull();
   });
 
   it('shows where the phone now rings after joining', async () => {

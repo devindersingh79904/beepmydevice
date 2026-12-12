@@ -1,4 +1,10 @@
-/** Registration. Validates locally; shows every server field error at once. */
+/**
+ * Registration. Validates locally; shows every server field error at once.
+ *
+ * The terms are accepted here with a checkbox, unless this install already
+ * accepted the current version (a guest that joined first): then it says so
+ * instead of asking again, and the account records the same version (D11).
+ */
 
 import React, {useState} from 'react';
 import {useNavigation} from '@react-navigation/native';
@@ -17,6 +23,7 @@ import type {FieldHintTone} from '@components/TextField';
 import {TERMS_VERSION} from '@/constants/legal';
 import {REGISTER_STRINGS as T} from '@/constants/strings';
 import {useAuth} from '@hooks/useAuth';
+import {useConsent} from '@hooks/useConsent';
 import {useErrors} from '@hooks/useErrors';
 import type {AuthStackParamList} from '@/navigation/AuthNavigator';
 import {colors, spacing, typography} from '@styles/theme';
@@ -67,6 +74,7 @@ function StrengthMeter({score}: {score: number}): React.JSX.Element {
 export function RegisterScreen(): React.JSX.Element {
   const navigation = useNavigation<Navigation>();
   const {register} = useAuth();
+  const {hasAcceptedTerms} = useConsent();
   const {errors, fieldErrors, clearErrors} = useErrors();
 
   const [email, setEmail] = useState('');
@@ -79,8 +87,12 @@ export function RegisterScreen(): React.JSX.Element {
   const emailValid = EMAIL_PATTERN.test(email.trim());
   const score = scorePassword(password);
   const matches = password === confirmation;
+  const termsAgreed = hasAcceptedTerms || hasAgreed;
   const canSubmit =
-    emailValid && score >= PASSWORD_STRENGTH_LEVELS - 1 && matches && hasAgreed;
+    emailValid &&
+    score >= PASSWORD_STRENGTH_LEVELS - 1 &&
+    matches &&
+    termsAgreed;
 
   const emailHint =
     email.length === 0
@@ -170,6 +182,7 @@ export function RegisterScreen(): React.JSX.Element {
               navigation.navigate('Legal', {document: 'privacy'})
             }
             error={fieldErrors.terms_version}
+            alreadyAccepted={hasAcceptedTerms}
           />
         </View>
 

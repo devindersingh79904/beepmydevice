@@ -2,6 +2,7 @@
 
 import logging
 import sys
+import time
 from logging.handlers import RotatingFileHandler
 from contextvars import ContextVar
 from pathlib import Path
@@ -13,6 +14,7 @@ from src.utils.constants import (
     LOG_FILE_BACKUP_COUNT,
     LOG_FILE_MAX_BYTES,
     LOG_FORMAT,
+    LOG_ROLLOVER_RETRY_SECONDS,
     NO_CORRELATION_ID,
 )
 
@@ -68,20 +70,58 @@ def get_logger(service_name: str) -> logging.Logger:
     logger.addHandler(console_handler)
 
     if settings.LOG_FILE_PATH:
-        log_path = Path(settings.LOG_FILE_PATH)
-        log_path.parent.mkdir(parents=True, exist_ok=True)
-        file_handler = RotatingFileHandler(
-            log_path,
-            maxBytes=LOG_FILE_MAX_BYTES,
-            backupCount=LOG_FILE_BACKUP_COUNT,
-            encoding="utf-8",
-        )
+        file_handler = build_file_handler(Path(settings.LOG_FILE_PATH))
         file_handler.setFormatter(formatter)
         file_handler.addFilter(correlation_filter)
         logger.addHandler(file_handler)
 
     logger.propagate = False
     return logger
+
+
+class TolerantRotatingFileHandler(RotatingFileHandler):
+    """A rotating file that keeps logging when the rotation itself fails (R-013).
+
+    On Windows a file another process holds open cannot be renamed (WinError
+    32): pytest, a dev server and the seed script share one LOG_FILE_PATH. The
+    stock handler then prints a traceback for every record. This one writes one
+    line to stderr, carries on in the current file, and tries again only after
+    LOG_ROLLOVER_RETRY_SECONDS. Production logs to stdout and has no file.
+    """
+
+    def __init__(self, log_path: Path) -> None:
+        super().__init__(
+            log_path,
+            maxBytes=LOG_FILE_MAX_BYTES,
+            backupCount=LOG_FILE_BACKUP_COUNT,
+            encoding="utf-8",
+        )
+        self._retry_at = 0.0
+
+    def shouldRollover(self, record: logging.LogRecord) -> int:
+        """Not while a failed rotation is waiting out its retry interval."""
+        if time.monotonic() < self._retry_at:
+            return 0
+        return super().shouldRollover(record)
+
+    def doRollover(self) -> None:
+        """Rotate; if the rename is refused, reopen the current file and say so once."""
+        try:
+            super().doRollover()
+        except OSError as exc:
+            self._retry_at = time.monotonic() + LOG_ROLLOVER_RETRY_SECONDS
+            if self.stream is None:
+                self.stream = self._open()
+            sys.stderr.write(
+                f"Could not rotate {self.baseFilename} ({exc}); still writing to it, "
+                f"next try in {LOG_ROLLOVER_RETRY_SECONDS}s\n"
+            )
+
+
+def build_file_handler(log_path: Path) -> RotatingFileHandler:
+    """Return the rotating file handler for LOG_FILE_PATH, creating its folder."""
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    return TolerantRotatingFileHandler(log_path)
 
 
 def log_exception(logger: logging.Logger, message: str, **context: Any) -> None:

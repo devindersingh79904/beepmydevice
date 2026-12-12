@@ -4,7 +4,9 @@ import re
 
 from src.utils.constants import PLACEHOLDER_MACS, PLACEHOLDER_SSIDS
 
-MAC_ADDRESS_PATTERN = re.compile(r"^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
+# Always used with fullmatch: "$" also matches before a trailing newline, so
+# .match let "02:00:00:00:00:00\n" through as a network MAC (R-002).
+MAC_ADDRESS_PATTERN = re.compile(r"([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}")
 
 # A push token is opaque, but FCM tokens use only letters, digits, '_', ':' and
 # '-', and APNs tokens are hex. Nothing else is accepted: a '/', '.' or '%'
@@ -36,6 +38,20 @@ def validate_push_token(value: str | None) -> str | None:
 def is_placeholder_mac(mac_address: str) -> bool:
     """True for a BSSID the platform reports in place of the real one."""
     return normalize_mac_address(mac_address) in PLACEHOLDER_MACS
+
+
+def validate_bssid(value: str) -> str:
+    """Reject a malformed or placeholder BSSID; it is the trust boundary.
+
+    The whole value must be the MAC: surrounding whitespace or a newline is
+    rejected, not stripped, since a platform never reports one. Case and
+    separator are free; services normalise before storing or comparing.
+    """
+    if not MAC_ADDRESS_PATTERN.fullmatch(value):
+        raise ValueError("must be a MAC address, e.g. 00:1A:2B:3C:4D:5E")
+    if is_placeholder_mac(value):
+        raise ValueError("is a placeholder, not a real BSSID; location access is needed")
+    return value
 
 
 def normalize_ssid(ssid: str | None) -> str | None:

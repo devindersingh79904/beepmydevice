@@ -32,6 +32,7 @@ import {
 import {useConsent} from '../src/hooks/useConsent';
 import {useSetupNotices} from '../src/hooks/useSetupNotices';
 import {DeleteAccountScreen} from '../src/screens/AppStack/DeleteAccountScreen';
+import {RootNavigator} from '../src/navigation/RootNavigator';
 import {LocationDisclosureScreen} from '../src/screens/Consent/LocationDisclosureScreen';
 import {TermsAcceptScreen} from '../src/screens/Consent/TermsAcceptScreen';
 import {STORAGE_KEYS} from '../src/utils/constants';
@@ -41,8 +42,77 @@ jest.mock('../src/services/device');
 jest.mock('../src/services/notification');
 
 jest.mock('@react-navigation/native', () => ({
+  NavigationContainer: ({children}: {children: React.ReactNode}) => children,
   useNavigation: () => ({navigate: jest.fn(), goBack: jest.fn()}),
 }));
+
+// The root's stacks, stubbed: the real terms screen, a sign-in/sign-up stack
+// with one button each, and an app stack that can sign out.
+jest.mock('../src/navigation/ConsentNavigator', () => {
+  const ReactModule = require('react');
+  const {Text: RNText} = require('react-native');
+  const {TermsAcceptScreen: Terms} = require(
+    '../src/screens/Consent/TermsAcceptScreen',
+  );
+  return {
+    ConsentNavigator: ({step}: {step: string}) =>
+      step === 'TermsAccept'
+        ? ReactModule.createElement(Terms)
+        : ReactModule.createElement(RNText, null, `CONSENT ${step}`),
+  };
+});
+
+jest.mock('../src/navigation/AuthNavigator', () => {
+  const ReactModule = require('react');
+  const {Text: RNText} = require('react-native');
+  const {useAuth: useAuthHook} = require('../src/hooks/useAuth');
+  const {useConsent: useConsentHook} = require('../src/hooks/useConsent');
+  const credentials = {email: 'dev@example.com', password: 'sup3rsecret'};
+  return {
+    AuthNavigator: () => {
+      const auth = useAuthHook();
+      const consentValue = useConsentHook();
+      return ReactModule.createElement(
+        ReactModule.Fragment,
+        null,
+        ReactModule.createElement(
+          RNText,
+          null,
+          `AUTH STACK terms=${String(consentValue.hasAcceptedTerms)}`,
+        ),
+        ReactModule.createElement(
+          RNText,
+          {onPress: () => auth.login(credentials)},
+          'SIGN IN',
+        ),
+        ReactModule.createElement(
+          RNText,
+          {
+            onPress: () =>
+              auth.register({...credentials, terms_version: 'current'}),
+          },
+          'SIGN UP',
+        ),
+      );
+    },
+  };
+});
+
+jest.mock('../src/navigation/AppNavigator', () => {
+  const ReactModule = require('react');
+  const {Text: RNText} = require('react-native');
+  const {useAuth: useAuthHook} = require('../src/hooks/useAuth');
+  return {
+    AppNavigator: () => {
+      const auth = useAuthHook();
+      return ReactModule.createElement(
+        RNText,
+        {onPress: () => auth.logout()},
+        'APP STACK',
+      );
+    },
+  };
+});
 
 const authService = require('../src/services/auth') as jest.Mocked<
   typeof import('../src/services/auth')
@@ -65,6 +135,16 @@ function Providers({children}: {children: React.ReactNode}): React.JSX.Element {
         <AuthProvider>{children}</AuthProvider>
       </ConsentProvider>
     </ErrorProvider>
+  );
+}
+
+const STALE_VERSION = '2000-01-01';
+
+/** This install accepted an earlier version as a guest. */
+async function acceptedEarlierVersion(): Promise<void> {
+  await AsyncStorage.setItem(
+    STORAGE_KEYS.TERMS_ACCEPTED_VERSION,
+    JSON.stringify(STALE_VERSION),
   );
 }
 
@@ -95,6 +175,7 @@ describe('TermsAcceptScreen', () => {
       name: LEGAL_STRINGS.ACCEPT_BUTTON,
     });
     expect(accept).toBeDisabled();
+    expect(screen.getByText(LEGAL_STRINGS.ACCEPT_HEADING)).toBeTruthy();
     expect(screen.queryByText(LEGAL_STRINGS.SIGN_OUT)).toBeNull();
 
     fireEvent.press(checkbox());
@@ -130,6 +211,160 @@ describe('TermsAcceptScreen', () => {
     });
 
     expect(authService.acceptTerms).toHaveBeenCalledWith(TERMS_VERSION);
+  });
+
+  it('tells a signed-out guest with an old version what changed, and lets it sign in instead', async () => {
+    await acceptedEarlierVersion();
+    const probe: {consent?: ReturnType<typeof useConsent>} = {};
+    function Probe(): null {
+      probe.consent = useConsent();
+      return null;
+    }
+    render(
+      <Providers>
+        <TermsAcceptScreen />
+        <Probe />
+      </Providers>,
+    );
+
+    expect(await screen.findByText(LEGAL_STRINGS.UPDATED_HEADING)).toBeTruthy();
+    expect(screen.getByText(LEGAL_STRINGS.UPDATED_INTRO)).toBeTruthy();
+    expect(screen.queryByText(LEGAL_STRINGS.SIGN_OUT)).toBeNull();
+    expect(probe.consent?.isTermsDeferred).toBe(false);
+
+    await act(async () => {
+      fireEvent.press(screen.getByText(LEGAL_STRINGS.SIGN_IN_INSTEAD));
+    });
+
+    expect(probe.consent?.isTermsDeferred).toBe(true);
+    // Put off, not accepted: nothing is recorded.
+    await expect(
+      AsyncStorage.getItem(STORAGE_KEYS.TERMS_ACCEPTED_VERSION),
+    ).resolves.toBe(JSON.stringify(STALE_VERSION));
+  });
+});
+
+/** The root with real providers: how often the terms are shown, end to end. */
+describe('terms are shown at most once', () => {
+  const issued = {
+    user_id: 'user-1',
+    token: 'jwt',
+    token_type: 'bearer',
+    expires_at: '',
+    refresh_token: 'refresh',
+    refresh_expires_at: '',
+    terms_version: STALE_VERSION,
+  };
+
+  beforeEach(async () => {
+    await AsyncStorage.setItem(
+      STORAGE_KEYS.LOCATION_DISCLOSURE,
+      JSON.stringify('accepted'),
+    );
+    authService.login.mockResolvedValue(issued);
+    authService.register.mockResolvedValue({
+      ...issued,
+      terms_version: TERMS_VERSION,
+    });
+    authService.logout.mockResolvedValue(undefined);
+  });
+
+  const renderRoot = (): void => {
+    render(
+      <Providers>
+        <RootNavigator />
+      </Providers>,
+    );
+  };
+
+  const signInAs = async (user: typeof SIGNED_IN): Promise<void> => {
+    authService.getStoredUser.mockResolvedValue(user);
+    await act(async () => {
+      fireEvent.press(screen.getByText('SIGN IN'));
+    });
+  };
+
+  it('stale guest: sign in instead, then a stale account accepts once', async () => {
+    await acceptedEarlierVersion();
+    authService.acceptTerms.mockResolvedValue({
+      ...SIGNED_IN,
+      terms_version: TERMS_VERSION,
+    });
+    renderRoot();
+
+    expect(await screen.findByText(LEGAL_STRINGS.UPDATED_HEADING)).toBeTruthy();
+    await act(async () => {
+      fireEvent.press(screen.getByText(LEGAL_STRINGS.SIGN_IN_INSTEAD));
+    });
+    await signInAs(SIGNED_IN);
+
+    // The one acceptance this person makes.
+    fireEvent.press(
+      screen.getByRole('checkbox', {name: LEGAL_STRINGS.CONSENT_LABEL}),
+    );
+    await act(async () => {
+      fireEvent.press(
+        screen.getByRole('button', {name: LEGAL_STRINGS.ACCEPT_BUTTON}),
+      );
+    });
+
+    expect(await screen.findByText('APP STACK')).toBeTruthy();
+    expect(authService.acceptTerms).toHaveBeenCalledTimes(1);
+    // ...and it holds for this install too: signing out asks nothing.
+    await act(async () => {
+      fireEvent.press(screen.getByText('APP STACK'));
+    });
+    expect(await screen.findByText('AUTH STACK terms=true')).toBeTruthy();
+    expect(screen.queryByText(LEGAL_STRINGS.UPDATED_HEADING)).toBeNull();
+  });
+
+  it('stale guest that accepted the update is not asked again by a stale account', async () => {
+    await acceptedEarlierVersion();
+    authService.acceptTerms.mockResolvedValue({
+      ...SIGNED_IN,
+      terms_version: TERMS_VERSION,
+    });
+    renderRoot();
+
+    fireEvent.press(
+      await screen.findByRole('checkbox', {name: LEGAL_STRINGS.CONSENT_LABEL}),
+    );
+    await act(async () => {
+      fireEvent.press(
+        screen.getByRole('button', {name: LEGAL_STRINGS.ACCEPT_BUTTON}),
+      );
+    });
+    await signInAs(SIGNED_IN);
+
+    expect(await screen.findByText('APP STACK')).toBeTruthy();
+    expect(screen.queryByText(LEGAL_STRINGS.UPDATED_HEADING)).toBeNull();
+    // Recorded on the server without the screen.
+    expect(authService.acceptTerms).toHaveBeenCalledWith(TERMS_VERSION);
+  });
+
+  it('sign up, then log out: this install has accepted, so Join asks nothing', async () => {
+    authService.getStoredUser.mockResolvedValue({
+      ...SIGNED_IN,
+      terms_version: TERMS_VERSION,
+    });
+    renderRoot();
+
+    expect(await screen.findByText('AUTH STACK terms=false')).toBeTruthy();
+    await act(async () => {
+      fireEvent.press(screen.getByText('SIGN UP'));
+    });
+    expect(await screen.findByText('APP STACK')).toBeTruthy();
+    await waitFor(async () =>
+      expect(
+        await AsyncStorage.getItem(STORAGE_KEYS.TERMS_ACCEPTED_VERSION),
+      ).toBe(JSON.stringify(TERMS_VERSION)),
+    );
+
+    await act(async () => {
+      fireEvent.press(screen.getByText('APP STACK'));
+    });
+    expect(await screen.findByText('AUTH STACK terms=true')).toBeTruthy();
+    expect(authService.acceptTerms).not.toHaveBeenCalled();
   });
 });
 

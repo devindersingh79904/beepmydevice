@@ -7,7 +7,7 @@ from datetime import datetime
 from pydantic import BaseModel, Field, field_validator
 
 from src.utils.constants import MAX_DISCOVERED_PER_SCAN, DiscoverySource
-from src.utils.validators import MAC_ADDRESS_PATTERN
+from src.utils.validators import validate_bssid
 
 
 class DiscoveredDeviceInput(BaseModel):
@@ -35,13 +35,8 @@ class ScanSubmission(BaseModel):
     wifi_mac: str
     devices: list[DiscoveredDeviceInput] = Field(max_length=MAX_DISCOVERED_PER_SCAN)
 
-    @field_validator("wifi_mac")
-    @classmethod
-    def _validate_mac(cls, value: str) -> str:
-        """Reject a malformed MAC before it is used to look up a network."""
-        if not MAC_ADDRESS_PATTERN.match(value):
-            raise ValueError("must be a MAC address, e.g. 00:1A:2B:3C:4D:5E")
-        return value
+    # Same rule as registration: a placeholder must not even look up a network.
+    _check_mac = field_validator("wifi_mac")(validate_bssid)
 
 
 class DiscoveredDeviceResponse(BaseModel):

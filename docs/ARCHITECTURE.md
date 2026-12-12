@@ -107,8 +107,10 @@ network as before. An alias is never taken from a network that already has
 that MAC.
 Devices carry a foreign key to both the user and the network -- the user for
 ownership, the network for the alert-group check. `alert_logs.target_devices` is
-a text array rather than a join table: rows are written once and never queried
-by individual target.
+a text array rather than a join table: rows are written once. A device's history
+(`GET /alerts/logs/device/{id}`) filters it with `@>`, served by a GIN index,
+together with the indexed `wifi_id` (migration `0012`). Rows older than
+`ALERT_LOG_RETENTION_DAYS` (90) are deleted by the API's periodic pass.
 
 **`discovered_devices` is the fifth table, and it is not a device table.** It
 holds what a phone reported seeing on the network -- a TV, a printer, a router
@@ -201,9 +203,10 @@ POST /alerts/send
   -> 1. all targets share one wifi_id?  no -> ALERT_001
   -> 2. sender its admin or a member?   no -> ALERT_003   (D12)
   -> 3. any reachable targets?          no -> ALERT_002
-  -> resolve push tokens
-  -> fan out via FCM / APNs, bounded concurrency
-  -> write alert_logs row
+  -> snapshot each target as a PushTarget (token, platform, owner's style)
+  -> commit: no transaction is held across the network calls
+  -> fan out via FCM / APNs, bounded concurrency, worker threads
+  -> clear disowned tokens, write alert_logs row
   -> return per-device delivery status
 ```
 
@@ -218,7 +221,17 @@ of the *sender* -- check 2 -- which is what makes a guest structurally unable to
 send rather than merely blocked in the interface.
 
 Delivery status is reported per device, so a single failed push surfaces as
-`ALERT_004` for that device without failing the others.
+`ALERT_004` for that device without failing the others (`PUSH_001` when the
+server has no credentials for that provider).
+
+The fan-out threads receive only frozen `PushTarget` values and a notifier with
+no session: a SQLAlchemy `Session` belongs to one thread at a time, so every
+ORM read (the owner's preferences included) happens before the fan-out and
+every write (clearing a dead token, the audit row) after it, on the request's
+side (R-005). Only a transient failure is retried; a dead token or an
+unconfigured provider is not. One target takes at most
+`PUSH_TARGET_WORST_CASE_SECONDS` (36 s: three 10 s attempts plus 2 s and 4 s of
+backoff), and the targets go out `PUSH_MAX_CONCURRENT_SENDS` (10) at a time.
 
 ### Real-time status
 
@@ -230,6 +243,12 @@ which a background sweep notices every heartbeat interval (status is otherwise
 derived on read). A status frame patches one row; any other frame makes the
 client refetch its list, which both apps also do on reconnect and on returning
 to the foreground. See `docs/API.md` for the frame types.
+
+A frame goes to every connection of the audience at once, inside the request
+that caused it, each send bounded by `WS_SEND_TIMEOUT_SECONDS` (2 s). A
+connection that does not take its frame in time is closed with 1013 (try again
+later); the client reconnects and refetches, so one slow dashboard cannot stall
+a heartbeat.
 
 **Known limit:** `WebSocketManager` holds connections in process memory. A
 multi-process deployment needs shared pub/sub (Redis) so a heartbeat handled by

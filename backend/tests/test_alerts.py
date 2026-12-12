@@ -1,5 +1,6 @@
 """Tests for /alerts/* endpoints and AlertService."""
 
+import threading
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -8,18 +9,28 @@ from typing import Any
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
 from src.models.alert_log import AlertLog
 from src.models.device import Device
 from src.config import settings
+from src.routes import alerts as alerts_route
+from src.routes.websocket import PERIODIC_TASKS, prune_alert_history
+from src.utils.rate_limit import IntervalGate
 from src.services import notification_service
 from src.services.notification_service import NotificationService
 from src.utils.constants import (
+    ALERT_LOG_PRUNE_INTERVAL_SECONDS,
+    ALERT_LOG_RETENTION_DAYS,
     ALERT_PUSH_TTL_SECONDS,
     OFFLINE_THRESHOLD_SECONDS,
+    PERIODIC_TASK_INTERVAL_SECONDS,
     PUSH_MAX_RETRIES,
+    PUSH_RETRY_BACKOFF_SECONDS,
+    PUSH_TARGET_WORST_CASE_SECONDS,
+    PUSH_TIMEOUT_SECONDS,
+    SECONDS_PER_HOUR,
     AlertStatus,
     DeviceStatus,
     ErrorCode,
@@ -32,6 +43,7 @@ from tests.conftest import (
     register_device,
     register_guest,
     register_user,
+    shared_scope,
 )
 
 
@@ -850,3 +862,281 @@ class TestApnsTokenInThePath:
 
         assert outcome is notification_service.PushOutcome.TOKEN_INVALID
         assert not _FakeApnsClient.urls
+
+
+class TestPushFanOutTouchesNoOrmState:
+    """R-005: the push fan-out runs in worker threads, which must never use the request Session."""
+
+    def test_no_sql_runs_while_pushes_are_in_flight(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        mock_push: PushRecorder,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Several owned targets, owners with different preferences, and a guest."""
+        register_device(client, auth_headers, push_token="admin-phone", install_id="a1")
+        register_device(client, auth_headers, push_token="admin-tablet", install_id="a2")
+        client.put("/auth/preferences", json={"alert_on_silent": True}, headers=auth_headers)
+        member = register_user(client)
+        register_device(
+            client, member, push_token="member", invite_code=create_invite(client, auth_headers)
+        )
+        register_guest(client, auth_headers, push_token="guest")
+
+        in_flight = threading.Event()
+        statements: list[str] = []
+
+        def record(_conn: object, _cursor: object, statement: str, *_args: object) -> None:
+            if in_flight.is_set():
+                statements.append(statement)
+
+        real_gather = alerts_route.gather_with_limit
+
+        async def windowed(tasks: list[Any], limit: int) -> list[Any]:
+            # Expired state makes any ORM attribute read in a worker emit SQL.
+            db.expire_all()
+            in_flight.set()
+            try:
+                return await real_gather(tasks, limit)
+            finally:
+                in_flight.clear()
+
+        monkeypatch.setattr(alerts_route, "gather_with_limit", windowed)
+        event.listen(db.connection(), "before_cursor_execute", record)
+        try:
+            response = client.post("/alerts/send", json={"device_ids": []}, headers=auth_headers)
+        finally:
+            event.remove(db.connection(), "before_cursor_execute", record)
+
+        assert response.status_code == 200, response.text
+        assert statements == []
+        assert mock_push.silent_override == {
+            "admin-phone": True,
+            "admin-tablet": True,
+            "member": False,
+            "guest": False,
+        }
+
+
+class TestUnconfiguredProvider:
+    """R-016: a provider with no credentials is a fixed state, not a transient failure."""
+
+    @pytest.fixture
+    def no_providers(self, monkeypatch: pytest.MonkeyPatch) -> list[float]:
+        """Blank both providers' credentials and record every retry sleep."""
+        for name in ("APPLE_TEAM_ID", "APPLE_KEY_ID", "APPLE_KEY_PATH", "FIREBASE_PROJECT_ID"):
+            monkeypatch.setattr(settings, name, "")
+        sleeps: list[float] = []
+        monkeypatch.setattr(notification_service.time, "sleep", sleeps.append)
+        return sleeps
+
+    @pytest.mark.parametrize(
+        ("device_type", "push_token"), [("ios", "ab" * 32), ("android", "fcm-token")]
+    )
+    def test_is_not_retried_and_reports_push_001(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        no_providers: list[float],
+        device_type: str,
+        push_token: str,
+    ) -> None:
+        device = register_device(
+            client, auth_headers, device_type=device_type, push_token=push_token
+        )
+
+        response = client.post(
+            "/alerts/send", json={"device_ids": [device["device_id"]]}, headers=auth_headers
+        )
+
+        assert no_providers == []
+        [delivery] = _content(response)["delivery_status"]
+        assert delivery["status"] == AlertStatus.FAILED.value
+        assert delivery["error_code"] == ErrorCode.PUSH_SERVICE_UNAVAILABLE.value
+
+    def test_keeps_the_push_token(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        no_providers: list[float],
+    ) -> None:
+        device = register_device(client, auth_headers, device_type="ios", push_token="cd" * 32)
+
+        client.post(
+            "/alerts/send", json={"device_ids": [device["device_id"]]}, headers=auth_headers
+        )
+
+        stored = db.get(Device, uuid.UUID(device["device_id"]))
+        assert stored is not None
+        assert stored.push_token == "cd" * 32
+
+
+class TestPushTimeBound:
+    """R-016: one target's worst case is bounded by a named constant."""
+
+    def test_the_bound_is_retries_times_timeout_plus_backoff(self) -> None:
+        backoff = sum(
+            PUSH_RETRY_BACKOFF_SECONDS * attempt for attempt in range(1, PUSH_MAX_RETRIES)
+        )
+        assert PUSH_TARGET_WORST_CASE_SECONDS == PUSH_MAX_RETRIES * PUSH_TIMEOUT_SECONDS + backoff
+
+    def test_firebase_requests_use_the_push_timeout(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        captured: dict[str, Any] = {}
+
+        def fake_initialize(_credential: object, options: dict[str, Any]) -> object:
+            captured.update(options)
+            return object()
+
+        monkeypatch.setattr(notification_service, "_firebase_app", None)
+        monkeypatch.setattr("firebase_admin.initialize_app", fake_initialize)
+        monkeypatch.setattr("firebase_admin.credentials.Certificate", lambda _info: object())
+
+        NotificationService._firebase()  # pylint: disable=protected-access
+
+        assert captured["httpTimeout"] == PUSH_TIMEOUT_SECONDS
+
+
+class TestAlertLogRetention:
+    """R-011: alert history older than ALERT_LOG_RETENTION_DAYS is deleted by the periodic pass."""
+
+    @staticmethod
+    def _log(db: Session, sender: uuid.UUID, wifi_id: uuid.UUID, age: timedelta) -> uuid.UUID:
+        """Write one alert_logs row backdated by ``age``."""
+        row = AlertLog(
+            sender_user_id=sender,
+            wifi_id=wifi_id,
+            target_devices=[],
+            status=AlertStatus.SENT.value,
+            created_at=datetime.now(timezone.utc) - age,
+        )
+        db.add(row)
+        db.flush()
+        return row.alert_id
+
+    def test_prunes_old_rows_and_keeps_recent_ones(
+        self, client: TestClient, auth_headers: dict[str, str], db: Session
+    ) -> None:
+        phone = db.get(Device, uuid.UUID(register_device(client, auth_headers)["device_id"]))
+        assert phone is not None and phone.user_id is not None
+        retention = timedelta(days=ALERT_LOG_RETENTION_DAYS)
+        old = self._log(db, phone.user_id, phone.wifi_id, retention + timedelta(hours=1))
+        recent = self._log(db, phone.user_id, phone.wifi_id, retention - timedelta(hours=1))
+
+        gate = IntervalGate(ALERT_LOG_PRUNE_INTERVAL_SECONDS)
+        pruned = client.portal.call(prune_alert_history, shared_scope(db), gate)
+
+        db.expire_all()
+        assert pruned == 1
+        assert db.get(AlertLog, old) is None
+        assert db.get(AlertLog, recent) is not None
+
+    def test_runs_in_the_periodic_pass(self) -> None:
+        assert prune_alert_history in PERIODIC_TASKS
+
+    def test_prunes_at_most_once_per_interval(
+        self, client: TestClient, auth_headers: dict[str, str], db: Session
+    ) -> None:
+        phone = db.get(Device, uuid.UUID(register_device(client, auth_headers)["device_id"]))
+        assert phone is not None and phone.user_id is not None
+        expired = timedelta(days=ALERT_LOG_RETENTION_DAYS, hours=1)
+        now = [0.0]
+        gate = IntervalGate(ALERT_LOG_PRUNE_INTERVAL_SECONDS, clock=lambda: now[0])
+
+        self._log(db, phone.user_id, phone.wifi_id, expired)
+        assert client.portal.call(prune_alert_history, shared_scope(db), gate) == 1
+
+        # One heartbeat-loop tick later: the gate holds, the old row stays.
+        held = self._log(db, phone.user_id, phone.wifi_id, expired)
+        now[0] += PERIODIC_TASK_INTERVAL_SECONDS
+        assert client.portal.call(prune_alert_history, shared_scope(db), gate) == 0
+        db.expire_all()
+        assert db.get(AlertLog, held) is not None
+
+        now[0] = ALERT_LOG_PRUNE_INTERVAL_SECONDS
+        assert client.portal.call(prune_alert_history, shared_scope(db), gate) == 1
+        db.expire_all()
+        assert db.get(AlertLog, held) is None
+
+    def test_prune_interval_is_an_hour(self) -> None:
+        assert ALERT_LOG_PRUNE_INTERVAL_SECONDS == SECONDS_PER_HOUR
+        assert ALERT_LOG_PRUNE_INTERVAL_SECONDS > PERIODIC_TASK_INTERVAL_SECONDS
+
+
+class TestFcmInvalidArgument:
+    """R-016: FCM's INVALID_ARGUMENT means a dead token only when the token is what it names."""
+
+    INVALID_TOKEN = "The registration token is not a valid FCM registration token"
+    BAD_PAYLOAD = "Invalid value at 'message.data[0].value' (TYPE_STRING)"
+
+    @pytest.fixture
+    def fcm_raises(self, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+        """Configure Firebase and make every send raise the message set by the test."""
+        from firebase_admin import exceptions, messaging
+
+        monkeypatch.setattr(settings, "FIREBASE_PROJECT_ID", "a-real-project")
+        monkeypatch.setattr(settings, "FIREBASE_PRIVATE_KEY", "a-real-key")
+        monkeypatch.setattr(NotificationService, "_firebase", staticmethod(object))
+        monkeypatch.setattr(notification_service.time, "sleep", lambda _seconds: None)
+        attempts: list[str] = []
+
+        def refuse(message: Any, app: object) -> None:
+            attempts.append(message.token)
+            raise exceptions.InvalidArgumentError(self.current)
+
+        monkeypatch.setattr(messaging, "send", refuse)
+        return attempts
+
+    current = INVALID_TOKEN
+
+    def _send(self, client: TestClient, headers: dict[str, str], token: str) -> str:
+        device = register_device(client, headers, push_token=token)
+        client.post("/alerts/send", json={"device_ids": [device["device_id"]]}, headers=headers)
+        return str(device["device_id"])
+
+    def test_an_invalid_registration_token_is_cleared_without_retry(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        fcm_raises: list[str],
+    ) -> None:
+        self.current = self.INVALID_TOKEN
+        device_id = self._send(client, auth_headers, "bogus-fcm-token-0000")
+
+        db.expire_all()
+        stored = db.get(Device, uuid.UUID(device_id))
+        assert stored is not None
+        assert stored.push_token is None
+        assert fcm_raises == ["bogus-fcm-token-0000"]
+
+    def test_another_invalid_argument_keeps_the_token_and_is_not_retried(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db: Session,
+        fcm_raises: list[str],
+    ) -> None:
+        self.current = self.BAD_PAYLOAD
+        device_id = self._send(client, auth_headers, "good-fcm-token")
+
+        db.expire_all()
+        stored = db.get(Device, uuid.UUID(device_id))
+        assert stored is not None
+        assert stored.push_token == "good-fcm-token"
+        assert fcm_raises == ["good-fcm-token"]
+
+
+class TestApnsBadDeviceToken:
+    """APNs' 400 BadDeviceToken already counts as a dead token."""
+
+    def test_is_token_invalid(self) -> None:
+        response = httpx.Response(400, json={"reason": "BadDeviceToken"})
+
+        outcome = NotificationService._classify_apns_response(  # pylint: disable=protected-access
+            response, "ab" * 32
+        )
+
+        assert outcome is notification_service.PushOutcome.TOKEN_INVALID

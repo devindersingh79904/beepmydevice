@@ -1,6 +1,8 @@
 /**
  * The unticked "I have read and accept the Terms of Service and Privacy
- * Policy" box, with both documents a tap away (D11).
+ * Policy" box, with both documents a tap away (D11). With `alreadyAccepted`
+ * the box is replaced by a line saying this phone has accepted them, so
+ * nobody is asked to tick it a second time.
  */
 
 import React from 'react';
@@ -17,6 +19,28 @@ interface TermsConsentProps {
   onOpenTerms: () => void;
   onOpenPrivacy: () => void;
   error?: string;
+  /** This install already accepted the current version: no box to tick. */
+  alreadyAccepted?: boolean;
+}
+
+function DocumentLinks({
+  onOpenTerms,
+  onOpenPrivacy,
+}: Pick<TermsConsentProps, 'onOpenTerms' | 'onOpenPrivacy'>): React.JSX.Element {
+  return (
+    <>
+      <Text accessibilityRole="link" style={styles.link} onPress={onOpenTerms}>
+        {T.TERMS_LINK}
+      </Text>
+      {T.CONSENT_AND}
+      <Text
+        accessibilityRole="link"
+        style={styles.link}
+        onPress={onOpenPrivacy}>
+        {T.PRIVACY_LINK}
+      </Text>
+    </>
+  );
 }
 
 export function TermsConsent({
@@ -25,32 +49,32 @@ export function TermsConsent({
   onOpenTerms,
   onOpenPrivacy,
   error,
+  alreadyAccepted = false,
 }: TermsConsentProps): React.JSX.Element {
+  const links = (
+    <DocumentLinks onOpenTerms={onOpenTerms} onOpenPrivacy={onOpenPrivacy} />
+  );
   return (
     <View style={styles.container}>
-      <View style={styles.row}>
-        <Checkbox
-          checked={checked}
-          onChange={onChange}
-          accessibilityLabel={T.CONSENT_LABEL}
-        />
-        <Text style={styles.text}>
-          {T.CONSENT_PREFIX}
-          <Text
-            accessibilityRole="link"
-            style={styles.link}
-            onPress={onOpenTerms}>
-            {T.TERMS_LINK}
-          </Text>
-          {T.CONSENT_AND}
-          <Text
-            accessibilityRole="link"
-            style={styles.link}
-            onPress={onOpenPrivacy}>
-            {T.PRIVACY_LINK}
-          </Text>
+      {alreadyAccepted ? (
+        <Text style={styles.text} testID="terms-already-accepted">
+          {T.ACCEPTED_PREFIX}
+          {links}
+          {T.ACCEPTED_SUFFIX}
         </Text>
-      </View>
+      ) : (
+        <View style={styles.row}>
+          <Checkbox
+            checked={checked}
+            onChange={onChange}
+            accessibilityLabel={T.CONSENT_LABEL}
+          />
+          <Text style={styles.text}>
+            {T.CONSENT_PREFIX}
+            {links}
+          </Text>
+        </View>
+      )}
       {error !== undefined ? <Text style={styles.error}>{error}</Text> : null}
     </View>
   );

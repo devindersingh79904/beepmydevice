@@ -1,7 +1,7 @@
 {
   "_review_notice": "DRAFT - AI-drafted text that requires legal review before publication. Before release: replace every value under \"operator\" (each is a clearly marked [PLACEHOLDER]), have a lawyer review all three documents, and bump \"version\" (and TERMS_VERSION in backend/src/utils/constants.py) whenever the Terms or the Privacy Policy change, so both apps ask everyone to accept again. This note is source-only and is never rendered. Keep every statement true to what the code collects, sends and keeps (docs/RELEASE_READINESS.md, Data safety inventory).",
-  "version": "2026-12-05",
-  "last_updated": "2026-12-05",
+  "version": "2026-12-13",
+  "last_updated": "2026-12-13",
   "minimum_age": 13,
   "operator": {
     "name": "[OPERATOR LEGAL NAME]",
@@ -98,7 +98,8 @@
           "body": [
             {
               "list": [
-                "Account data, devices, networks, memberships and alert history: until the account is deleted. Deleting an account deletes the networks it owns, with every device, invite, membership and alert in them.",
+                "Account data, devices, networks and memberships: until the account is deleted. Deleting an account deletes the networks it owns, with every device, invite, membership and alert in them.",
+                "Alert history: 90 days, or sooner if the account or network it belongs to is deleted.",
                 "A device is also deleted when its network owner removes it.",
                 "Network scan results: 24 hours.",
                 "Password-reset links: 60 minutes, and only until used.",

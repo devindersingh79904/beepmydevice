@@ -118,5 +118,7 @@ cover the layering rules.
 
 ## Setup
 
-- [`PUSH_SETUP.md`](PUSH_SETUP.md) — Firebase and APNs credentials, the only
-  outstanding Phase 1 item. Everything around them is built and tested.
+- [`PUSH_SETUP.md`](PUSH_SETUP.md) — Firebase and APNs credentials. Firebase is
+  configured and Android push works; the APNs key is still outstanding (iOS).
+  Open work is in [`../PENDING.md`](../PENDING.md) and the release verdict in
+  [`../PRODUCTION_READINESS_REPORT.md`](../PRODUCTION_READINESS_REPORT.md).

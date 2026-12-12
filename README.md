@@ -38,17 +38,21 @@ as the proximity check: you can only ring devices that are already within earsho
 ## Key Features (Phase 1 — MVP)
 
 - **Cross-account alerts** — beep devices signed in to different Apple IDs and Google accounts
-- **Cross-platform** — one React Native app for iOS, Android, macOS and Windows
+- **Android app plus web dashboard** — one React Native app (Android runs; iOS is
+  generated but has never been built) and a React admin dashboard
 - **Real-time dashboard** — live online/offline status and battery level over WebSocket
-- **Admin-controlled** — only the network owner can trigger alerts; ownership and network
-  membership are verified server-side on every request
+- **Invite-only networks** — the owner (admin) and members they invited can trigger
+  alerts; guests can only receive them. Joining needs a one-time invite code, and
+  network membership is verified server-side on every request
+- **WiFi discovery** — the phone lists TVs, printers and speakers that advertise on
+  the network (partial by nature: phones and laptops stay hidden)
 - **Push-based delivery** — Firebase Cloud Messaging (Android) and APNs (iOS); no local
   network daemon required
 - **Alert history** — every alert is logged with its delivery status for auditing
 - **30-second heartbeat** — devices report status and battery continuously
 
-**Phase 2:** device grouping, selective alerts, multi-admin support.
-**Phase 3:** WiFi scanning for unknown devices, custom alert sounds, GPS location, statistics.
+**Phase 2:** device grouping, selective alerts, Redis pub/sub for more than one API worker.
+**Phase 3:** custom alert sounds, statistics.
 
 See [`docs/FEATURES.md`](docs/FEATURES.md) for the complete breakdown.
 
@@ -60,7 +64,7 @@ See [`docs/FEATURES.md`](docs/FEATURES.md) for the complete breakdown.
 |---|---|
 | Mobile / desktop app | React Native, TypeScript, React Navigation v6 |
 | State | React Context API |
-| Backend API | Python 3.11+, FastAPI, Uvicorn (ASGI) |
+| Backend API | Python 3.11 or 3.12 (not 3.13+), FastAPI, Uvicorn (ASGI) |
 | ORM | SQLAlchemy 2.0+ |
 | Database | PostgreSQL 12+ |
 | Migrations | Alembic |
@@ -112,7 +116,7 @@ beepmydevice/
 
 ### Prerequisites
 
-- Python 3.11+
+- Python 3.11 or 3.12 (several pins have no wheels for 3.13+)
 - Node.js 18+
 - PostgreSQL 12+
 - Xcode 15+ (for iOS builds) / Android Studio (for Android builds)
@@ -209,10 +213,10 @@ git push origin feature/device-grouping
 
 | Platform | Status |
 |---|---|
-| Android | Planned — Phase 1 |
-| iOS | Planned — Phase 1 |
-| macOS | Planned — Phase 1 |
-| Windows | Planned — Phase 1 |
+| Android | Runs on real hardware and emulators; not yet on Google Play (see `PRODUCTION_READINESS_REPORT.md`) |
+| iOS | Native project generated; never built (needs a Mac and an APNs key) |
+| Web dashboard | Runs; deployed at app.beepmydevice.com |
+| macOS / Windows | Not started: no native project exists |
 
 ---
 

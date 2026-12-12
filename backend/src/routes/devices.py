@@ -40,6 +40,7 @@ from src.utils.constants import (
     INVITE_REDEEM_IP_LIMIT,
     MAX_PAGE_SIZE,
     MIN_PAGE_NUMBER,
+    SCAN_IP_LIMIT,
     DeviceStatus,
     ErrorCode,
     WsEvent,
@@ -87,13 +88,6 @@ def _forbidden() -> HTTPException:
         status_code=status.HTTP_403_FORBIDDEN,
         detail=single_error_response(ErrorCode.UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
     )
-
-
-def _require_network_admin(device: Device, user_id: uuid.UUID) -> None:
-    """Raise unless this user administers the device's network (guests have no owner)."""
-    if device.wifi_network.user_id != user_id:
-        logger.warning(f"User {user_id} touched device {device.device_id} on another network")
-        raise _forbidden()
 
 
 def _limit_registration(
@@ -193,7 +187,7 @@ async def list_devices(
 # Declared before /{device_id}, which would otherwise swallow "/devices/discovered".
 
 
-@router.post("/scan")
+@router.post("/scan", dependencies=[Depends(limit_by_ip(SCAN_IP_LIMIT))])
 async def submit_scan(
     payload: ScanSubmission,
     user_id: uuid.UUID = Depends(get_current_user_id),
@@ -309,12 +303,13 @@ async def remove_device(
     """
     service = DeviceService(db)
     try:
-        device = await run_blocking(service.get_device, device_id)
-        _require_network_admin(device, user_id)
+        device = await run_blocking(service.get_administered_device, user_id, device_id)
         wifi_id = device.wifi_id
         await run_blocking(service.remove_device, device_id)
     except LookupError as exc:
         raise _not_found() from exc
+    except PermissionError as exc:
+        raise _forbidden() from exc
 
     await announce(db, [wifi_id], device_frame(WsEvent.DEVICE_REMOVED, device_id))
     return success_response({}, message="Device removed")

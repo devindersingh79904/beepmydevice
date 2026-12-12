@@ -3,7 +3,9 @@
 from collections.abc import Callable, Generator, Iterator
 from contextlib import AbstractContextManager, contextmanager
 
-from fastapi import HTTPException
+from fastapi import status
+from fastapi.exceptions import RequestValidationError
+from starlette.exceptions import HTTPException
 from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
@@ -58,12 +60,25 @@ def session_scope(expected: tuple[type[Exception], ...] = ()) -> Iterator[Sessio
 def get_db() -> Generator[Session, None, None]:
     """Yield a request-scoped session: commit on success, roll back on error.
 
-    A refused request (an ``HTTPException``) is an answer, not a fault: it is
-    not logged as one, also because its chained cause can carry request data
-    such as an email address (SEC-006).
+    A refused request (an ``HTTPException`` or a ``RequestValidationError``) is
+    an answer, not a fault: a 4xx logs nothing here (the request log already
+    has its status), a deliberate 5xx one ERROR line, never with a traceback,
+    because a chained cause can carry request data such as an email address
+    (SEC-006). Anything else is a fault and is logged at ERROR with its
+    traceback by ``session_scope``.
     """
-    with session_scope(expected=(HTTPException,)) as db:
-        yield db
+    try:
+        with session_scope(expected=(HTTPException, RequestValidationError)) as db:
+            yield db
+    except (HTTPException, RequestValidationError) as exc:
+        _log_refusal(exc)
+        raise
+
+
+def _log_refusal(exc: Exception) -> None:
+    """One ERROR line, no stack, for a deliberate 5xx; a refused 4xx is not logged here."""
+    if isinstance(exc, HTTPException) and exc.status_code >= status.HTTP_500_INTERNAL_SERVER_ERROR:
+        logger.error(f"Session rolled back: request failed with {exc.status_code}")
 
 
 def get_session_scope() -> SessionScope:

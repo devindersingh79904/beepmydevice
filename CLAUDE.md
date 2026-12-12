@@ -9,27 +9,29 @@ it is signed in to. Apple Find My and Google Find My Device group devices by
 **account**; this groups them by **network**. That one substitution is both the
 product differentiator and the security model.
 
-**Phase 1 is all but complete.** The backend serves nineteen HTTP endpoints plus
-`GET /health` and the status WebSocket; the frontend has every screen from the
-design canvas wired to real services, contexts and hooks, with both native
-projects generated and configured.
+**Phase 1 is all but complete.** The backend serves thirty-one HTTP endpoints
+(auth 12, devices 8, alerts 3, networks 8) plus `GET /health` and the status
+WebSocket; the frontend has every screen from the design canvas wired to real
+services, contexts and hooks, with both native projects generated and
+configured.
 
-Last run on 2026-12-05 (Windows, Python 3.12, Node, PostgreSQL 17), all green:
+Last run on 2026-12-13 (Windows, Python 3.12, Node, PostgreSQL 17), all green:
 
 | Suite | Result |
 |---|---|
-| Backend | 146 passed · `mypy` clean (39 files) · `pylint` 10.00 · `black --check` clean · `alembic upgrade head` / `downgrade base` / `check` clean |
-| Frontend | 201 passed (11 suites) · coverage 82.6% statements, thresholds met · `tsc` clean · `eslint` 0 errors, 20 `max-lines-per-function` warnings |
-| Web | 41 passed (3 files) · `tsc` clean · `eslint --max-warnings 0` clean · `npm run build` clean |
+| Backend | 451 passed · coverage 92.9% · `mypy` clean (52 files) · `pylint` 10.00 · `black --check` clean · `alembic upgrade head` / `check` / `downgrade base` / `upgrade head` clean |
+| Frontend | 347 passed (17 suites) · coverage 86.6% statements, thresholds met · `tsc` clean · `eslint` 0 errors, 20 `max-lines-per-function` warnings |
+| Web | 124 passed (16 files) · `tsc` clean · `eslint --max-warnings 0` clean · `npm run build` clean |
 
 [`docs/FEATURES.md`](docs/FEATURES.md) lists every feature as done / partial /
 missing with evidence; [`docs/AUDIT.md`](docs/AUDIT.md) is the single register
 of findings.
 
-Two things remain, both tracked in [`PENDING.md`](PENDING.md): **iOS**, which
-cannot be built from Windows and has no APNs key yet; and
-`AlertStatus.RECEIVED`, which is never set because there is no acknowledgement
-endpoint yet.
+What is left is in [`PENDING.md`](PENDING.md), which lists open items only, and
+the release verdict is in
+[`PRODUCTION_READINESS_REPORT.md`](PRODUCTION_READINESS_REPORT.md). Production
+does **not** run HEAD (DEP-001): deploy the backend before any app build
+reaches a user.
 
 Android has been run on real hardware. The app registers, heartbeats, and
 receives an alert sent from the web dashboard against the live API; Firebase is
@@ -44,7 +46,7 @@ code is expected to match it, and a change to either should change both.
 | Deployable | Stack | Tests |
 |---|---|---|
 | `backend/` | Python 3.11/3.12, FastAPI, SQLAlchemy 2.0 (sync, behind `run_blocking`), Alembic, PostgreSQL 17, python-jose JWT, bcrypt, firebase-admin (FCM), httpx (APNs) | pytest against real PostgreSQL; `pyproject.toml` holds black/mypy/pylint/pytest/coverage config (`fail_under = 70`) |
-| `frontend/` | React Native 0.73.2, TypeScript strict, React Navigation 6, axios, `@react-native-firebase/messaging`, react-native-sound, react-native-zeroconf; react-native-web + Vite for the review-only browser build | Jest (`jest.setup.js`, tests in `frontend/__tests__/`) |
+| `frontend/` | React Native 0.88.1 (New Architecture, Hermes), TypeScript strict, React Navigation 7, axios, `@react-native-firebase/messaging`, react-native-keychain (session in the Android Keystore), react-native-zeroconf; ringing is native (`AlertAlarm.kt`); react-native-web + Vite for the review-only browser build | Jest (`jest.setup.js`, tests in `frontend/__tests__/`) |
 | `web/` | React 18, Vite 5, react-router-dom 6, axios; nginx in its Docker image | Vitest + Testing Library (jsdom) |
 
 ## Folder map
@@ -53,23 +55,25 @@ code is expected to match it, and a change to either should change both.
 backend/
   src/main.py            app, CORS, logging middleware, validation→envelope mapping, /health
   src/config.py          pydantic settings from backend/.env (SECRET_KEY guard)
-  src/routes/            auth.py, devices.py, alerts.py, websocket.py   (HTTP only)
-  src/services/          auth, device, alert, discovery, notification (FCM/APNs), websocket_manager
-  src/models/            user, wifi_network, wifi_alias, device, discovered_device, alert_log
+  src/routes/            auth.py, devices.py, alerts.py, networks.py, websocket.py   (HTTP only)
+  src/services/          auth, session, device, device_identity, network, invite, membership,
+                         alert, discovery, notification (FCM/APNs), websocket_manager
+  src/models/            user, auth_session, wifi_network, network_bssid, network_member,
+                         network_invite, device, discovered_device, alert_log
   src/schemas/           pydantic request/response models
   src/middleware/        auth_middleware.py (user/device/guest tokens), logging_middleware.py
   src/utils/             constants (+ ErrorCode), responses, concurrency, validators, logger, email
-  migrations/versions/   six Alembic revisions, head e7a3f1c9d240
-  tests/                 conftest.py + test_auth/account/devices/alerts/discovery
+  migrations/versions/   twelve Alembic revisions, 0001–0012, head 0012
+  tests/                 conftest.py + 15 test_*.py files
   docker/                docker-compose.yml (db + api + web), entrypoint.sh
-  Dockerfile, scripts/   image; init_db.py, seed_data.py
+  Dockerfile, scripts/   image; init_db.py (create_all), seed_data.py (one admin + network + devices, random password); dev/test only
 frontend/
-  src/screens/{AuthStack,AppStack}/   10 screens; navigation/ Root/Auth/App navigators
+  src/screens/{AuthStack,AppStack,Consent}/   navigation/ Root/Consent/Auth/App navigators
   src/hooks/ context/ services/       layers below screens; services/discovery.ts is the WiFi scan
   src/utils/api-client.ts             the one axios instance; utils/constants.ts holds API_ROUTES
   src/styles/colors.ts                palette mirrored by web/src/styles/tokens.css
   __tests__/                          Jest suites
-  android/ ios/                       generated RN 0.73 native projects (only Android has run)
+  android/ ios/                       native projects, RN 0.88 (only Android has run)
   web/                                Vite config + shims for the review-only browser build
   docs/design/                        the design canvas (authority for every screen)
 web/
@@ -136,15 +140,15 @@ Things about the test setup that are easy to miss:
   it creates itself. Migrations are only exercised by running `alembic`.
 - **If PostgreSQL is unreachable the whole suite is skipped, not failed**
   (`conftest.py`, `pytest.skip(..., allow_module_level=True)`). "No failures"
-  is not "passed" — check the count says 146 passed.
+  is not "passed" — check the count says 451 passed.
 - `TEST_DATABASE_URL` overrides the derived test URL. Use it when port 5432 is
   taken by another project's PostgreSQL, e.g. run a throwaway
   `postgres:17-alpine` on 5433 and point `TEST_DATABASE_URL` (and
   `DATABASE_URL`, for alembic) at `127.0.0.1:5433`.
 - `npm ci` in `frontend/` and `web/` warns that esbuild's postinstall script
   was not approved (`allow-scripts`); tests and `vite build` still work.
-- Every expected 4xx is logged at ERROR with a traceback by the session
-  dependency (`src/database.py`), so a red log line is not by itself a fault.
+- The session dependency (`src/database.py`) rolls back an expected 4xx without
+  logging it; ERROR with a traceback there means a real fault.
 
 **CI is deliberately off.** All three workflows (`backend-tests.yml`,
 `frontend-tests.yml`, `deploy.yml` — there is no workflow for `web/`) are staged in
@@ -160,7 +164,7 @@ Three deployables, one repo. All enforce a strict one-directional layering:
 
 ```
 backend/    routes/ → services/ → models/      Python 3.11, FastAPI, SQLAlchemy 2.0, PostgreSQL
-frontend/   screens/ → hooks/ → services/ → api-client    React Native 0.73, TypeScript strict
+frontend/   screens/ → hooks/ → services/ → api-client    React Native 0.88, TypeScript strict
 web/        pages/ → hooks+contexts/ → services/ → api-client   React 18 + Vite, TypeScript strict
 ```
 
@@ -183,7 +187,7 @@ translate into error codes — that is what keeps the domain reusable and
 testable without an HTTP client. On the frontend, a screen never imports axios.
 
 Tables: `users` → `wifi_networks` → `devices`, plus `alert_logs`,
-`discovered_devices`, `network_bssids`, `network_members` and
+`auth_sessions`, `discovered_devices`, `network_bssids`, `network_members` and
 `network_invites`. A network is identified by its **admin plus its BSSID**
 (`UNIQUE (user_id, mac_address)`), never by the BSSID alone: two accounts on
 one router get two separate groups. Every BSSID of a network (second band, mesh
@@ -220,11 +224,15 @@ sweep finds only what answers on a port. Neither sees a phone or a laptop.
 
 **The WiFi MAC is the trust boundary.** `AlertService.send_alert` runs three
 checks in order — all targets share one `wifi_id`, the sender is that network's
-admin, no target has left the network. Any failure aborts the whole request;
+admin or a member of it (decision D12), no target has left the network. Any
+failure aborts the whole request;
 there is no partial delivery. A heartbeat reporting a MAC outside the device's
 network (neither its MAC nor an alias) sets status `UNKNOWN`, not `ONLINE`, and
 `UNKNOWN` devices must not be alertable. Placeholder BSSIDs such as
-`02:00:00:00:00:00` are rejected on both sides. Changes near this path need
+`02:00:00:00:00:00` are rejected on both sides, on register, heartbeat and
+scan alike; the backend matches the whole value (`validate_bssid`, `fullmatch`),
+so surrounding whitespace or a trailing newline is refused, not stripped
+(AUDIT R-002). Changes near this path need
 matching cases in `tests/test_alerts.py::TestAlertAuthorization`.
 
 `UNKNOWN` is the *only* status that blocks an alert. `OFFLINE` does not:

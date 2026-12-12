@@ -61,6 +61,12 @@ _apns_token: tuple[str, float] | None = None
 APNS_GONE = 410
 APNS_DEAD_TOKEN_REASONS = {"BadDeviceToken", "Unregistered", "DeviceTokenNotForTopic"}
 
+# FCM answers a malformed token with a plain INVALID_ARGUMENT, the same error as
+# a malformed payload. It names the token in its message ("The registration
+# token is not a valid FCM registration token") or as a field violation.
+FCM_INVALID_TOKEN_MARKER = "registration token"
+FCM_TOKEN_FIELD = "message.token"
+
 
 @dataclass(frozen=True)
 class AlertStyle:
@@ -101,7 +107,7 @@ def _flag(value: bool) -> str:
 
 
 class PushOutcome(str, Enum):
-    """Why a push did or did not land; transient failures retry, dead tokens do not."""
+    """Why a push did or did not land; only transient failures retry."""
 
     DELIVERED = "DELIVERED"
     TOKEN_INVALID = "TOKEN_INVALID"
@@ -109,6 +115,69 @@ class PushOutcome(str, Enum):
     # Owner turned notifications off. Must not be TOKEN_INVALID, which clears
     # the push token and would stop delivery after they turn it back on.
     SUPPRESSED = "SUPPRESSED"
+    # The provider has no credentials on this server. Retrying cannot help, and
+    # the token is not at fault, so it is neither retried nor cleared (R-016).
+    NOT_CONFIGURED = "NOT_CONFIGURED"
+    # The provider refused the request itself (a 400 not about the token).
+    # Resending the same request cannot help, and the token is not at fault.
+    REJECTED = "REJECTED"
+
+
+@dataclass(frozen=True)
+class PushTarget:
+    """One device's push, worked out before the fan-out (R-005).
+
+    Plain values only: the fan-out runs in worker threads, and a SQLAlchemy
+    Session (with every object it loaded) belongs to one thread at a time.
+    Build these with :meth:`for_device` on the request side, then hand only
+    these to the threads.
+    """
+
+    device_id: uuid.UUID
+    device_name: str | None
+    device_type: str
+    push_token: str
+    style: AlertStyle
+    # Owner turned notifications off; a guest has no owner and is never suppressed.
+    suppressed: bool
+
+    @classmethod
+    def for_device(cls, device: Device) -> "PushTarget":
+        """Snapshot a device and its owner's preferences; reads ORM state, so not in a worker."""
+        owner = device.user
+        return cls(
+            device_id=device.device_id,
+            device_name=device.device_name,
+            device_type=device.device_type,
+            push_token=device.push_token or "",
+            style=AlertStyle.for_owner(owner),
+            suppressed=owner is not None and not owner.notifications_enabled,
+        )
+
+
+def _classify_fcm_invalid_argument(exc: Exception, push_token: str) -> PushOutcome:
+    """A token FCM calls invalid is dead (clear it); any other 400 is a refused request."""
+    if FCM_INVALID_TOKEN_MARKER in str(exc).lower() or FCM_TOKEN_FIELD in _fcm_fields(exc):
+        logger.warning(f"Firebase rejected token {push_token[:12]} as not a registration token")
+        return PushOutcome.TOKEN_INVALID
+    logger.error(f"Firebase refused the push to {push_token[:12]} as invalid: {exc}")
+    return PushOutcome.REJECTED
+
+
+def _fcm_fields(exc: Exception) -> set[str]:
+    """The fields an FCM 400 names in its google.rpc.BadRequest details, if any."""
+    response = getattr(exc, "http_response", None)
+    if response is None:
+        return set()
+    try:
+        details = response.json().get("error", {}).get("details", [])
+    except ValueError:
+        return set()
+    return {
+        violation.get("field", "")
+        for detail in details
+        for violation in detail.get("fieldViolations", [])
+    }
 
 
 class NotificationService:
@@ -165,9 +234,9 @@ class NotificationService:
         """
         if not settings.firebase_enabled:
             logger.warning("Firebase is not configured; dropping Android push")
-            return PushOutcome.TRANSIENT_FAILURE
+            return PushOutcome.NOT_CONFIGURED
 
-        from firebase_admin import messaging
+        from firebase_admin import exceptions, messaging
 
         style = style or AlertStyle()
         try:
@@ -181,6 +250,8 @@ class NotificationService:
         except (messaging.UnregisteredError, messaging.SenderIdMismatchError):
             logger.warning(f"Firebase rejected token {push_token[:12]} as dead")
             return PushOutcome.TOKEN_INVALID
+        except exceptions.InvalidArgumentError as exc:
+            return _classify_fcm_invalid_argument(exc, push_token)
         except Exception:
             log_exception(logger, "Firebase push failed", token=push_token[:12])
             return PushOutcome.TRANSIENT_FAILURE
@@ -200,7 +271,7 @@ class NotificationService:
         """
         if not settings.apns_enabled:
             logger.warning("APNs is not configured; dropping iOS push")
-            return PushOutcome.TRANSIENT_FAILURE
+            return PushOutcome.NOT_CONFIGURED
         # It becomes a URL path segment (SEC-016); APNs would answer BadDeviceToken.
         if not APNS_TOKEN_PATTERN.fullmatch(push_token):
             logger.warning(f"Refusing APNs token {push_token[:12]}: not hex")
@@ -285,26 +356,26 @@ class NotificationService:
         _apns_token = (token, now)
         return token
 
-    def send_alert_to(self, device: Device) -> PushOutcome:
+    def send_alert_to(self, target: PushTarget) -> PushOutcome:
         """Send the standard alert to one device, honouring owner preferences.
 
-        Transient failures retry with backoff; a rejected token never retries.
+        Touches no session and no ORM object, so it is safe in a worker thread
+        (R-005). Only a transient failure retries, with linear backoff; a
+        rejected token or an unconfigured provider never does. One call takes
+        at most ``PUSH_TARGET_WORST_CASE_SECONDS``.
         """
-        owner = device.user
-        if owner is not None and not owner.notifications_enabled:
-            logger.info(f"Skipping push to {device.device_id}: owner has notifications off")
+        if target.suppressed:
+            logger.info(f"Skipping push to {target.device_id}: owner has notifications off")
             return PushOutcome.SUPPRESSED
-
-        style = AlertStyle.for_owner(owner)
 
         outcome = PushOutcome.TRANSIENT_FAILURE
         for attempt in range(PUSH_MAX_RETRIES):
             outcome = self.send(
-                device.device_type,
-                device.push_token or "",
+                target.device_type,
+                target.push_token,
                 ALERT_NOTIFICATION_TITLE,
                 ALERT_NOTIFICATION_BODY,
-                style,
+                target.style,
             )
             if outcome is not PushOutcome.TRANSIENT_FAILURE:
                 return outcome
@@ -313,7 +384,7 @@ class NotificationService:
             if remaining:
                 delay = PUSH_RETRY_BACKOFF_SECONDS * (attempt + 1)
                 logger.info(
-                    f"Retrying push to {device.device_id} in {delay}s "
+                    f"Retrying push to {target.device_id} in {delay}s "
                     f"({remaining} attempt(s) left)"
                 )
                 # Runs in a worker thread via gather_with_limit, never the event loop.
@@ -373,5 +444,8 @@ class NotificationService:
                 "token_uri": "https://oauth2.googleapis.com/token",
             }
         )
-        _firebase_app = firebase_admin.initialize_app(certificate)
+        # The SDK's own default is 120 s per request; PUSH_TARGET_WORST_CASE_SECONDS assumes ours.
+        _firebase_app = firebase_admin.initialize_app(
+            certificate, options={"httpTimeout": PUSH_TIMEOUT_SECONDS}
+        )
         return _firebase_app

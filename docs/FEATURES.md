@@ -7,6 +7,9 @@ live in [`AUDIT.md`](AUDIT.md), and this file only cites their IDs.
 
 Last mapped: 2026-12-05, on branch `bugfix/audit-remediation` (after `5f72a22`),
 while batch B1 (invite-based joining, decision D1) was still being written.
+On 2026-12-13 the test counts and four rows were corrected against HEAD `aac5070`
+(duplicate email, remove member, check for updates, Android release build), and
+the terms, consent and retention rows against the uncommitted R-001 / R-011 work.
 Reviewer F, read from the code. Nothing was built, run or installed for this
 pass.
 
@@ -22,7 +25,7 @@ pass.
 | **superseded** | Promised by a planning doc that a working doc has since overruled. Listed so it is not forgotten, but not owed |
 
 "Done" means the code exists and its tests passed when the suites were last run
-(2026-12-05: backend 146, mobile 201, web 41). It does **not** mean the feature
+(2026-12-13: backend 451, mobile 347, web 124). It does **not** mean the feature
 was exercised on a phone. Android has run on one real phone (S24 Ultra, per
 `PENDING.md`, not re-checked here). iOS has never been built.
 
@@ -72,7 +75,7 @@ suggestion of Sentry monitoring, which is FEAT-020.
 | Feature | Promised in | Status | Evidence |
 |---|---|---|---|
 | Register with email + password | SPEC, DOCS §1.1, P1, API | done | `backend/src/routes/auth.py:42`; `test_auth.py::TestRegister` |
-| Duplicate email shown as a field error | API, CLAUDE (`VAL_*` highlights) | broken | returns `AUTH_001` 409, so no field highlight: BE-019 |
+| Duplicate email shown as a field error | API, CLAUDE (`VAL_*` highlights) | done | `EmailTakenError` → `VAL_006` (`routes/auth.py:162`, `constants.py:329`), a field error: BE-019 |
 | Login, JWT issued | SPEC, DOCS §1.1, API | done | `auth.py:70`; `test_auth.py::TestLogin` |
 | bcrypt password hashing | DOCS §1.1, BRIEF | done | `backend/src/services/auth_service.py` (`hash_password`) |
 | Token expiry (D5: 15-minute access token, 7-day sliding session) | DOCS §1.1, D5 | done | `session_service.py`, `backend/src/utils/constants.py` (M2a) |
@@ -88,7 +91,7 @@ suggestion of Sentry monitoring, which is FEAT-020.
 | Password strength meter, confirm-match hint (mobile) | CANVAS-M, UIB | done | `RegisterScreen.tsx:57-68`, `:157-165` |
 | Confirm password (web) | CANVAS-W | done | `web/src/pages/AuthPage.tsx:45-68` |
 | Live "email available" check at sign-up | CANVAS-M, UIB | missing | shows "Looks good" (format only) at `RegisterScreen.tsx:91-96`: FEAT-018 |
-| Privacy-policy consent checkbox at sign-up | CANVAS-M, CANVAS-W | done | `RegisterScreen.tsx:173-181`; git `5e6f50b`, `6f5278a` |
+| Terms and privacy consent checkbox at sign-up | CANVAS-M, CANVAS-W | done | `RegisterScreen.tsx` (replaced by an "already accepted" line when this phone has accepted the current version); `web/src/pages/AuthPage.tsx`; D11, D13, R-001 |
 | Session restore on launch (splash) | CANVAS-M, UIB, frontend/README | done | `frontend/src/navigation/RootNavigator.tsx:20` |
 | `AUTH_002`/`AUTH_003` end the session; other `AUTH_*` are banners | CLAUDE (says all `AUTH_*`), D4 | done | per D4. CLAUDE wording drift: FE-012 |
 | Profile: display name, avatar, edit, "Admin since" | CANVAS-M (profile row), CANVAS-W (Account) | missing | web draws them disabled (`SettingsPage.tsx:105,113`): FEAT-008 |
@@ -131,7 +134,7 @@ suggestion of Sentry monitoring, which is FEAT-020.
 | Admin creates / lists / revokes invite codes (API) | D1 | partial (B1) | `backend/src/routes/networks.py:52`, `:79`, `:95` |
 | Redeem invite: signed-in user (`POST /networks/join`) or guest (`invite_code` on register) | D1 | partial (B1) | `networks.py:109`; `devices.py:98-112`; `backend/src/schemas/device.py:39` |
 | Invite UI: show code/QR (admin), enter or scan code (joiner), both apps | D1 | missing | nothing in `frontend/src` or `web/src`: FEAT-001 (critical) |
-| Member list and remove member | D1 ("admin can remove a member") | partial | `NetworkService.remove_member` (`network_service.py:179`) has no route and no UI: FEAT-002 |
+| Member list and remove member | D1 ("admin can remove a member") | done | `DELETE /networks/members/{member_user_id}` (`routes/networks.py`), `removeMember` in both apps, mobile Network members screen and web MembersSection: FEAT-002 |
 | Show current network name / router MAC; rename network | SPEC (Settings), CANVAS-W (WiFi networks, WiFi status tile), frontend/README | missing | `SettingsPage.tsx:347-360` disabled. The mobile Settings docstring promises it, but the screen has no row (`SettingsScreen.tsx:1`): FEAT-009 |
 | Several networks per user | ARCH (extension points), SPEC (Phase 2+) | deferred | see the Deferred table |
 
@@ -219,8 +222,8 @@ suggestion of Sentry monitoring, which is FEAT-020.
 | Push / Sound / Vibration toggles | CANVAS-M | partial | server preferences only (`:145-180`): REL-011 |
 | Notifications screen (alert on silent) | CANVAS-M (updated), git `c76d8d2` | done | `NotificationSettingsScreen.tsx:62-91` |
 | Version row | CANVAS-M | done | `SettingsScreen.tsx:190` (version mismatch: REL-019) |
-| Check for updates | CANVAS-M, UIB | broken | always says "latest": REL-019 |
-| Terms of service | CANVAS-M, CANVAS-W, UIB | missing | no document. Mobile row inert (FE-011), web button disabled: FEAT-012 |
+| Check for updates | CANVAS-M, UIB | superseded | the row was removed rather than faked (REL-019, PLAY-036); Play handles updates. A server-side minimum-version prompt is PLAY-045 |
+| Terms of service | CANVAS-M, CANVAS-W, UIB | done | versioned in `web/legal/documents.json`; both Settings rows open it: FEAT-012, PLAY-003 |
 | Privacy policy screen, reachable signed out | CANVAS-M, git `5e6f50b` | done | `frontend/src/navigation/AuthNavigator.tsx:34`, `AppNavigator.tsx:37`. Accuracy: REL-016 |
 | Profile screen (email, member since, change password) | CANVAS-M, frontend/README | done | `frontend/src/screens/AppStack/ProfileScreen.tsx:93-143` |
 
@@ -263,12 +266,12 @@ suggestion of Sentry monitoring, which is FEAT-020.
 | Feature | Promised in | Status | Evidence |
 |---|---|---|---|
 | Privacy policy, in app and on the web, sharing one text | CANVAS-M, CANVAS-W | partial | written. It omits data the app collects: REL-016 |
-| Consent gate at sign-up | CANVAS-M, CANVAS-W | done | git `5e6f50b`, `6f5278a` |
-| Terms of service | CANVAS-M/W, UIB | missing | FEAT-012 |
+| Terms accepted once, where first needed (Sign up for accounts, Join network for guests; no launch screen) | CANVAS-M, CANVAS-W, D11, D13 | done | `RegisterScreen.tsx`, `JoinNetworkScreen.tsx`, `useTermsSync.ts`; `frontend/__tests__/consent.test.tsx`: R-001, FEAT-022 |
+| Terms of service (versioned; re-prompt on `TERMS_VERSION` change, `POST /auth/terms`) | CANVAS-M/W, UIB | done | `backend/tests/test_terms.py`: FEAT-012, PLAY-003 |
 | Account deletion (in app and on the web) | Play policy, policy text | missing | REL-003 |
 | Prominent disclosure before collecting location | Play policy | missing | REL-007 |
 | Data safety form, listing, closed test | Play | missing (owner) | REL-021 |
-| Data retention as stated (90 days) | policy text | missing | REL-016, BE-004 |
+| Alert-history retention as stated (90 days) | policy text | done | `AlertService.prune_expired_logs`, `ALERT_LOG_RETENTION_DAYS`, hourly gate; `test_alerts.py::TestAlertLogRetention`: R-011 |
 
 ## Platform
 
@@ -281,7 +284,7 @@ suggestion of Sentry monitoring, which is FEAT-020.
 | Error-code vocabulary shared by both apps | CLAUDE | partial | FE-012 |
 | Migrations match the models | DEVELOPMENT | done | verified at `e4d060a` (old FEATURES). B1 adds `0007` (was `f3b8d2a61c47`), not yet verified |
 | Docker compose: API + PostgreSQL | DEPLOY | done | `backend/docker/docker-compose.yml`. Default password: SEC-010 |
-| Android release build Play accepts (API 36, signing, AAB, 16 KB) | DEPLOY | missing | REL-001, REL-002, REL-008, REL-019 |
+| Android release build Play accepts (API 36, signing, AAB, 16 KB) | DEPLOY | partial | targetSdk 36, release signing from BMD_UPLOAD_* (refuses debug/unsigned), `bundle:android` AAB, R8, 16 KB alignment all in place; the only AAB built so far is signed with a throwaway key: the owner's upload key is still missing. REL-001, REL-002, REL-008, REL-019 |
 | iOS build | SPEC, DOCS, README | partial | never built: PEND item 2, FEAT-017 |
 | macOS / Windows apps | SPEC wk 4-5, DOCS §1.2, README | missing | no native projects: FEAT-017 |
 | Offline handling (no-connection state) | SPEC wk 5-6 and pre-launch checklist | missing | FEAT-016 |

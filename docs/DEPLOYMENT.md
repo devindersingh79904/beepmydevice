@@ -37,7 +37,7 @@ origin also works -- see **Dashboard** below.
 - A server with Docker and Docker Compose
 - A DNS A record for `beepmydevice.com` pointing at it
 - PostgreSQL 12+, either containerised or managed. **17 is what the suite
-  is run against** (146 tests, every migration) and what compose and CI
+  is run against** (451 tests on 2026-12-13, every migration) and what compose and CI
   pin; anything from 12 up should work, but 17 is the verified one
 - Firebase service-account credentials
 - An APNs `.p8` key, its key ID and your team ID
@@ -127,10 +127,10 @@ unset for a real deploy and keep the explicit step above.
 
 Before either, the entrypoint validates the configuration once with
 `python -m src.check_config`, which needs no database. Invalid settings (for
-example production without SMTP, or `localhost` in `CORS_ORIGINS`) stop the
-container at once with `[entrypoint] configuration invalid; not retrying` and
-one line per problem; the migration retry is left for a database that is not
-ready yet. Neither that message nor the app's own startup error repeats the
+example production without SMTP, with `SMTP_USE_TLS=False`, or `localhost` in
+`CORS_ORIGINS`) stop the container at once with
+`[entrypoint] configuration invalid; not retrying` and one line per problem;
+the migration retry is left for a database that is not ready yet. Neither that message nor the app's own startup error repeats the
 rejected input, so no secret reaches the deploy log (DEP-020).
 
 Both paths run `python -m alembic upgrade head` through `migrations/env.py`, so
@@ -140,11 +140,21 @@ its next migration) has that row rewritten to the matching number before
 Alembic reads it, in the same transaction. **No `alembic stamp` or other manual
 step is needed** — `alembic current` simply reports the number afterwards.
 
+Migration `0012` (R-011) only adds two indexes on `alert_logs` (GIN on
+`target_devices`, btree on `wifi_id`); `downgrade -1` drops them and loses no
+data. `CREATE INDEX` locks `alert_logs` against writes while it builds, which is
+brief at today's size. From that release the API also deletes alert history
+older than 90 days (`ALERT_LOG_RETENTION_DAYS`) in its periodic pass, at most
+once an hour (`ALERT_LOG_PRUNE_INTERVAL_SECONDS`); there is
+no new environment variable.
+
 Two container settings worth knowing:
 
 - **`LOG_FILE_PATH` should be empty in a container**, which is now the default
   in code and in the image (DEP-008); a set path adds a file rotating at 10 MB,
-  five kept. Logs then go to stdout,
+  five kept. If the rotation is refused (on Windows, another process holding
+  the file: pytest beside a dev server), the file keeps growing, one line goes
+  to stderr, and rotation is tried again after 60 s (R-013). Logs then go to stdout,
   where `docker logs` and every hosting platform read them. A log file inside a
   container is written to a layer discarded when the container is replaced, so
   the lines you most want after a crash are the ones guaranteed to be gone.

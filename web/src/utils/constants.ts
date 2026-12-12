@@ -72,6 +72,13 @@ export const DEFAULT_PAGE_SIZE = 20;
 export const MAX_PAGE_SIZE = 100;
 export const FIRST_PAGE = 1;
 
+/**
+ * Most devices one `POST /alerts/send` may name; more 422s. Shared with the
+ * backend (`MAX_ALERT_TARGETS`, one page of the device list): change together.
+ * An empty list, the whole network, is how a sender reaches more.
+ */
+export const MAX_ALERT_TARGETS = MAX_PAGE_SIZE;
+
 export const BANNER_AUTO_DISMISS_MS = 5_000;
 
 /** Status-socket reconnect backoff: doubles from the floor up to the cap. */

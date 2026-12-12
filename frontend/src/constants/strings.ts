@@ -116,6 +116,10 @@ export const LEGAL_STRINGS = {
     'I have read and accept the Terms of Service and Privacy Policy',
   ACCEPT_BUTTON: 'Accept and continue',
   SIGN_OUT: 'Sign out',
+  /** Signed out: an account holds its own acceptance, asked for after sign-in. */
+  SIGN_IN_INSTEAD: 'Sign in instead',
+  ACCEPTED_PREFIX: 'You have accepted the ',
+  ACCEPTED_SUFFIX: ' on this phone.',
   TERMS_ROW: 'Terms of service',
   PRIVACY_ROW: 'Privacy policy',
 } as const;

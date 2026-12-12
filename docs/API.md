@@ -105,7 +105,7 @@ The register, login and refresh responses share one shape:
 
 ```json
 { "user_id": "uuid", "token": "…", "token_type": "Bearer", "expires_at": "…",
-  "refresh_token": "…", "refresh_expires_at": "…", "terms_version": "2026-12-05" }
+  "refresh_token": "…", "refresh_expires_at": "…", "terms_version": "2026-12-13" }
 ```
 
 Clients renew the access token shortly before `expires_at`, and once more on an
@@ -132,6 +132,7 @@ the proxy's address.
 | `POST /auth/reset-password` | 10 / 15 minutes | address |
 | `POST /devices/register` | 60 / hour; 10 / hour for a new guest | address |
 | Invite redemption (`/networks/join`, `invite_code` at registration) | 10 / 15 minutes | address |
+| `POST /devices/scan` | 30 / 15 minutes | address |
 | `PUT /devices/{id}/heartbeat` | 10 / minute, counted after authentication | device |
 
 The numbers are named constants in `backend/src/utils/constants.py`.
@@ -139,7 +140,7 @@ The numbers are named constants in `backend/src/utils/constants.py`.
 ### POST /auth/register
 
 ```json
-{ "email": "user@example.com", "password": "at-least-8-chars", "terms_version": "2026-12-05" }
+{ "email": "user@example.com", "password": "at-least-8-chars", "terms_version": "2026-12-13" }
 ```
 
 Returns `201` with the session tokens above, so the client can register its
@@ -200,6 +201,39 @@ itself, which covers a session the server had already ended.
 
 Ends every session of the caller's account, this one included, and closes their
 status sockets. Requires a valid access token.
+
+### POST /auth/terms
+
+```json
+{ "terms_version": "2026-12-13" }
+```
+
+Records that the signed-in caller accepted the current Terms of Service and
+Privacy Policy. Both apps call it when `TERMS_VERSION` has changed since the
+account last accepted ("We updated our terms"). The mobile app also calls it
+without showing the terms again when this phone already accepted the current
+version (Join network as a guest) and the account signing in holds an older or
+no version (`useTermsSync`, AUDIT D11). Sign-up records acceptance itself, so a
+new account never calls it. Returns
+`{ "terms_version": "…", "terms_accepted_at": "…" }` in `data`.
+
+Errors: `VAL_005` the version is missing or not the current one · `AUTH_003`
+the account no longer exists.
+
+### DELETE /auth/account
+
+```json
+{ "password": "…" }
+```
+
+Deletes the caller's account at once, with everything that cascades from it:
+its phones, every network it owns (with every device in it, guests' and
+members' included), their invites and alert history, and its memberships of
+other networks. Every session ends and its status sockets close. The password is
+required so a stolen but still-valid token cannot delete the account.
+
+Errors: `AUTH_001` wrong password (the session stays valid) · `AUTH_003` the
+account no longer exists.
 
 ### PUT /auth/change-password
 
@@ -370,7 +404,9 @@ Two simultaneous first registrations on one BSSID end in one network, not an
 error.
 
 Errors: `VAL_002` malformed or placeholder `wifi_mac` (`02:00:00:00:00:00` is
-what Android reports without location access) · `DEVICE_003` unsupported
+what Android reports without location access; the whole value must be the MAC,
+so surrounding whitespace or a trailing newline is rejected, not stripped;
+case and `:`/`-` are free) · `DEVICE_003` unsupported
 `device_type` · `AUTH_003` a user token was supplied but is invalid (an expired
 session must not silently downgrade a device into a guest) · `INVITE_002` a
 guest without an invite · `INVITE_001` the invite is unknown, expired, revoked
@@ -455,7 +491,8 @@ way these rows ever appear.
 
 Every field is a claim by that client and is stored for display only. A
 discovered device has no push token and can never be alerted. The one thing
-verified is `wifi_mac`: it must name a network the caller already administers.
+verified is `wifi_mac`: it must name a network the caller already administers,
+and it is validated exactly as at registration (a placeholder BSSID is `422`).
 A scan never *creates* a network -- if it could, naming a MAC would be enough
 to claim the router it belongs to.
 
@@ -500,7 +537,10 @@ would let a caller probe which ids exist on networks they cannot see.
 { "device_ids": ["uuid-1", "uuid-2"] }
 ```
 
-An empty `device_ids` targets every device on the sender's network.
+An empty `device_ids` targets every device on the sender's network. At most
+100 ids (`MAX_ALERT_TARGETS`); more is `422`. The web dashboard applies the
+same cap before sending (`web/src/utils/constants.ts`, paired with the backend
+schema), so a larger selection is refused in the dialog, not by the server.
 
 Returns `200`:
 
@@ -533,7 +573,9 @@ merely hidden — a guest holds only a device token and cannot authenticate here
 
 Errors: `ALERT_001` targets on different networks (400) · `ALERT_002` no
 targets available (400) · `ALERT_003` permission denied (403) · `ALERT_004`
-push delivery failed (per device, inside a 200) · `ALERT_005` a guest attempted
+push delivery failed (per device, inside a 200) · `PUSH_001` the server has no
+credentials for that device's push provider (per device, inside a 200; not
+retried, and the device keeps its push token) · `ALERT_005` a guest attempted
 to send (403).
 
 `ALERT_005` is what a guest gets for presenting its `device_token` here. That is
@@ -555,6 +597,10 @@ from a *different* WiFi MAC, so the proximity guarantee no longer covers it.
 ### GET /alerts/logs
 
 Query: `page`, `limit`. Returns the caller's alert history, newest first.
+
+Alert history is kept 90 days (`ALERT_LOG_RETENTION_DAYS`); older rows are
+deleted by the API's periodic pass, at most once an hour
+(`ALERT_LOG_PRUNE_INTERVAL_SECONDS`), so neither log endpoint returns them.
 
 ### GET /alerts/logs/device/{device_id}
 

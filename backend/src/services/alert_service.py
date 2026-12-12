@@ -1,15 +1,16 @@
 """Alert authorization, routing and audit logging."""
 
 import uuid
+from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy import delete, func, select
+from sqlalchemy.orm import Session, selectinload
 
 from src.models.alert_log import AlertLog
 from src.models.device import Device
 from src.services.device_service import effective_status, in_network_now, is_alertable
 from src.services.network_service import dashboard_network_id, is_admin_or_member
-from src.utils.constants import MSG_NO_NETWORK, MSG_NOT_NETWORK_MEMBER
+from src.utils.constants import ALERT_LOG_RETENTION_DAYS, MSG_NO_NETWORK, MSG_NOT_NETWORK_MEMBER
 from src.utils.logger import get_logger
 
 logger = get_logger("alert_service")
@@ -51,7 +52,8 @@ class AlertService:
         """Run the three authorization checks and return the approved targets.
 
         Returns:
-            The network the alert is scoped to, and the devices to beep.
+            The network the alert is scoped to, and the devices to beep, each
+            with its owner loaded (one query, not one per device).
 
         Raises:
             PermissionError: If the targets span multiple networks, or the
@@ -70,7 +72,11 @@ class AlertService:
     ) -> tuple[uuid.UUID, list[Device]]:
         """Authorize an explicit target list."""
         targets = list(
-            self._db.execute(select(Device).where(Device.device_id.in_(device_ids))).scalars()
+            self._db.execute(
+                select(Device)
+                .options(selectinload(Device.user))
+                .where(Device.device_id.in_(device_ids))
+            ).scalars()
         )
         missing = set(device_ids) - {target.device_id for target in targets}
         if missing:
@@ -105,7 +111,11 @@ class AlertService:
         """
         wifi_id = self._current_network(sender_id)
         self._require_member(sender_id, wifi_id)
-        targets = list(self._db.execute(select(Device).where(in_network_now(wifi_id))).scalars())
+        targets = list(
+            self._db.execute(
+                select(Device).options(selectinload(Device.user)).where(in_network_now(wifi_id))
+            ).scalars()
+        )
         if not targets:
             raise NoReachableTargetsError("No devices on this network are currently reachable")
         return wifi_id, targets
@@ -197,6 +207,18 @@ class AlertService:
             ).scalars()
         )
         return alerts, total
+
+    def prune_expired_logs(self) -> int:
+        """Delete alert history older than ALERT_LOG_RETENTION_DAYS, on every network.
+
+        Returns:
+            How many rows were deleted.
+        """
+        cutoff = datetime.now(timezone.utc) - timedelta(days=ALERT_LOG_RETENTION_DAYS)
+        pruned = self._db.execute(delete(AlertLog).where(AlertLog.created_at < cutoff)).rowcount
+        if pruned:
+            logger.info(f"Pruned {pruned} alert log(s) older than {ALERT_LOG_RETENTION_DAYS} days")
+        return int(pruned)
 
     def log_alert(
         self,

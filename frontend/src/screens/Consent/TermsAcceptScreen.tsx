@@ -1,8 +1,17 @@
 /**
- * Accept the current Terms of Service and Privacy Policy (D11): on first
- * launch while signed out (a guest's acceptance, kept on this install), and
- * again for anyone whenever TERMS_VERSION changes (an account's acceptance is
- * recorded by the server).
+ * Accept a new version of the Terms of Service and Privacy Policy (D11). The
+ * first acceptance is never made here: it is the checkbox on Sign up (an
+ * account) or on Join network (a guest). This screen is reached only when
+ * TERMS_VERSION has moved past what was accepted:
+ *
+ * - signed out, by an install that accepted an earlier version as a guest. It
+ *   may sign in instead, and is then asked as the account, at most once;
+ * - signed in, by an account whose server record is out of date and whose
+ *   install does not hold the current version either (when it does, the
+ *   server is told without this screen; `useTermsSync`).
+ *
+ * Accepting as an account is also recorded on this install by `useTermsSync`,
+ * so signing out later asks for nothing again.
  */
 
 import React, {useState} from 'react';
@@ -33,15 +42,15 @@ interface ActionsProps {
   canAccept: boolean;
   isSubmitting: boolean;
   onAccept: () => Promise<void>;
-  /** Only an account can decline: it signs out. */
-  onSignOut?: () => Promise<void>;
+  /** The way out that is not accepting: sign out, or sign in instead. */
+  exit: {label: string; onPress: () => Promise<void> | void};
 }
 
 function Actions({
   canAccept,
   isSubmitting,
   onAccept,
-  onSignOut,
+  exit,
 }: ActionsProps): React.JSX.Element {
   return (
     <View style={styles.actions}>
@@ -53,15 +62,13 @@ function Actions({
         disabled={!canAccept}
         isLoading={isSubmitting}
       />
-      {onSignOut !== undefined ? (
-        <Button
-          label={T.SIGN_OUT}
-          variant="ghost"
-          onPress={() => {
-            onSignOut().catch(() => undefined);
-          }}
-        />
-      ) : null}
+      <Button
+        label={exit.label}
+        variant="ghost"
+        onPress={() => {
+          Promise.resolve(exit.onPress()).catch(() => undefined);
+        }}
+      />
     </View>
   );
 }
@@ -74,8 +81,11 @@ export function TermsAcceptScreen(): React.JSX.Element {
   const [hasAgreed, setAgreed] = useState(false);
   const [isSubmitting, setSubmitting] = useState(false);
 
-  // An account that accepted an earlier version is told what changed.
-  const isUpdate = isAuthenticated && user?.terms_version !== null;
+  // Whoever accepted an earlier version is told what changed. Signed out, this
+  // screen is only reached by a guest whose accepted version is out of date.
+  const isUpdate = isAuthenticated
+    ? user?.terms_version !== null
+    : consent.hasStaleTerms;
 
   const onAccept = async (): Promise<void> => {
     setSubmitting(true);
@@ -109,7 +119,11 @@ export function TermsAcceptScreen(): React.JSX.Element {
           canAccept={hasAgreed}
           isSubmitting={isSubmitting}
           onAccept={onAccept}
-          onSignOut={isAuthenticated ? logout : undefined}
+          exit={
+            isAuthenticated
+              ? {label: T.SIGN_OUT, onPress: logout}
+              : {label: T.SIGN_IN_INSTEAD, onPress: consent.deferTerms}
+          }
         />
       </ScrollView>
     </Screen>

@@ -1,5 +1,6 @@
 """WebSocket connection registry and status broadcasting."""
 
+import asyncio
 import uuid
 from collections.abc import Callable, Collection
 from datetime import datetime, timezone
@@ -7,13 +8,15 @@ from datetime import datetime, timezone
 from fastapi import WebSocket
 
 from src.services.session_service import Principal
-from src.utils.constants import WS_MAX_PENDING_CONNECTIONS, WsEvent
+from src.utils.constants import WS_MAX_PENDING_CONNECTIONS, WS_SEND_TIMEOUT_SECONDS, WsEvent
 from src.utils.logger import get_logger
 
 logger = get_logger("websocket_manager")
 
 # Close code 1008, "policy violation": rejects an unauthenticated socket.
 WS_POLICY_VIOLATION = 1008
+# Close code 1013, "try again later": drops a client too slow to read; it reconnects.
+WS_TRY_AGAIN_LATER = 1013
 
 
 def device_frame(
@@ -85,7 +88,10 @@ class WebSocketManager:
         return {principal.session_id for principal in self._principals.values()}
 
     async def send(self, frame: dict[str, object], audience: Collection[uuid.UUID]) -> int:
-        """Send one frame to every connection of these accounts.
+        """Send one frame to every connection of these accounts, all at once.
+
+        Each send is bounded by WS_SEND_TIMEOUT_SECONDS, so one slow client
+        cannot stall the request that announced the change (M9).
 
         Returns:
             How many connections received it.
@@ -95,10 +101,8 @@ class WebSocketManager:
             for client_id, principal in list(self._principals.items())
             if principal.user_id in audience
         ]
-        delivered = 0
-        for client_id in targets:
-            delivered += await self._deliver(client_id, frame)
-        return delivered
+        results = await asyncio.gather(*(self._deliver(client_id, frame) for client_id in targets))
+        return sum(results)
 
     async def close_user(self, user_id: uuid.UUID, keep_session: uuid.UUID | None = None) -> int:
         """Close every connection of an account but ``keep_session``'s (PLAY-054, SEC-015).
@@ -122,14 +126,19 @@ class WebSocketManager:
         """Close, with 1008, every connection whose principal is ``chosen``."""
         targets = [client_id for client_id, who in list(self._principals.items()) if chosen(who)]
         for client_id in targets:
-            websocket = self._connections.get(client_id)
-            await self.disconnect(client_id)
-            if websocket is not None:
-                try:
-                    await websocket.close(code=WS_POLICY_VIOLATION)
-                except Exception:  # pylint: disable=broad-exception-caught
-                    logger.info(f"WebSocket {client_id} was already gone")
+            await self._drop(client_id, WS_POLICY_VIOLATION)
         return len(targets)
+
+    async def _drop(self, client_id: str, code: int) -> None:
+        """Unregister a connection, then close it, waiting at most WS_SEND_TIMEOUT_SECONDS."""
+        websocket = self._connections.get(client_id)
+        await self.disconnect(client_id)
+        if websocket is None:
+            return
+        try:
+            await asyncio.wait_for(websocket.close(code=code), WS_SEND_TIMEOUT_SECONDS)
+        except Exception:  # pylint: disable=broad-exception-caught
+            logger.info(f"WebSocket {client_id} was already gone")
 
     async def disconnect(self, client_id: str) -> bool:
         """Drop a connection and remove it from the registry."""
@@ -140,13 +149,17 @@ class WebSocketManager:
         return removed
 
     async def _deliver(self, client_id: str, frame: dict[str, object]) -> int:
-        """Send a frame to one connection; 1 if it arrived, 0 if the peer is gone."""
+        """Send a frame to one connection; 1 if it arrived, 0 if the peer is gone or too slow."""
         websocket = self._connections.get(client_id)
         if websocket is None:
             return 0
         try:
-            await websocket.send_json(frame)
+            await asyncio.wait_for(websocket.send_json(frame), WS_SEND_TIMEOUT_SECONDS)
             return 1
+        except asyncio.TimeoutError:
+            logger.warning(f"Dropping WebSocket {client_id}: no frame sent in time")
+            await self._drop(client_id, WS_TRY_AGAIN_LATER)
+            return 0
         except Exception:  # pylint: disable=broad-exception-caught
             # Peer is gone; reap it so dead sockets do not accumulate.
             logger.info(f"Dropping dead WebSocket {client_id}")

@@ -1,6 +1,7 @@
 """Password reset email; with no SMTP configured nothing is sent and the link is never logged."""
 
 import smtplib
+import ssl
 from email.message import EmailMessage
 
 from src.config import settings
@@ -44,7 +45,9 @@ def send_password_reset(recipient: str, reset_url: str) -> bool:
             settings.SMTP_HOST, settings.SMTP_PORT, timeout=settings.SMTP_TIMEOUT_SECONDS
         ) as server:
             if settings.SMTP_USE_TLS:
-                server.starttls()
+                # Without a context STARTTLS checks neither the certificate nor
+                # the host name, so anyone on the path could read the link (R-004).
+                server.starttls(context=ssl.create_default_context())
             if settings.SMTP_USERNAME:
                 server.login(settings.SMTP_USERNAME, settings.SMTP_PASSWORD)
             server.send_message(message)

@@ -5,10 +5,19 @@ import {describe, expect, it} from 'vitest';
 import {
   bucketByDay,
   deliveryRate,
+  exceedsTargetLimit,
   mostAlerted,
+  sendAlert,
   targetNames,
 } from '@/services/alert.service';
+import {serveApi} from '@/test/api';
 import type {AlertLog, Device} from '@/types/models';
+import {API_ROUTES, MAX_ALERT_TARGETS} from '@/utils/constants';
+
+/** `count` distinct device IDs. */
+function ids(count: number): string[] {
+  return Array.from({length: count}, (_unused, index) => `device-${index}`);
+}
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -106,5 +115,37 @@ describe('targetNames', () => {
 
     expect(names[0]).toBe('iPhone 15 Pro');
     expect(names[1]).toContain('Removed device');
+  });
+});
+
+describe('sendAlert target limit (shared with the backend MAX_ALERT_TARGETS)', () => {
+  it('matches the server cap of one device-list page', () => {
+    expect(MAX_ALERT_TARGETS).toBe(100);
+    expect(exceedsTargetLimit(ids(MAX_ALERT_TARGETS))).toBe(false);
+    expect(exceedsTargetLimit(ids(MAX_ALERT_TARGETS + 1))).toBe(true);
+    // An empty list is the whole network, which has no limit.
+    expect(exceedsTargetLimit([])).toBe(false);
+  });
+
+  it('refuses an over-limit selection before any request, with a clear message', async () => {
+    const requests = serveApi(() => ({status: 200}));
+
+    await expect(sendAlert(ids(MAX_ALERT_TARGETS + 1))).rejects.toThrow(
+      /at most 100 devices/,
+    );
+    expect(requests).toHaveLength(0);
+  });
+
+  it('sends a selection at the limit', async () => {
+    const requests = serveApi(() => ({
+      status: 200,
+      content: {alert_id: 'alert-1', delivery_status: []},
+    }));
+
+    await sendAlert(ids(MAX_ALERT_TARGETS));
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.url).toBe(API_ROUTES.ALERT_SEND);
+    expect(requests[0]?.body).toEqual({device_ids: ids(MAX_ALERT_TARGETS)});
   });
 });

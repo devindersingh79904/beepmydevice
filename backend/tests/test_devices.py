@@ -1,11 +1,12 @@
 """Tests for /devices/* endpoints and DeviceService."""
 
+import asyncio
 import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 from sqlalchemy.orm import Session
 
 from src.models.device import Device
@@ -725,6 +726,44 @@ class TestDeviceRemoval:
         assert response.status_code == 200
         assert db.get(Device, uuid.UUID(guest["device_id"])) is None
 
+    def test_a_guest_device_token_cannot_remove_a_device(
+        self, client: TestClient, auth_headers: dict[str, str], db: Session
+    ) -> None:
+        phone = register_device(client, auth_headers)
+        guest = register_guest(client, auth_headers, device_name="Visitor")
+
+        response = client.delete(
+            f"/devices/{phone['device_id']}",
+            headers={"Authorization": f"Bearer {guest['device_token']}"},
+        )
+
+        assert response.status_code == 401
+        assert db.get(Device, uuid.UUID(phone["device_id"])) is not None
+
+    def test_runs_no_sql_on_the_event_loop(
+        self, client: TestClient, auth_headers: dict[str, str], db: Session
+    ) -> None:
+        """R-010: the admin check loads the network inside run_blocking, never on the loop."""
+        device = register_device(client, auth_headers)
+        db.expire_all()
+        on_loop: list[str] = []
+
+        def record(_conn: object, _cursor: object, statement: str, *_args: object) -> None:
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                return
+            on_loop.append(statement)
+
+        event.listen(db.connection(), "before_cursor_execute", record)
+        try:
+            response = client.delete(f"/devices/{device['device_id']}", headers=auth_headers)
+        finally:
+            event.remove(db.connection(), "before_cursor_execute", record)
+
+        assert response.status_code == 200
+        assert on_loop == []
+
 
 class TestStatusGoesStale:
     """A device that stops heartbeating must stop reading as ONLINE."""
@@ -793,3 +832,69 @@ class TestStatusGoesStale:
         response = client.get("/devices/list", headers=auth_headers)
 
         assert _content(response)[0]["status"] == DeviceStatus.OFFLINE.value
+
+
+# R-002: a MAC must be the whole value. "$" also matches before a trailing
+# newline, so a pattern used with .match let "02:00:00:00:00:00\n" through as
+# an 18-character network MAC. Surrounding whitespace is rejected, not
+# stripped: a BSSID is machine-reported, so whitespace means a malformed client.
+MALFORMED_MACS = [
+    f"{VALID_MAC}\n",
+    "02:00:00:00:00:00\n",
+    f" {VALID_MAC}",
+    f"{VALID_MAC} ",
+    f"\t{VALID_MAC}",
+    f"{VALID_MAC}\r\n",
+]
+PLACEHOLDER_FORMS = [
+    "02:00:00:00:00:00",
+    "00:00:00:00:00:00",
+    "ff:ff:ff:ff:ff:ff",
+    "02-00-00-00-00-00",
+]
+
+
+class TestMacValidation:
+    """The WiFi MAC is the trust boundary: only a well-formed, real BSSID passes."""
+
+    @pytest.mark.parametrize("mac", MALFORMED_MACS + PLACEHOLDER_FORMS)
+    def test_register_rejects(
+        self, client: TestClient, auth_headers: dict[str, str], db: Session, mac: str
+    ) -> None:
+        response = client.post(
+            "/devices/register", json=device_payload(wifi_mac=mac), headers=auth_headers
+        )
+
+        assert response.status_code == 422, response.text
+        assert db.execute(select(func.count()).select_from(WiFiNetwork)).scalar_one() == 0
+
+    @pytest.mark.parametrize("mac", MALFORMED_MACS + PLACEHOLDER_FORMS)
+    def test_heartbeat_rejects(
+        self, client: TestClient, auth_headers: dict[str, str], mac: str
+    ) -> None:
+        device = register_device(client, auth_headers)
+
+        response = client.put(
+            f"/devices/{device['device_id']}/heartbeat",
+            json={"battery_level": 50, "wifi_mac": mac},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 422, response.text
+
+    @pytest.mark.parametrize("mac", ["00:1a:2b:3c:4d:5e", "00-1A-2B-3C-4D-5E", "00-1a-2b-3c-4d-5e"])
+    def test_lowercase_and_dash_forms_are_normalised(
+        self, client: TestClient, auth_headers: dict[str, str], db: Session, mac: str
+    ) -> None:
+        device = register_device(client, auth_headers, wifi_mac=mac)
+
+        heartbeat = client.put(
+            f"/devices/{device['device_id']}/heartbeat",
+            json={"battery_level": 50, "wifi_mac": mac},
+            headers=auth_headers,
+        )
+
+        assert _content(heartbeat)["status"] == DeviceStatus.ONLINE.value
+        assert _bssid_networks(db, VALID_MAC)
+        row = db.get(Device, uuid.UUID(device["device_id"]))
+        assert row is not None and row.last_bssid == VALID_MAC

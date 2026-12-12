@@ -127,6 +127,11 @@ export const ERROR_BOUNDARY_STRINGS = {
   RELOAD: 'Reload',
 } as const;
 
+export const ALERT_STRINGS = {
+  tooManyTargets: (max: number): string =>
+    `One alert can name at most ${max} devices. Select fewer, or clear the selection to alert every device on the network.`,
+} as const;
+
 export const DASHBOARD_STRINGS = {
   ALERTABLE_LABEL: 'Can be alerted',
   ALERTABLE_ALL: 'Every device on this network',

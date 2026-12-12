@@ -368,3 +368,38 @@ class TestDiscoveredIsNotADevice:
         listed = _content(client.get("/devices/list", headers=auth_headers))
 
         assert len(listed) == 1
+
+
+class TestScanMacValidation:
+    """R-002: the scan's wifi_mac is held to the same rule as registration's."""
+
+    @pytest.mark.parametrize(
+        "mac",
+        [
+            f"{VALID_MAC}\n",
+            f" {VALID_MAC}",
+            f"{VALID_MAC} ",
+            "02:00:00:00:00:00",
+            "00:00:00:00:00:00",
+            "ff:ff:ff:ff:ff:ff",
+            "02-00-00-00-00-00\n",
+        ],
+    )
+    def test_rejects_malformed_and_placeholder_macs(
+        self, client: TestClient, auth_headers: dict[str, str], mac: str
+    ) -> None:
+        register_device(client, auth_headers)
+
+        response = _submit(client, auth_headers, [_observation("192.168.1.9")], wifi_mac=mac)
+
+        assert response.status_code == 422, response.text
+
+    @pytest.mark.parametrize("mac", ["00:1a:2b:3c:4d:5e", "00-1A-2B-3C-4D-5E"])
+    def test_accepts_lowercase_and_dash_forms(
+        self, client: TestClient, auth_headers: dict[str, str], mac: str
+    ) -> None:
+        register_device(client, auth_headers)
+
+        response = _submit(client, auth_headers, [_observation("192.168.1.9")], wifi_mac=mac)
+
+        assert response.status_code == 200, response.text

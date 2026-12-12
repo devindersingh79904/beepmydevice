@@ -5,7 +5,12 @@ from datetime import datetime
 
 from pydantic import BaseModel, EmailStr, Field
 
-from src.utils.constants import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, REFRESH_TOKEN_MAX_LENGTH
+from src.utils.constants import (
+    MAX_PASSWORD_LENGTH,
+    MIN_PASSWORD_LENGTH,
+    PASSWORD_RESET_TOKEN_MAX_LENGTH,
+    REFRESH_TOKEN_MAX_LENGTH,
+)
 
 
 class UserRegisterRequest(BaseModel):
@@ -21,7 +26,8 @@ class UserLoginRequest(BaseModel):
     """Body of POST /auth/login."""
 
     email: EmailStr
-    password: str
+    # No minimum: a wrong password answers AUTH_001, never a hint about the rules.
+    password: str = Field(max_length=MAX_PASSWORD_LENGTH)
 
 
 class UserResponse(BaseModel):
@@ -81,13 +87,13 @@ class LogoutRequest(BaseModel):
 class DeleteAccountRequest(BaseModel):
     """Body of DELETE /auth/account; the password guards against a stolen token."""
 
-    password: str
+    password: str = Field(max_length=MAX_PASSWORD_LENGTH)
 
 
 class ChangePasswordRequest(BaseModel):
     """Body of PUT /auth/change-password."""
 
-    current_password: str
+    current_password: str = Field(max_length=MAX_PASSWORD_LENGTH)
     new_password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=MAX_PASSWORD_LENGTH)
 
 
@@ -100,7 +106,7 @@ class ForgotPasswordRequest(BaseModel):
 class ResetPasswordRequest(BaseModel):
     """Body of POST /auth/reset-password."""
 
-    token: str
+    token: str = Field(max_length=PASSWORD_RESET_TOKEN_MAX_LENGTH)
     new_password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=MAX_PASSWORD_LENGTH)
 
 
