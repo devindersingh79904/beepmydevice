@@ -135,5 +135,11 @@ require('react-native').NativeModules.AlertAlarm = {
   stop: jest.fn().mockResolvedValue(undefined),
 };
 
+// The library's own mock: online, and addEventListener returns an unsubscribe.
+// A test that goes offline calls the listener it was given.
+jest.mock('@react-native-community/netinfo', () =>
+  require('@react-native-community/netinfo/jest/netinfo-mock.js'),
+);
+
 jest.mock('react-native-vector-icons/Feather', () => 'Feather');
 jest.mock('react-native-vector-icons/MaterialCommunityIcons', () => 'MCIcons');

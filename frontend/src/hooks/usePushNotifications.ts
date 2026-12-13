@@ -123,9 +123,13 @@ export function usePushNotifications(
   // Opening the app means the phone was found: stop any ringing alert.
   useAppActive(
     useCallback((): void => {
-      stopAlarm().catch(() => undefined);
+      stopAlarm().catch(error =>
+        logger.error('Could not stop the alert', error),
+      );
       if (enabled) {
-        recheck().catch(() => undefined);
+        recheck().catch(error =>
+          logger.error('Could not recheck notifications', error),
+        );
       }
     }, [enabled, recheck]),
   );

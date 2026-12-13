@@ -20,7 +20,7 @@ export function TermsUpdatePage(): ReactElement {
   const {acceptTerms, signOut} = useAuth();
   const [hasAgreed, setAgreed] = useState(false);
   const [busy, setBusy] = useState(false);
-  const errors = useApiErrors();
+  const errors = useApiErrors({fields: ['terms_version']});
 
   const submit = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
@@ -48,7 +48,7 @@ export function TermsUpdatePage(): ReactElement {
           {T.versionNote(TERMS_VERSION)}
         </p>
 
-        <ErrorBanner errors={errors.banner} onDismiss={errors.clear} />
+        <ErrorBanner errors={errors.banner} onDismiss={errors.dismissBanner} />
 
         <div className="auth-fields">
           <TermsConsent

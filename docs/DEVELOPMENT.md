@@ -34,6 +34,29 @@ cd ios && pod install && cd ..    # iOS only
 npm run ios                        # or: npm run android
 ```
 
+### Web dashboard
+
+```bash
+cd web
+npm install
+npm run dev                        # http://localhost:3000, proxies to the API on :8000
+```
+
+`npm run dev` and `npm run build` render the legal pages from
+`web/legal/documents.json` even while it still holds placeholders such as
+`[CONTACT EMAIL]`. A release build does not: `npm run build:release`, the
+dashboard's Docker image and the compose stack all run `npm run legal:check`
+first and fail on any placeholder (R-003). To run the compose stack locally
+before the owner has filled them, opt in for that build:
+
+```bash
+cd backend
+ALLOW_LEGAL_PLACEHOLDERS=true docker compose -f docker/docker-compose.yml up --build
+```
+
+That image shows placeholder legal text and must never be deployed; see
+`docs/DEPLOYMENT.md`, "Legal pages: the release gate".
+
 ### Verify
 
 - Backend: <http://localhost:8000/docs> renders Swagger
@@ -109,11 +132,13 @@ python -m alembic upgrade head
 ```
 
 Revision ids are sequential: the id is the four-digit number the file name
-starts with (`0001` … `0012`; head `0012`). `migrations/env.py` assigns the
+starts with (`0001` … `0013`; head `0013`). `migrations/env.py` assigns the
 next number itself (`process_revision_directives` in
 `migrations/revision_ids.py`); `--rev-id NNNN` still overrides it. Because
 `alembic.ini` sets `revision_environment = true`, even a plain
-`alembic revision` connects to the database in `DATABASE_URL`.
+`alembic revision`, and `alembic history`, connect to the database in
+`DATABASE_URL` and fail with `OperationalError` when none is reachable
+(MIG-002).
 
 The first ten migrations once had random hash ids. A database migrated before
 the renumbering still records one in `alembic_version`; every online Alembic

@@ -9,6 +9,8 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.database import Base
+from src.models.checks import one_of
+from src.utils.constants import DiscoverySource
 
 if TYPE_CHECKING:
     from src.models.wifi_network import WiFiNetwork
@@ -22,7 +24,10 @@ class DiscoveredDevice(Base):
     """
 
     __tablename__ = "discovered_devices"
-    __table_args__ = (UniqueConstraint("wifi_id", "ip_address", name="uq_discovered_wifi_ip"),)
+    __table_args__ = (
+        UniqueConstraint("wifi_id", "ip_address", name="uq_discovered_wifi_ip"),
+        one_of("discovered_via", DiscoverySource, "ck_discovered_devices_discovered_via"),
+    )
 
     discovered_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4

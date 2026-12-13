@@ -40,7 +40,9 @@ export function useDeviceAlertHistory(
   }, [deviceId]);
 
   useEffect(() => {
-    refresh().catch(() => undefined);
+    refresh().catch(error =>
+      logger.error('Could not load alert history', error),
+    );
   }, [refresh]);
 
   return {alerts, isLoading, refresh};

@@ -15,6 +15,7 @@ import type {ApiError, ApiResponse} from '../src/types/api';
 import type {AuthToken} from '../src/types/user';
 import {
   apiClient,
+  SUPERSEDED_ERROR,
   createApiClient,
   setUnauthorizedHandler,
 } from '../src/utils/api-client';
@@ -460,10 +461,138 @@ describe('api client session refresh (FEAT-003, D4)', () => {
       throw new AxiosError('Network Error', 'ERR_NETWORK', config);
     });
 
-    await expect(client.get('/devices/list')).rejects.toEqual([EXPIRED]);
+    // Said as unreachable: the AUTH_002 is hidden from the user.
+    await expect(client.get('/devices/list')).rejects.toEqual([
+      {code: 'SYS_001', message: API_STRINGS.UNREACHABLE},
+    ]);
 
     expect(ended).not.toHaveBeenCalled();
     expect(await credentials.getRefreshToken()).toBe('refresh-1');
+  });
+
+  /** Signs in as someone else while the refresh is in flight, then answers it. */
+  function signInDuringRefresh(
+    answer: (config: InternalAxiosRequestConfig) => AxiosResponse,
+  ): AxiosAdapter {
+    return async config => {
+      if (config.url === API_ROUTES.REFRESH) {
+        refreshBodies.push(JSON.parse(String(config.data)));
+        await credentials.clearSessionTokens();
+        await credentials.saveSessionTokens(
+          issuedTokens('other-access', 'other-refresh'),
+        );
+        return answer(config);
+      }
+      bearers.push(String(config.headers[AUTHORIZATION_HEADER] ?? ''));
+      return failWith(config, 401, [EXPIRED]);
+    };
+  }
+
+  it('does not write a refresh back over a session signed in meanwhile', async () => {
+    await storeSession('old-access', 3_600_000);
+    const client = createApiClient();
+    client.defaults.adapter = signInDuringRefresh(config =>
+      ok(config, issuedTokens('new-access', 'refresh-2')),
+    );
+
+    // Neutral, not the AUTH_002 the new user would read as "session expired".
+    await expect(client.get('/devices/list')).rejects.toEqual([
+      SUPERSEDED_ERROR,
+    ]);
+
+    expect(refreshBodies).toEqual([{refresh_token: 'refresh-1'}]);
+    // Not replayed under the new session, which is left as it was.
+    expect(bearers).toEqual(['Bearer old-access']);
+    expect(ended).not.toHaveBeenCalled();
+    expect(await credentials.getAccessToken()).toBe('other-access');
+    expect(await credentials.getRefreshToken()).toBe('other-refresh');
+  });
+
+  it('does not end a session signed in while the old refresh was refused', async () => {
+    await storeSession('old-access', 3_600_000);
+    const client = createApiClient();
+    client.defaults.adapter = signInDuringRefresh(config =>
+      failWith(config, 401, [INVALID]),
+    );
+
+    await expect(client.get('/devices/list')).rejects.toEqual([
+      SUPERSEDED_ERROR,
+    ]);
+
+    expect(ended).not.toHaveBeenCalled();
+    expect(await credentials.getAccessToken()).toBe('other-access');
+  });
+
+  it('gives a session signed in meanwhile its own refresh, not the old one', async () => {
+    await storeSession('old-access', 3_600_000);
+    let releaseOld: () => void = () => undefined;
+    const oldHeld = new Promise<void>(resolve => {
+      releaseOld = resolve;
+    });
+    let oldStarted: () => void = () => undefined;
+    const oldInFlight = new Promise<void>(resolve => {
+      oldStarted = resolve;
+    });
+    const client = createApiClient();
+    client.defaults.adapter = async config => {
+      if (config.url === API_ROUTES.REFRESH) {
+        const body = JSON.parse(String(config.data)) as {refresh_token: string};
+        refreshBodies.push(body);
+        if (body.refresh_token === 'refresh-1') {
+          oldStarted();
+          await oldHeld;
+          return ok(config, issuedTokens('old-renewed', 'refresh-2'));
+        }
+        return ok(config, issuedTokens('new-renewed', 'new-refresh-2'));
+      }
+      const bearer = String(config.headers[AUTHORIZATION_HEADER] ?? '');
+      bearers.push(bearer);
+      return bearer === 'Bearer new-renewed'
+        ? ok(config, {ok: true})
+        : failWith(config, 401, [EXPIRED]);
+    };
+
+    const oldRequest = client.get('/old');
+    await oldInFlight;
+    // A new sign-in whose access token is about to expire.
+    await credentials.clearSessionTokens();
+    await credentials.saveSessionTokens({
+      ...issuedTokens('new-access', 'new-refresh'),
+      expires_at: new Date(Date.now() + 30_000).toISOString(),
+    });
+
+    // Completes while the old refresh is still held: it did not join it.
+    const response = await client.get('/new');
+    releaseOld();
+
+    expect(response.data).toEqual({content: {ok: true}});
+    await expect(oldRequest).rejects.toEqual([SUPERSEDED_ERROR]);
+    expect(refreshBodies).toEqual([
+      {refresh_token: 'refresh-1'},
+      {refresh_token: 'new-refresh'},
+    ]);
+    expect(ended).not.toHaveBeenCalled();
+    expect(await credentials.getRefreshToken()).toBe('new-refresh-2');
+  });
+
+  it('does not revive a session signed out during its refresh', async () => {
+    await storeSession('old-access', 30_000);
+    const client = createApiClient();
+    client.defaults.adapter = async config => {
+      if (config.url === API_ROUTES.REFRESH) {
+        await credentials.clearSessionTokens();
+        return ok(config, issuedTokens('new-access', 'refresh-2'));
+      }
+      bearers.push(String(config.headers[AUTHORIZATION_HEADER] ?? ''));
+      return ok(config, {ok: true});
+    };
+
+    await client.get('/health');
+
+    expect(bearers).toEqual(['']);
+    expect(ended).not.toHaveBeenCalled();
+    expect(await credentials.getAccessToken()).toBeNull();
+    expect(await credentials.getRefreshToken()).toBeNull();
   });
 
   it('ends the session on AUTH_003 without trying to refresh', async () => {
@@ -722,5 +851,87 @@ describe('websocket service', () => {
     expect(FakeSocket.instances.length).toBeLessThanOrEqual(
       WS_MAX_RECONNECT_ATTEMPTS + 1,
     );
+  });
+
+  /** Closes every socket until the service stops scheduling another. */
+  function exhaustRetries(): void {
+    for (
+      let attempt = 0;
+      attempt <= WS_MAX_RECONNECT_ATTEMPTS + 1;
+      attempt += 1
+    ) {
+      FakeSocket.instances[FakeSocket.instances.length - 1].onclose?.();
+      jest.runOnlyPendingTimers();
+    }
+  }
+
+  it('opens again on reconnectNow after giving up (PLAY-038)', () => {
+    websocketService.connect();
+    exhaustRetries();
+    const givenUp = FakeSocket.instances.length;
+    jest.runOnlyPendingTimers();
+    expect(FakeSocket.instances).toHaveLength(givenUp);
+
+    websocketService.reconnectNow();
+
+    expect(FakeSocket.instances).toHaveLength(givenUp + 1);
+    // And the backoff starts again from the first delay.
+    FakeSocket.instances[givenUp].onclose?.();
+    jest.advanceTimersByTime(WS_RECONNECT_BASE_DELAY_MS);
+    expect(FakeSocket.instances).toHaveLength(givenUp + 2);
+  });
+
+  it('opens nothing on reconnectNow while a socket is open or signed out', () => {
+    websocketService.reconnectNow();
+    expect(FakeSocket.instances).toHaveLength(0);
+
+    websocketService.connect();
+    FakeSocket.instances[0].onopen?.();
+    websocketService.reconnectNow();
+    expect(FakeSocket.instances).toHaveLength(1);
+  });
+
+  it('cuts a pending backoff short on reconnectNow', () => {
+    websocketService.connect();
+    FakeSocket.instances[0].onclose?.();
+
+    websocketService.reconnectNow();
+    expect(FakeSocket.instances).toHaveLength(2);
+
+    // The cancelled timer does not open a third.
+    jest.runOnlyPendingTimers();
+    expect(FakeSocket.instances).toHaveLength(2);
+  });
+
+  it('passes on checked frames and drops malformed ones (PLAY-027)', () => {
+    const updates: unknown[] = [];
+    const unsubscribe = websocketService.onStatusUpdate(update =>
+      updates.push(update),
+    );
+    websocketService.connect();
+    const socket = FakeSocket.instances[0];
+
+    socket.onmessage?.({data: 'not json'});
+    socket.onmessage?.({data: JSON.stringify({type: 'device_status'})});
+    socket.onmessage?.({data: JSON.stringify(['device_status'])});
+    socket.onmessage?.({
+      data: JSON.stringify({
+        type: 'device_status',
+        device_id: 'd1',
+        status: 'ONLINE',
+        battery: 'full',
+      }),
+    });
+    unsubscribe();
+
+    expect(updates).toEqual([
+      {
+        type: 'device_status',
+        device_id: 'd1',
+        status: 'ONLINE',
+        battery: null,
+        timestamp: null,
+      },
+    ]);
   });
 });

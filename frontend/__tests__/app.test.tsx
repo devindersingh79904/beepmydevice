@@ -350,6 +350,100 @@ describe('usePushNotifications: sign-out and delivery (REL-014, REL-015)', () =>
 });
 
 describe('useDeviceRegistration', () => {
+  it('skips beats while offline and registers again on reconnecting (FEAT-016)', async () => {
+    const NetInfo = jest.requireMock('@react-native-community/netinfo') as {
+      addEventListener: jest.Mock;
+    };
+    const {ConnectivityProvider} =
+      require('../src/context/ConnectivityContext') as typeof import('../src/context/ConnectivityContext');
+    const network = (state: object): void => {
+      const calls = NetInfo.addEventListener.mock.calls;
+      (calls[calls.length - 1][0] as (value: object) => void)(state);
+    };
+    jest.useFakeTimers();
+    const {result} = renderHook(
+      () => useDeviceRegistration('push-token', true, 'user-1', true, true),
+      {
+        wrapper: ({children}) => (
+          <ConnectivityProvider>{children}</ConnectivityProvider>
+        ),
+      },
+    );
+    await waitFor(() => expect(result.current.deviceId).toBe('device-1'));
+
+    await act(async () => network({isConnected: false}));
+    deviceService.sendHeartbeat.mockClear();
+    deviceService.registerDevice.mockClear();
+    await act(async () => {
+      jest.advanceTimersByTime(HEARTBEAT_INTERVAL_MS * 2);
+    });
+    expect(deviceService.sendHeartbeat).not.toHaveBeenCalled();
+
+    await act(async () => network({isConnected: true}));
+    await waitFor(() =>
+      expect(deviceService.registerDevice).toHaveBeenCalledTimes(1),
+    );
+    jest.useRealTimers();
+  });
+
+  it('keeps beating while connected though reachability says no (FEAT-016)', async () => {
+    const NetInfo = jest.requireMock('@react-native-community/netinfo') as {
+      addEventListener: jest.Mock;
+    };
+    const {ConnectivityProvider} =
+      require('../src/context/ConnectivityContext') as typeof import('../src/context/ConnectivityContext');
+    jest.useFakeTimers();
+    const {result} = renderHook(
+      () => useDeviceRegistration('push-token', true, 'user-1', true, true),
+      {
+        wrapper: ({children}) => (
+          <ConnectivityProvider>{children}</ConnectivityProvider>
+        ),
+      },
+    );
+    await waitFor(() => expect(result.current.deviceId).toBe('device-1'));
+
+    // Android's VALIDATED check failed, but the API is still reachable.
+    const calls = NetInfo.addEventListener.mock.calls;
+    await act(async () =>
+      (calls[calls.length - 1][0] as (value: object) => void)({
+        isConnected: true,
+        isInternetReachable: false,
+      }),
+    );
+    deviceService.sendHeartbeat.mockClear();
+    await act(async () => {
+      jest.advanceTimersByTime(HEARTBEAT_INTERVAL_MS);
+    });
+
+    expect(deviceService.sendHeartbeat).toHaveBeenCalled();
+    jest.useRealTimers();
+  });
+
+  it.each([
+    [true, true],
+    [false, false],
+    [undefined, null],
+  ])(
+    'reports is_network_admin %p from registration as %p (FE-014)',
+    async (flag, expected) => {
+      deviceService.registerDevice.mockResolvedValue({
+        device_id: 'device-1',
+        is_guest: false,
+        device_token: null,
+        network_name: 'Home-WiFi',
+        status: 'ONLINE',
+        ...(flag === undefined ? {} : {is_network_admin: flag}),
+      });
+      const {result} = renderHook(() =>
+        useDeviceRegistration('push-token', true, 'user-1', true, true),
+      );
+
+      await waitFor(() => expect(result.current.deviceId).toBe('device-1'));
+      expect(result.current.isNetworkAdmin).toBe(expected);
+    },
+  );
+
   it('registers this device and starts heartbeating', async () => {
     jest.useFakeTimers();
 
@@ -603,6 +697,31 @@ describe('useDeviceRegistration', () => {
     );
     expect(result.current.deviceId).toBe('device-2');
     expect(await AsyncStorage.getItem(STORAGE_KEYS.DEVICE_ID)).toBeNull();
+  });
+
+  it('forgets the old admin flag when it registers afresh', async () => {
+    deviceService.registerDevice.mockResolvedValueOnce({
+      device_id: 'device-1',
+      is_guest: false,
+      device_token: null,
+      network_name: 'Home-WiFi',
+      status: 'ONLINE',
+      is_network_admin: true,
+    });
+    const {result} = renderHook(() =>
+      useDeviceRegistration('push-token', true, 'user-1', true, true),
+    );
+    await waitFor(() => expect(result.current.isNetworkAdmin).toBe(true));
+    deviceService.registerDevice.mockRejectedValueOnce([
+      {code: 'SYS_001', message: 'offline'},
+    ]);
+
+    await act(async () => {
+      await result.current.reregister();
+    });
+
+    // Not the left network's answer: unknown until a registration says.
+    expect(result.current.isNetworkAdmin).toBeNull();
   });
 
   it('reports no WiFi instead of joining when the BSSID is unreadable', async () => {
@@ -1048,6 +1167,64 @@ describe('RootNavigator', () => {
 
     expect(await screen.findByText('CONSENT TermsAccept')).toBeTruthy();
     expect(acceptTerms).toHaveBeenCalledTimes(1);
+  });
+
+  it('tells the server for the new account when the account changes mid-request', async () => {
+    let settle: () => void = () => undefined;
+    const acceptTerms = jest.fn(
+      () =>
+        new Promise<void>(resolve => {
+          settle = resolve;
+        }),
+    );
+    const signedInAs = (userId: string): void => {
+      useAuthMock.useAuth.mockReturnValue({
+        isAuthenticated: true,
+        isLoading: false,
+        user: {...STALE_ACCOUNT, user_id: userId},
+        acceptTerms,
+      });
+    };
+    signedInAs('account-a');
+    const view = render(<RootNavigator />);
+    await waitFor(() => expect(acceptTerms).toHaveBeenCalledTimes(1));
+
+    // Account B arrives while A's request is still out.
+    signedInAs('account-b');
+    view.rerender(<RootNavigator />);
+    await act(async () => settle());
+
+    // B gets its own request instead of a splash that never ends.
+    await waitFor(() => expect(acceptTerms).toHaveBeenCalledTimes(2));
+    await act(async () => settle());
+  });
+
+  it('tries the same account again after it signs out and back in', async () => {
+    const acceptTerms = jest.fn(async () => {
+      throw new Error('offline');
+    });
+    const signedIn = {
+      isAuthenticated: true,
+      isLoading: false,
+      user: STALE_ACCOUNT,
+      acceptTerms,
+    };
+    useAuthMock.useAuth.mockReturnValue(signedIn);
+    const view = render(<RootNavigator />);
+    expect(await screen.findByText('CONSENT TermsAccept')).toBeTruthy();
+
+    useAuthMock.useAuth.mockReturnValue({
+      isAuthenticated: false,
+      isLoading: false,
+      user: null,
+      acceptTerms,
+    });
+    view.rerender(<RootNavigator />);
+    await screen.findByText('AUTH STACK');
+
+    useAuthMock.useAuth.mockReturnValue(signedIn);
+    view.rerender(<RootNavigator />);
+    await waitFor(() => expect(acceptTerms).toHaveBeenCalledTimes(2));
   });
 
   it('records an account acceptance on this install too', async () => {

@@ -8,6 +8,7 @@ import {colors, sizes} from '@styles/theme';
 
 export type IconName =
   | 'wifi'
+  | 'wifi-off'
   | 'smartphone'
   | 'monitor'
   | 'battery'

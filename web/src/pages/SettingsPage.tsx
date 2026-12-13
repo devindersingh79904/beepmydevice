@@ -1,6 +1,7 @@
 /**
- * Settings. Profile editing and network renaming have no endpoint in Phase 1,
- * so they are drawn disabled with the reason stated.
+ * Settings. The canvas also draws a display name, a profile photo and a
+ * network rename; the API serves none of them, so they are left out rather
+ * than drawn disabled (FEAT-008, FEAT-009).
  */
 
 import {useMemo, useState} from 'react';
@@ -31,7 +32,6 @@ import {useApiErrors} from '@/hooks/useApiErrors';
 import {usePreferences} from '@/hooks/usePreferences';
 import * as authService from '@/services/auth.service';
 import type {NotificationPreferences} from '@/types/models';
-import {NOT_YET_AVAILABLE} from '@/utils/constants';
 import {deviceLabel, relativeTime, shortDate} from '@/utils/format';
 
 type Section =
@@ -107,24 +107,6 @@ function AccountSection(): ReactElement {
         profile, so it cannot be confirmed or changed here.
       </p>
 
-      <div className="hr" style={{margin: 'var(--space-3) 0'}} />
-
-      <div className="setting-row">
-        <span>
-          <span className="setting-name">Display name</span>
-          <span className="setting-note">{NOT_YET_AVAILABLE}</span>
-        </span>
-        <Button disabled>Edit</Button>
-      </div>
-
-      <div className="setting-row">
-        <span>
-          <span className="setting-name">Profile photo</span>
-          <span className="setting-note">{NOT_YET_AVAILABLE}</span>
-        </span>
-        <Button disabled>Upload photo</Button>
-      </div>
-
       {session !== null && (
         <p className="setting-note">Session expires {shortDate(session.expires_at)}.</p>
       )}
@@ -156,7 +138,7 @@ function PasswordSection(): ReactElement {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   const [mismatch, setMismatch] = useState(false);
-  const errors = useApiErrors();
+  const errors = useApiErrors({fields: ['current_password', 'new_password']});
 
   const submit = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
@@ -187,7 +169,7 @@ function PasswordSection(): ReactElement {
     <form className="panel settings-section" onSubmit={event => void submit(event)}>
       <h2 className="panel-title">Change password</h2>
 
-      <ErrorBanner errors={errors.banner} onDismiss={errors.clear} />
+      <ErrorBanner errors={errors.banner} onDismiss={errors.dismissBanner} />
       {done && <p className="setting-note">Password updated.</p>}
 
       <Field
@@ -283,7 +265,7 @@ function NotificationsSection(): ReactElement {
     <section className="panel settings-section">
       <h2 className="panel-title">Notifications</h2>
 
-      <ErrorBanner errors={errors.banner} onDismiss={errors.clear} />
+      <ErrorBanner errors={errors.banner} onDismiss={errors.dismissBanner} />
 
       {rows.map(row => (
         <div className="setting-row" key={row.key}>
@@ -331,7 +313,7 @@ function GuestsSection(): ReactElement {
     <section className="panel settings-section">
       <h2 className="panel-title">Manage guests</h2>
 
-      <ErrorBanner errors={errors.banner} onDismiss={errors.clear} />
+      <ErrorBanner errors={errors.banner} onDismiss={errors.dismissBanner} />
 
       {guests.length === 0 ? (
         <p className="setting-note">No guest devices on this network.</p>
@@ -372,20 +354,6 @@ function NetworkSection(): ReactElement {
   return (
     <section className="panel settings-section">
       <h2 className="panel-title">WiFi networks</h2>
-
-      <p className="setting-note">
-        The API does not expose the network record in Phase 1 — no endpoint
-        returns its name or router MAC — so there is nothing to show or rename
-        here yet.
-      </p>
-
-      <div className="setting-row">
-        <span>
-          <span className="setting-name">Rename network</span>
-          <span className="setting-note">{NOT_YET_AVAILABLE}</span>
-        </span>
-        <Button disabled>Rename</Button>
-      </div>
 
       <p className="setting-note">
         A network belongs to the account that registered on its router first,

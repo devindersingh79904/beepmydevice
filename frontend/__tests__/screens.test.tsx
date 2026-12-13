@@ -14,6 +14,7 @@ import {ErrorProvider} from '../src/context/ErrorContext';
 import {DashboardScreen} from '../src/screens/AppStack/DashboardScreen';
 import {LoginScreen} from '../src/screens/AuthStack/LoginScreen';
 import type {Device} from '../src/types/device';
+import {SETUP_STRINGS} from '../src/constants/strings';
 import {ERROR_AUTO_CLOSE_MS} from '../src/utils/constants';
 
 jest.mock('../src/services/auth');
@@ -82,6 +83,7 @@ beforeEach(() => {
     joinWithCode: jest.fn(),
     claimThisWifi: jest.fn(),
     reregister: jest.fn(),
+    isNetworkAdmin: null,
     notificationStatus: 'granted',
     fixNotifications: jest.fn(async () => undefined),
     deliveryChecks: null,
@@ -318,6 +320,43 @@ describe('LoginScreen', () => {
 
     expect(await screen.findByText('Invalid email or password')).toBeTruthy();
   });
+
+  it('tells a signed-out guest what stops it ringing, below the form', async () => {
+    registration.deviceId = 'guest-row';
+    registration.notificationStatus = 'blocked';
+    registration.locationIssue = 'denied';
+    render(
+      <Providers>
+        <LoginScreen />
+      </Providers>,
+    );
+
+    await screen.findByTestId('login-guest-notices');
+    expect(screen.getByText(SETUP_STRINGS.NOTIFICATIONS_OFF_TITLE)).toBeTruthy();
+    expect(screen.getByText(SETUP_STRINGS.LOCATION_OFF_TITLE)).toBeTruthy();
+    // After the form in the tree, so one appearing never moves a field.
+    const tree = JSON.stringify(screen.toJSON());
+    expect(tree.indexOf('login-guest-notices')).toBeGreaterThan(
+      tree.indexOf('login-password'),
+    );
+
+    fireEvent.press(screen.getByRole('button', {name: SETUP_STRINGS.LOCATION_ALLOW}));
+    await act(async () => undefined);
+    expect(registration.fixLocation).toHaveBeenCalled();
+  });
+
+  it('shows no notices to a phone that is not a guest', async () => {
+    registration.notificationStatus = 'blocked';
+    render(
+      <Providers>
+        <LoginScreen />
+      </Providers>,
+    );
+
+    await act(async () => undefined);
+    expect(screen.queryByTestId('login-guest-notices')).toBeNull();
+    expect(screen.queryByText(SETUP_STRINGS.NOTIFICATIONS_OFF_TITLE)).toBeNull();
+  });
 });
 
 describe('DashboardScreen', () => {
@@ -347,6 +386,68 @@ describe('DashboardScreen', () => {
     expect(screen.getByText('MacBook Pro')).toBeTruthy();
   });
 
+  it.each([
+    [true, true],
+    [null, true],
+    [false, false],
+  ])(
+    'offers Scan when the network admin flag is %p: %p (FE-014)',
+    async (isNetworkAdmin, shown) => {
+      registration.isNetworkAdmin = isNetworkAdmin;
+      render(
+        <Providers>
+          <DashboardScreen />
+        </Providers>,
+      );
+
+      await screen.findByText('No devices found');
+      expect(screen.queryByText('Scan this WiFi') !== null).toBe(shown);
+    },
+  );
+
+  it('shows why the server refused a scan (FE-014)', async () => {
+    jest.spyOn(require('../src/services/discovery'), 'scanNetwork')
+      .mockResolvedValue([]);
+    deviceService.getWifiMacAddress.mockResolvedValue('00:1A:2B:3C:4D:5E');
+    deviceService.submitScan.mockRejectedValue([
+      {code: 'AUTH_004', message: 'Only the network admin can scan'},
+    ]);
+    render(
+      <Providers>
+        <DashboardScreen />
+      </Providers>,
+    );
+
+    // Found outside act: a findBy* inside one turns act's environment off
+    // while act is still open, and React warns on every update.
+    const scan = await screen.findByText('Scan this WiFi');
+    await act(async () => {
+      fireEvent.press(scan);
+    });
+
+    expect(
+      await screen.findByText('Only the network admin can scan'),
+    ).toBeTruthy();
+  });
+
+  it('submits no scan when both discovery methods failed', async () => {
+    jest.spyOn(require('../src/services/discovery'), 'scanNetwork')
+      .mockRejectedValue(new Error('mDNS unavailable'));
+    deviceService.getWifiMacAddress.mockResolvedValue('00:1A:2B:3C:4D:5E');
+    render(
+      <Providers>
+        <DashboardScreen />
+      </Providers>,
+    );
+
+    const scan = await screen.findByText('Scan this WiFi');
+    await act(async () => {
+      fireEvent.press(scan);
+    });
+
+    expect(deviceService.submitScan).not.toHaveBeenCalled();
+  });
+
   it('shows the disconnected indicator when the socket drops', async () => {
     let notifyConnection: ((connected: boolean) => void) | null = null;
     websocketService.onConnectionChange.mockImplementation(callback => {
@@ -367,6 +468,7 @@ describe('DashboardScreen', () => {
       notifyConnection?.(false);
     });
 
-    expect(screen.getByText('Reconnecting…')).toBeTruthy();
+    // Beside the count, which stays visible (FE-018).
+    expect(screen.getByText(/0 of 0 devices online · Reconnecting…/)).toBeTruthy();
   });
 });

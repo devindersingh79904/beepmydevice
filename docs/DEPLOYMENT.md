@@ -1,7 +1,8 @@
 # Deployment Guide
 
-Target: `beepmydevice.com`, hosted alongside the existing
-`devinderpansar.com` infrastructure.
+Target: the API at `api.beepmydevice.com` and the dashboard at
+`app.beepmydevice.com`, hosted alongside the existing `devinderpansar.com`
+infrastructure. (`beepmydevice.com` itself is a parked lander, not the API.)
 
 ---
 
@@ -35,12 +36,14 @@ origin also works -- see **Dashboard** below.
 ## Prerequisites
 
 - A server with Docker and Docker Compose
-- A DNS A record for `beepmydevice.com` pointing at it
+- DNS A records for `api.beepmydevice.com` and `app.beepmydevice.com` pointing at it
 - PostgreSQL 12+, either containerised or managed. **17 is what the suite
-  is run against** (451 tests on 2026-12-13, every migration) and what compose and CI
+  is run against** (530 tests on 2026-12-13, every migration through `0013`) and what compose and CI
   pin; anything from 12 up should work, but 17 is the verified one
 - Firebase service-account credentials
-- An APNs `.p8` key, its key ID and your team ID
+- An APNs `.p8` key, its key ID and your team ID (iOS only, which has not shipped;
+  mount the key into the container read-only and set `APPLE_KEY_PATH` to its
+  absolute path there -- the image copies no key)
 
 ---
 
@@ -56,7 +59,7 @@ DEBUG=False
 LOG_LEVEL=INFO
 SECRET_KEY=<a freshly generated 64-byte key, never the dev one>
 DATABASE_URL=postgresql://user:password@db-host:5432/beepmydevice
-CORS_ORIGINS=["https://beepmydevice.com"]
+CORS_ORIGINS=["https://app.beepmydevice.com"]   # or [] if the dashboard is same-origin
 APPLE_USE_SANDBOX=False
 ```
 
@@ -88,9 +91,21 @@ and store it in your secret manager.
 ```bash
 cd backend/docker
 export POSTGRES_PASSWORD='<a generated password>'   # or put it in backend/docker/.env
-docker compose up -d --build
-docker compose exec api python -m alembic upgrade head
+export IMAGE_TAG=$(git rev-parse --short HEAD)
+docker compose build
+docker tag docker-api docker-api:$IMAGE_TAG          # keep a tag to roll back to
+docker compose up -d db
+docker compose exec db pg_dump -U beepmydevice -Fc beepmydevice > pre-$IMAGE_TAG.dump
+docker compose run --rm api python -m alembic upgrade head   # new code, old containers still serving
+docker compose up -d
 ```
+
+Migrate **before** the new API starts (DEP-004): `up -d` first would serve the
+new code against the old schema until the migration ran, and every request
+touching a new table would 500. `docker compose run --rm` migrates from the new
+image in a one-off container. Take the dump every time (DEP-002); the image
+name `docker-api` is compose's default for the `api` service in this
+directory, check it with `docker compose images`.
 
 Compose refuses to start without `POSTGRES_PASSWORD`; there is no default
 password (SEC-010). Every port it publishes (5432, 8000, 8080) is bound to
@@ -106,8 +121,27 @@ image default is `127.0.0.1`). Compose sets it to its own network,
 proxy appears as the gateway. On a platform (EasyPanel and the like) set it to
 the network your proxy connects from. Never `*`: uvicorn would then believe a
 hop the client wrote itself. If it is wrong, every user shares the proxy's one
-counter and one script locks everyone out of sign-in. Check after deploying:
-the API's access log should show the real client addresses, not the proxy's.
+counter and one script locks everyone out of sign-in. Uvicorn reads it from
+the process environment, never from `backend/.env` (the app reads that file
+only to validate the value): the image and compose set it in the
+environment, and a bare `uvicorn` behind a proxy needs it exported. Check
+after deploying: the API's access log should show the real client addresses,
+not the proxy's.
+
+**Two proxies in a row (R-012).** When the TLS edge (Traefik, Caddy, a cloud
+load balancer) forwards to the dashboard's nginx, which forwards to the API,
+nginx *appends* the edge's address to `X-Forwarded-For`: the API sees
+`<client>, <edge>` from nginx. Uvicorn walks that list from the right, past
+every address in `FORWARDED_ALLOW_IPS`, and takes the first one it does not
+trust. Trusting only nginx's network therefore yields the **edge's** address
+for every user; `FORWARDED_ALLOW_IPS` must name **both** hops, e.g.
+`172.28.0.0/24,10.0.1.0/24` (compose network, edge network). In compose the
+host's edge proxy appears as the gateway `172.28.0.1`, already inside the
+default. On a platform, find the edge's network (`docker network inspect`)
+and add it. Anything left of the edge is what the client wrote and is
+ignored. The setting is validated at boot: an entry that is not an address,
+a CIDR or a `unix:` socket refuses to start, and `*` refuses to start in
+production. Per-address limits key an IPv6 client on its `/64` (SEC-020).
 
 The image builds from `backend/Dockerfile` with `backend/` as its context.
 That is the conventional location on purpose: a platform building from the
@@ -135,7 +169,7 @@ rejected input, so no secret reaches the deploy log (DEP-020).
 
 Both paths run `python -m alembic upgrade head` through `migrations/env.py`, so
 both translate an old revision id. Migration ids were renumbered to `0001` …
-`0010`; a database still recording one of the old hash ids (production, until
+`0010` (new ones continue the sequence; head is `0013`); a database still recording one of the old hash ids (production, until
 its next migration) has that row rewritten to the matching number before
 Alembic reads it, in the same transaction. **No `alembic stamp` or other manual
 step is needed** — `alembic current` simply reports the number afterwards.
@@ -147,6 +181,19 @@ brief at today's size. From that release the API also deletes alert history
 older than 90 days (`ALERT_LOG_RETENTION_DAYS`) in its periodic pass, at most
 once an hour (`ALERT_LOG_PRUNE_INTERVAL_SECONDS`); there is
 no new environment variable.
+
+Migration `0013` (FEAT-004, FEAT-005, DB-011) adds `alert_deliveries`, one row
+per target of an alert, and CHECK constraints on `devices.status`,
+`device_type`, `battery_level` (0-100), `alert_logs.status` and
+`discovered_devices.discovered_via`. Before adding them it resets any stray
+device status to `UNKNOWN` (which fails closed) and any out-of-range battery
+level, so the upgrade cannot be refused by an old row. `downgrade -1` drops the
+table and the constraints; per-target outcomes recorded since are lost, the
+alerts themselves are kept. Alerts sent before `0013` have no deliveries and
+show "Not recorded" per device. From this release the API also returns
+`min_app_version` (`MIN_APP_VERSION`, default in code) from
+`POST /devices/register`; raise it only once the matching app build is live on
+Play, or every installed phone is told to update to a build it cannot get.
 
 Two container settings worth knowing:
 
@@ -166,9 +213,15 @@ Two container settings worth knowing:
 ### Verify
 
 ```bash
-curl https://beepmydevice.com/health
+curl https://api.beepmydevice.com/health          # {"status": "ok"}
+curl -I https://api.beepmydevice.com/health       # HEAD answers 200 too
 docker compose logs -f api
 ```
+
+`/health` (GET or HEAD) is liveness only: it touches neither the database nor
+the schema revision, so it reports 200 with the database down (DEP-013). The
+app's offline banner probes it with HEAD, so an API that answers 405 to HEAD
+(any build before this one) makes every phone think it is offline.
 
 ---
 
@@ -177,10 +230,10 @@ docker compose logs -f api
 ```nginx
 server {
     listen 443 ssl http2;
-    server_name beepmydevice.com;
+    server_name api.beepmydevice.com;
 
-    ssl_certificate     /etc/letsencrypt/live/beepmydevice.com/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/beepmydevice.com/privkey.pem;
+    ssl_certificate     /etc/letsencrypt/live/api.beepmydevice.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/api.beepmydevice.com/privkey.pem;
 
     location / {
         proxy_pass http://127.0.0.1:8000;
@@ -206,7 +259,7 @@ server {
 
 server {
     listen 80;
-    server_name beepmydevice.com;
+    server_name api.beepmydevice.com;
     return 301 https://$host$request_uri;
 }
 ```
@@ -214,7 +267,7 @@ server {
 TLS via Let's Encrypt:
 
 ```bash
-sudo certbot --nginx -d beepmydevice.com
+sudo certbot --nginx -d api.beepmydevice.com
 ```
 
 Renewal is automatic; confirm with `sudo certbot renew --dry-run`.
@@ -273,6 +326,10 @@ dashboard's own origin only, `frame-ancestors 'none'`, HSTS, `nosniff`,
   it does nothing locally; once a browser has seen it over https it refuses
   http for this host and its subdomains for a year. Serve the dashboard only
   over HTTPS. (The API's own TLS edge needs HSTS too: DEP-011.)
+  HTTPS also keeps tabs from signing each other out: they take turns to
+  refresh the session through the Web Locks API, which browsers expose only
+  in a secure context (HTTPS or localhost); over plain HTTP the dashboard
+  falls back to a best-effort localStorage lease (R-007).
 - **`CSP_CONNECT_SRC`** (empty by default) adds origins to `connect-src`. The
   default build talks to `/api/v1` and `/ws/status` on its own origin, which
   needs nothing. A build with an absolute `VITE_API_BASE_URL` or `VITE_WS_URL`
@@ -282,8 +339,44 @@ dashboard's own origin only, `frame-ancestors 'none'`, HSTS, `nosniff`,
 
 ```bash
 docker build -t beepmydevice-web ./web
-docker run -p 8080:80 -e API_UPSTREAM=127.0.0.1:8000 beepmydevice-web
+# The upstream must be reachable from inside the container: 127.0.0.1 there is
+# the container itself (DEP-015). Use the API's compose service on a shared
+# network, or host.docker.internal for an API on the host, and set API_HOST
+# with it, since it becomes the upstream Host header and TLS name.
+docker run -p 8080:80 \
+  -e API_UPSTREAM=host.docker.internal:8000 -e API_HOST=host.docker.internal \
+  --add-host=host.docker.internal:host-gateway beepmydevice-web
 ```
+
+### Legal pages: the release gate (R-003)
+
+`/privacy`, `/terms` and `/delete-account` are rendered at build time from
+`web/legal/documents.json`, whose `operator` block still holds the drafts'
+placeholders (`[CONTACT EMAIL]`, `[OPERATOR LEGAL NAME]`,
+`[OPERATOR POSTAL ADDRESS]`, `[COUNTRY OR STATE WHOSE LAW GOVERNS]`,
+`[NUMBER]`). A release must not publish them, so:
+
+- `npm run legal:check` (from `web/`) exits 1 and lists every `[UPPER CASE]`
+  placeholder with its JSON path while any remains; keys beginning `_` are
+  source-only notes and are skipped. Needs Node 22.18 or later (it runs the
+  TypeScript file directly).
+- `npm run build:release` runs it before `npm run build`. Use it for any build
+  that will be deployed.
+- **The Docker image runs `build:release`**, so `docker build ./web` fails
+  until the placeholders are filled. So does the compose build
+  (`backend/docker/docker-compose.yml`), which is the production deploy path:
+  its `web` service passes `ALLOW_LEGAL_PLACEHOLDERS` from the environment,
+  defaulting to `false`. Never set it on a deploy host.
+- **Local opt-in only.** Before the owner has filled them, a developer builds
+  with `docker build --build-arg ALLOW_LEGAL_PLACEHOLDERS=true ./web`, or
+  `ALLOW_LEGAL_PLACEHOLDERS=true docker compose -f docker/docker-compose.yml up --build`
+  from `backend/`. The build prints a warning, and that image must not be
+  deployed.
+- `npm run build` and `npm run dev` do not check, so development is unaffected.
+
+Once the owner has filled `documents.json` after legal review, run
+`npm run legal:check`, then `npm run legal:sync` in `frontend/` so the app's
+copy matches.
 
 `API_UPSTREAM` is substituted at container **start**, not baked in, so one
 image serves any environment. Only variables beginning `API_` or `CSP_` are
@@ -363,12 +456,23 @@ let it re-initialise.
 
 ```bash
 cd frontend
-npm run build:android
-# android/app/build/outputs/apk/release/app-release.apk
+npm run bundle:android -- -PversionCode=<next>
+# android/app/build/outputs/bundle/release/app-release.aab  (what Play takes)
+# npm run build:android builds an APK instead, for sideloading only
 ```
 
-Sign with your upload key and publish through the Google Play Console. Ship the
-production `google-services.json`, which is gitignored.
+The release build is signed with your upload key from the `BMD_UPLOAD_*`
+Gradle properties or environment and fails without them (SEC-011); enrol in
+Play App Signing and publish through the Google Play Console. Ship the
+production `google-services.json`, which is gitignored. R8 is on: keep
+`mapping.txt` from each release, and the bundle carries native debug symbols
+(`debugSymbolLevel 'SYMBOL_TABLE'`, PLAY-033).
+
+**Release build machine (DEP-016).** JDK 17 or later (Gradle 9.4.1;
+JDK 21 and 25 have both built it), and an Android SDK with its licences
+accepted (`sdkmanager --licenses`; without them Gradle cannot install what is
+missing and fails), platform 36, build-tools 36.0.0 and NDK 27.1.12297006
+(`frontend/android/build.gradle`).
 
 **A release build requires HTTPS.** The release network security config
 allows no cleartext for any host (FE-017), and the release Gradle tasks refuse
@@ -388,14 +492,13 @@ Archive in Xcode and upload via Organizer to App Store Connect. Confirm the
 production APNs environment is selected — a build shipped against sandbox
 receives no alerts, with no error to indicate why.
 
-Before either release, point `.env` at production:
+Before either release, point `frontend/.env` at production (DEP-003). These
+are the only two keys it may hold; a release build refuses any other
+(PLAY-032), and the app appends `/ws/status` itself:
 
 ```
-API_BASE_URL=https://beepmydevice.com
-WS_BASE_URL=wss://beepmydevice.com
-ENVIRONMENT=production
-LOG_LEVEL=WARNING
-DEBUG_MODE=false
+API_BASE_URL=https://api.beepmydevice.com
+WS_BASE_URL=wss://api.beepmydevice.com
 ```
 
 ---
@@ -410,25 +513,36 @@ DEBUG_MODE=false
 - [ ] TLS certificate valid, renewal tested
 - [ ] `/health` returns 200 through Nginx
 - [ ] WebSocket upgrade verified through Nginx, not just against Uvicorn
-- [ ] Push tested end-to-end on a real iOS device and a real Android device
+- [ ] Push tested end-to-end on a real Android device, and the alert shows
+      "Received" in the dashboard history (iOS once it is built, PENDING §4)
 - [ ] Database backup taken and a restore rehearsed
 - [ ] Frontend `.env` pointing at production
 - [ ] Single Uvicorn worker confirmed, and replicas set to 1
 - [ ] `LOG_FILE_PATH` empty so logs reach stdout
 - [ ] Dashboard reachable, and a client route (`/devices`) survives a reload
 - [ ] `API_UPSTREAM` or `VITE_API_BASE_URL` pointing at the real API
+- [ ] `npm run legal:check` passes in `web/`, and the dashboard image was built
+      without `ALLOW_LEGAL_PLACEHOLDERS` (its `org.beepmydevice.legal-placeholders`
+      label reads `false`)
 
 ---
 
 ## Rollback
 
+Roll the schema back **with the new image**, while it still holds the newer
+revision file; the previous image does not have it, and Alembic fails with
+"Can't locate revision" (DEP-002). Then start the previous tag.
+
 ```bash
 cd backend/docker
-docker compose down
-docker compose up -d <previous-image-tag>
-docker compose exec api python -m alembic downgrade -1   # only if the release migrated
+docker compose stop api
+docker compose run --rm api python -m alembic downgrade <previous head>   # only if the release migrated, and the migration is reversible
+docker tag docker-api:<previous tag> docker-api
+docker compose up -d --no-build api
 ```
 
 Roll the schema back only when the release actually applied a migration, and
-only when that migration is reversible. A destructive migration is not
-recoverable this way — restore from backup instead.
+only when that migration is reversible. Otherwise restore the dump taken before
+migrating (`pg_restore --clean`) and start the previous tag. Rolling back past
+`0007` is restore-only: its downgrade drops invites and memberships, and fails
+once two admins share a BSSID.

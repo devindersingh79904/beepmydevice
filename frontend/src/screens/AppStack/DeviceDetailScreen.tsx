@@ -18,11 +18,15 @@ import {
   ScreenHeader,
   SectionLabel,
   StatusBadge,
+  Toast,
 } from '@components/index';
+import {ALERT_HISTORY_STRINGS, ALERT_OUTCOME_TOASTS} from '@/constants/strings';
 import {useAlerts} from '@hooks/useAlerts';
 import {useDeviceAlertHistory} from '@hooks/useDeviceAlertHistory';
 import {useDevices} from '@hooks/useDevices';
 import {useErrors} from '@hooks/useErrors';
+import {useRunSafely} from '@hooks/useRunSafely';
+import {useToast} from '@hooks/useToast';
 import type {AppStackParamList} from '@/navigation/AppNavigator';
 import {
   borderWidth,
@@ -33,9 +37,10 @@ import {
   typography,
 } from '@styles/theme';
 import {BATTERY_FULL} from '@utils/constants';
-import type {AlertLog} from '@/types/device';
+import type {AlertLog, DeliveryStatus} from '@/types/device';
 import {
   canSendAlertTo,
+  deliveryFor,
   formatDate,
   formatRelativeTime,
   getBatteryColor,
@@ -74,17 +79,29 @@ function BatteryBlock({device}: {device: Device}): React.JSX.Element {
   );
 }
 
-function AlertHistoryRow({alert}: {alert: AlertLog}): React.JSX.Element {
-  const delivered = alert.status !== 'FAILED';
+/** Ink per outcome: only a failure takes the error colour. */
+const HISTORY_INK: Record<DeliveryStatus, string> = {
+  PENDING: colors.textTertiary,
+  SENT: colors.textTertiary,
+  RECEIVED: colors.textPrimary,
+  SUPPRESSED: colors.textSecondary,
+  FAILED: colors.errorText,
+};
+
+/** This device's own outcome for one alert: Received, Sent, off, or Failed. */
+function AlertHistoryRow({
+  alert,
+  deviceId,
+}: {
+  alert: AlertLog;
+  deviceId: string;
+}): React.JSX.Element {
+  const status = deliveryFor(alert, deviceId);
   return (
     <View style={styles.historyRow}>
       <Text style={styles.caption}>{formatRelativeTime(alert.created_at)}</Text>
-      <Text
-        style={[
-          styles.historyOutcome,
-          {color: delivered ? colors.textTertiary : colors.errorText},
-        ]}>
-        {delivered ? '✓ Delivered' : '✗ Failed'}
+      <Text style={[styles.historyOutcome, {color: HISTORY_INK[status]}]}>
+        {ALERT_HISTORY_STRINGS[status]}
       </Text>
     </View>
   );
@@ -124,6 +141,8 @@ export function DeviceDetailScreen(): React.JSX.Element {
   const {alerts, refresh: refreshHistory} = useDeviceAlertHistory(
     params.deviceId,
   );
+  const {toast, showToast, dismissToast} = useToast();
+  const runSafely = useRunSafely();
 
   const [isAlertOpen, setAlertOpen] = useState(false);
   const [isRemoveOpen, setRemoveOpen] = useState(false);
@@ -146,13 +165,18 @@ export function DeviceDetailScreen(): React.JSX.Element {
 
   const onRemove = async (): Promise<void> => {
     setRemoveOpen(false);
-    await removeDevice(device.device_id);
-    navigation.goBack();
+    // A refusal stays here, with the banner saying why.
+    if (await removeDevice(device.device_id)) {
+      navigation.goBack();
+    }
   };
 
+  // The same outcome toast as the dashboard (FE-013).
   const onConfirmAlert = async (): Promise<void> => {
-    await sendAlert([device.device_id]);
+    // SUPPRESSED says notifications are off on that device (ALERT_006).
+    const outcome = ALERT_OUTCOME_TOASTS[await sendAlert([device.device_id])];
     setAlertOpen(false);
+    showToast(outcome.tone, outcome.text);
     await refreshHistory();
   };
 
@@ -206,7 +230,11 @@ export function DeviceDetailScreen(): React.JSX.Element {
               <Text style={styles.bodyMuted}>No alerts sent yet</Text>
             ) : (
               alerts.map(alert => (
-                <AlertHistoryRow key={alert.alert_id} alert={alert} />
+                <AlertHistoryRow
+                  key={alert.alert_id}
+                  alert={alert}
+                  deviceId={device.device_id}
+                />
               ))
             )}
           </View>
@@ -220,6 +248,7 @@ export function DeviceDetailScreen(): React.JSX.Element {
             </Pressable>
           )}
         </ScrollView>
+        <Toast toast={toast} onDismiss={dismissToast} />
       </View>
 
       <View style={styles.footer}>
@@ -244,7 +273,7 @@ export function DeviceDetailScreen(): React.JSX.Element {
         visible={isAlertOpen}
         isSending={isSending}
         networkName={networkName ?? undefined}
-        onConfirm={onConfirmAlert}
+        onConfirm={() => runSafely(onConfirmAlert)}
         onCancel={() => setAlertOpen(false)}
       />
       <ConfirmDialog
@@ -256,7 +285,7 @@ export function DeviceDetailScreen(): React.JSX.Element {
             : 'This device will no longer appear on your network.'
         }
         confirmLabel="Remove"
-        onConfirm={onRemove}
+        onConfirm={() => runSafely(onRemove)}
         onCancel={() => setRemoveOpen(false)}
       />
     </Screen>

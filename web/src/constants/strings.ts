@@ -129,7 +129,51 @@ export const ERROR_BOUNDARY_STRINGS = {
 
 export const ALERT_STRINGS = {
   tooManyTargets: (max: number): string =>
-    `One alert can name at most ${max} devices. Select fewer, or clear the selection to alert every device on the network.`,
+    `One alert can name at most ${max} devices. Select fewer, or use Select all to alert every device on the network.`,
+  removedDevice: (shortId: string): string => `Removed device (${shortId})`,
+  // Result of a send, titled by the overall status the server worked out.
+  RESULT_SENT: 'Alert sent',
+  RESULT_ALL_SUPPRESSED: 'Notifications are off',
+  RESULT_FAILED: 'Alert could not be delivered',
+  suppressedNote: (count: number): string =>
+    count === 1
+      ? "1 device has notifications turned off by its owner, so nothing was sent to it. That is the owner's choice, not a fault."
+      : `${count} devices have notifications turned off by their owners, so nothing was sent to them. That is the owners' choice, not a fault.`,
+  // Alert details (FEAT-005).
+  SENT_TO: 'Sent to',
+  // The Alerts filter: an alert matches when any of its targets had the outcome.
+  OUTCOME_FILTER_LABEL: 'Target outcome',
+  OUTCOME_ALL: 'All outcomes',
+  LEGACY_DELIVERY: 'Not recorded',
+  LEGACY_NOTE: 'This alert predates per-device records, so only its overall status is known.',
+  receivedAt: (when: string): string => `Received ${when}`,
+  STATUS_NOTE:
+    'Sent means the push was handed to Apple or Google. Received means the device confirmed it arrived. Notifications off means its owner turned them off, so nothing was sent.',
+  wholeNetwork: (count: number): string =>
+    `All ${count} devices selected. This goes out as one alert to the whole network.`,
+  // FE-013: only a device on another network (UNKNOWN) is excluded; offline phones still get the push.
+  NONE_ALERTABLE:
+    'No device on this network can be alerted. A device that last reported from a different WiFi network cannot be alerted until it is back on this one.',
+  SELECT_ALL: 'Select all',
+  // The send button. Only ever for an explicit whole-network choice, never an empty selection.
+  SEND_TO_NETWORK: 'Send to every device on the network',
+  sendToCount: (count: number): string => `Send to ${count}`,
+  SENDING: 'Sending…',
+  SELECT_ALL_LABEL: 'Select all devices',
+  // FEAT-006: these are the sender's own preferences, not the recipient's.
+  SOUND_NAME: 'Sound',
+  SOUND_LABEL: 'Sound on your own devices',
+  VIBRATION_NAME: 'Vibration',
+  VIBRATION_LABEL: 'Vibration on your own devices',
+  PREFERENCE_NOTE:
+    "Your devices only, saved to your account. A recipient's phone follows its owner's settings.",
+} as const;
+
+export const ACTIVITY_STRINGS = {
+  NO_ALERTS: 'No alerts to measure',
+  across: (pushes: string, alerts: string): string => `Across ${pushes} in the last ${alerts}`,
+  // Notifications off is the owner's choice, so it is reported beside the rate, not in it.
+  suppressed: (n: number): string => `; ${n} with notifications off`,
 } as const;
 
 export const DASHBOARD_STRINGS = {
@@ -153,7 +197,8 @@ export const DASHBOARD_STRINGS = {
   COLUMN_LAST_SEEN: 'Last seen',
   COLUMN_ACTIONS: 'Actions',
   COLUMN_ADDRESS: 'Address',
-  NOT_ALERTABLE_HINT: 'This device has not sent a heartbeat recently',
+  // Only UNKNOWN blocks an alert (FE-013); an offline phone is still pushed to.
+  NOT_ALERTABLE_HINT: 'This device is on another network',
   NO_DEVICES_TITLE: 'No devices found',
   NO_DEVICES_BODY:
     'Register your first device using the mobile app — a browser cannot join a WiFi alert group on its own.',

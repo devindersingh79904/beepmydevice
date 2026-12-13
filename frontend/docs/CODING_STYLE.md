@@ -138,6 +138,16 @@ Render every entry in the array, not just the first. A registration with a bad
 email *and* a weak password must show both at once — otherwise the user fixes
 one, resubmits, and discovers the second.
 
+An async action started from a press handler goes through `useRunSafely`
+(`hooks/useRunSafely.ts`): `onPress={() => runSafely(onSubmit)}`. It sends an
+`ApiError[]` to the banner and logs anything else behind the generic SYS_001
+banner. Never `void promise` or `.catch(() => undefined)`: in a release build
+the rejection vanishes and the tap does nothing (PLAY-022). Lint enforces this
+with type-aware `@typescript-eslint/no-floating-promises` (`ignoreVoid: false`)
+and `no-misused-promises`. Errors nothing caught reach the global handler
+(`utils/globalErrors.ts`): non-fatal ones show the same banner, fatal ones the
+ErrorBoundary fallback. There is no crash-reporting SDK (FEAT-020).
+
 ---
 
 ## 8. Hooks

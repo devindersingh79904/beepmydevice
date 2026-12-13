@@ -17,10 +17,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-from src.middleware.rate_limit import limiter
+from src.middleware.rate_limit import limiter, rate_limit_key
 from src.routes import auth as auth_routes
 from src.schemas.user import ForgotPasswordRequest
 from src.utils.constants import (
+    ALERT_RECEIPT_IP_LIMIT,
     DEVICE_REGISTER_IP_LIMIT,
     FORGOT_PASSWORD_EMAIL_LIMIT,
     FORGOT_PASSWORD_IP_LIMIT,
@@ -282,6 +283,36 @@ class TestDeviceLimits:
         assert response.status_code == 200, response.text
 
 
+class TestAlertLimits:
+    """Alert receipts (FEAT-004)."""
+
+    def test_receipts_per_address(self, client: TestClient, auth_headers: dict[str, str]) -> None:
+        _exhaust(ALERT_RECEIPT_IP_LIMIT)
+
+        response = client.post(
+            f"/alerts/{uuid.uuid4()}/received",
+            json={"device_id": str(uuid.uuid4())},
+            headers=auth_headers,
+        )
+
+        _assert_limited(response)
+
+    def test_a_refused_token_still_counts(self, client: TestClient) -> None:
+        """Counted before the token is read, so a flood of bad tokens is refused cheaply."""
+        for _ in range(ALERT_RECEIPT_IP_LIMIT.limit):
+            client.post(
+                f"/alerts/{uuid.uuid4()}/received",
+                json={"device_id": str(uuid.uuid4())},
+                headers={"Authorization": "Bearer not-a-token"},
+            )
+
+        response = client.post(
+            f"/alerts/{uuid.uuid4()}/received", json={"device_id": str(uuid.uuid4())}
+        )
+
+        _assert_limited(response)
+
+
 class TestEnumeration:
     """SEC-007 and BE-019."""
 
@@ -427,3 +458,57 @@ class TestBehindTheProxy:
         _exhaust(LOGIN_IP_LIMIT, PROXY_PEER[0])
 
         _assert_limited(_login_from(proxied, BOB))
+
+    def test_behind_an_edge_and_nginx_the_edge_must_be_trusted_too(
+        self, client: TestClient
+    ) -> None:
+        """R-012: edge -> dashboard nginx -> API. nginx appends the edge to the chain.
+
+        Trusting only the compose network keys every user on the edge's
+        address; adding the edge to FORWARDED_ALLOW_IPS keys on the client.
+        """
+        chain = {"X-Forwarded-For": f"{ALICE}, {EDGE}"}
+        _exhaust(LOGIN_IP_LIMIT, EDGE)
+
+        only_nginx = _through_proxy(client, COMPOSE_NETWORK)
+        _assert_limited(only_nginx.post("/auth/login", json=_LOGIN, headers=chain))
+
+        with_edge = _through_proxy(client, f"{COMPOSE_NETWORK},{EDGE_NETWORK}")
+        assert with_edge.post("/auth/login", json=_LOGIN, headers=chain).status_code != 429
+
+    def test_a_forged_hop_before_the_edge_is_ignored(self, client: TestClient) -> None:
+        """The client may write anything left of the edge; only the hop the edge adds counts."""
+        proxied = _through_proxy(client, f"{COMPOSE_NETWORK},{EDGE_NETWORK}")
+        _exhaust(LOGIN_IP_LIMIT, ALICE)
+
+        forged = {"X-Forwarded-For": f"{BOB}, {ALICE}, {EDGE}"}
+        _assert_limited(proxied.post("/auth/login", json=_LOGIN, headers=forged))
+
+
+EDGE = "10.10.0.2"
+EDGE_NETWORK = "10.10.0.0/24"
+_LOGIN = {"email": "nobody@example.com", "password": PASSWORD}
+
+
+class TestIpv6Keys:
+    """SEC-020: an IPv6 client is one /64, not 2^64 separate allowances."""
+
+    @pytest.mark.parametrize(
+        ("host", "key"),
+        [
+            ("203.0.113.7", "203.0.113.7"),
+            ("2001:db8:1:2:aaaa::1", "2001:db8:1:2::/64"),
+            ("2001:db8:1:2:ffff:ffff:ffff:ffff", "2001:db8:1:2::/64"),
+            ("::ffff:203.0.113.7", "203.0.113.7"),
+            ("testclient", "testclient"),
+        ],
+    )
+    def test_the_key(self, host: str, key: str) -> None:
+        assert rate_limit_key(host) == key
+
+    def test_hopping_addresses_within_a_64_shares_one_counter(self, client: TestClient) -> None:
+        proxied = _through_proxy(client, COMPOSE_NETWORK)
+        _exhaust(LOGIN_IP_LIMIT, "2001:db8:1:2::/64")
+
+        _assert_limited(_login_from(proxied, "2001:db8:1:2:dead:beef:0:1"))
+        assert _login_from(proxied, "2001:db8:1:3::1").status_code != 429

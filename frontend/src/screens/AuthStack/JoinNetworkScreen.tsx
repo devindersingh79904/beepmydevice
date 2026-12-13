@@ -23,6 +23,7 @@ import {
   ErrorAlert,
   Icon,
   LocationDisclosure,
+  PermissionNotices,
   Screen,
   ScreenHeader,
   TermsConsent,
@@ -36,6 +37,8 @@ import {useAuth} from '@hooks/useAuth';
 import {useConsent} from '@hooks/useConsent';
 import {useErrors} from '@hooks/useErrors';
 import {useJoinNetwork, type JoinOutcome} from '@hooks/useJoinNetwork';
+import {useRunSafely} from '@hooks/useRunSafely';
+import {useSetupNotices} from '@hooks/useSetupNotices';
 import {colors, sizes, spacing, typography} from '@styles/theme';
 
 function Joined({
@@ -46,6 +49,7 @@ function Joined({
   isGuest: boolean;
 }): React.JSX.Element {
   const name = outcome.networkName ?? T.NETWORK_FALLBACK;
+  const notices = useSetupNotices();
   return (
     <View style={styles.confirmation} testID="join-success">
       <Icon name="check" size={sizes.iconLg} color={colors.primary} />
@@ -54,6 +58,8 @@ function Joined({
         {isGuest ? T.JOINED_GUEST : T.JOINED_MEMBER}
       </Text>
       {outcome.isHome ? null : <Text style={styles.note}>{T.JOINED_AWAY}</Text>}
+      {/* What still stops this phone ringing, now that it can be beeped. */}
+      <PermissionNotices notices={notices} />
     </View>
   );
 }
@@ -82,18 +88,23 @@ function ConfirmJoin({
   );
 }
 
-/** The terms checkbox a guest ticks here, its one place to accept them (D11). */
+/**
+ * The terms checkbox a guest ticks here, its one place to accept them (D11),
+ * or -- when this install already accepted them -- the line saying so, as Sign
+ * up shows it.
+ */
 interface GuestTerms {
   checked: boolean;
   onChange: (checked: boolean) => void;
   onOpen: (document: LegalDocumentId) => void;
+  alreadyAccepted: boolean;
 }
 
 interface JoinFormProps {
   showNoWifi: boolean;
   isJoining: boolean;
   codeError: string | undefined;
-  /** Set for a guest that has not accepted the current terms yet. */
+  /** Set for a guest (signed out); null for an account. */
   terms: GuestTerms | null;
   onChange: () => void;
   onJoin: (code: string) => void;
@@ -138,13 +149,14 @@ function JoinForm({
             onChange={terms.onChange}
             onOpenTerms={() => terms.onOpen('terms')}
             onOpenPrivacy={() => terms.onOpen('privacy')}
+            alreadyAccepted={terms.alreadyAccepted}
           />
         </View>
       ) : null}
       <Button
         label={T.JOIN_BUTTON}
         onPress={() => onJoin(code)}
-        disabled={terms !== null && !terms.checked}
+        disabled={terms !== null && !terms.alreadyAccepted && !terms.checked}
         isLoading={isJoining}
       />
     </>
@@ -152,9 +164,10 @@ function JoinForm({
 }
 
 /**
- * The checkbox for a guest that has not accepted the current terms (`terms` is
- * null otherwise: an account accepted them on Sign up), and the step that
- * records a guest's acceptance before its code is sent. Accepted here, once.
+ * The terms for a guest (`terms` is null for an account, which accepted them
+ * on Sign up): the checkbox while this install owes them, the "already
+ * accepted" line once it does not, and the step that records a guest's
+ * acceptance before its code is sent. Accepted here, once.
  */
 function useGuestTerms(
   isAuthenticated: boolean,
@@ -164,7 +177,14 @@ function useGuestTerms(
   const {hasAcceptedTerms, acceptTerms} = useConsent();
   const isOwed = !isAuthenticated && !hasAcceptedTerms;
   return {
-    terms: isOwed ? {checked: hasAgreed, onChange: setAgreed, onOpen} : null,
+    terms: isAuthenticated
+      ? null
+      : {
+          checked: hasAgreed,
+          onChange: setAgreed,
+          onOpen,
+          alreadyAccepted: hasAcceptedTerms,
+        },
     acceptBeforeJoin: () => (isOwed ? acceptTerms() : Promise.resolve()),
   };
 }
@@ -172,13 +192,12 @@ function useGuestTerms(
 /** Joining reads the WiFi, so the disclosure comes first (PLAY-006). */
 function JoinDisclosure({onBack}: {onBack: () => void}): React.JSX.Element {
   const {acceptLocationDisclosure} = useConsent();
+  const runSafely = useRunSafely();
   return (
     <Screen>
       <ScreenHeader title={T.JOIN_TITLE} onBack={onBack} />
       <LocationDisclosure
-        onContinue={() => {
-          acceptLocationDisclosure().catch(() => undefined);
-        }}
+        onContinue={() => runSafely(acceptLocationDisclosure)}
         onNotNow={onBack}
       />
     </Screen>
@@ -197,6 +216,7 @@ export function JoinNetworkScreen(): React.JSX.Element {
   const guest = useGuestTerms(isAuthenticated, document =>
     navigation.navigate('Legal', {document}),
   );
+  const runSafely = useRunSafely();
 
   if (locationDisclosure !== 'accepted') {
     return <JoinDisclosure onBack={navigation.goBack} />;
@@ -232,10 +252,10 @@ export function JoinNetworkScreen(): React.JSX.Element {
           onConfirm={() => {
             setPendingCode(null);
             // A guest's acceptance is recorded before anything is sent.
-            guest
-              .acceptBeforeJoin()
-              .then(() => join(pendingCode))
-              .catch(() => undefined);
+            runSafely(async () => {
+              await guest.acceptBeforeJoin();
+              await join(pendingCode);
+            });
           }}
           onCancel={() => setPendingCode(null)}
         />

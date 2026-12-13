@@ -25,6 +25,7 @@ import {REGISTER_STRINGS as T} from '@/constants/strings';
 import {useAuth} from '@hooks/useAuth';
 import {useConsent} from '@hooks/useConsent';
 import {useErrors} from '@hooks/useErrors';
+import {useRunSafely} from '@hooks/useRunSafely';
 import type {AuthStackParamList} from '@/navigation/AuthNavigator';
 import {colors, spacing, typography} from '@styles/theme';
 import {
@@ -76,6 +77,7 @@ export function RegisterScreen(): React.JSX.Element {
   const {register} = useAuth();
   const {hasAcceptedTerms} = useConsent();
   const {errors, fieldErrors, clearErrors} = useErrors();
+  const runSafely = useRunSafely();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -188,7 +190,7 @@ export function RegisterScreen(): React.JSX.Element {
 
         <Button
           label={T.SUBMIT}
-          onPress={onSubmit}
+          onPress={() => runSafely(onSubmit)}
           disabled={!canSubmit}
           isLoading={isSubmitting}
         />

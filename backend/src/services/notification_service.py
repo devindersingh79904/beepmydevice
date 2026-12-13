@@ -22,8 +22,9 @@ from sqlalchemy.orm import Session
 from src.config import settings
 from src.models.device import Device
 from src.models.user import User
-from src.services.device_identity import DeviceIdentity
 from src.utils.constants import (
+    ALERT_DATA_ALERT_ID,
+    ALERT_DATA_DEVICE_ID,
     ALERT_DATA_TYPE,
     ALERT_PUSH_TTL_SECONDS,
     ALERT_NOTIFICATION_BODY,
@@ -35,7 +36,7 @@ from src.utils.constants import (
     DeviceType,
 )
 from src.utils.logger import get_logger, log_exception
-from src.utils.validators import APNS_TOKEN_PATTERN, blank_to_none
+from src.utils.validators import APNS_TOKEN_PATTERN
 
 logger = get_logger("notification_service")
 
@@ -197,21 +198,27 @@ class NotificationService:
         title: str,
         body: str,
         style: "AlertStyle | None" = None,
+        *,
+        context: dict[str, str] | None = None,
     ) -> PushOutcome:
-        """Dispatch to the provider matching the device type."""
+        """Dispatch to the provider matching the device type.
+
+        ``context`` is appended to the payload as plain string keys, beside
+        ``type``: the alert and device IDs the app acknowledges with.
+        """
         if not push_token:
             logger.warning("Cannot send push: device has no token")
             return PushOutcome.TOKEN_INVALID
 
         if device_type == DeviceType.IOS.value:
-            return self.send_apns_message(push_token, title, body, style)
+            return self.send_apns_message(push_token, title, body, style, context=context)
         if device_type in {
             DeviceType.ANDROID.value,
             DeviceType.WINDOWS.value,
             DeviceType.MACOS.value,
         }:
             # Desktop clients register through Firebase too.
-            return self.send_firebase_message(push_token, title, body, style)
+            return self.send_firebase_message(push_token, title, body, style, context=context)
 
         logger.error(f"No push provider for device type {device_type}")
         return PushOutcome.TOKEN_INVALID
@@ -222,6 +229,8 @@ class NotificationService:
         title: str,
         body: str,
         style: "AlertStyle | None" = None,
+        *,
+        context: dict[str, str] | None = None,
     ) -> PushOutcome:
         """Send an Android alert through Firebase Cloud Messaging, data-only.
 
@@ -242,7 +251,13 @@ class NotificationService:
         try:
             message = messaging.Message(
                 token=push_token,
-                data={"type": ALERT_DATA_TYPE, "title": title, "body": body, **style.as_data()},
+                data={
+                    **(context or {}),
+                    "type": ALERT_DATA_TYPE,
+                    "title": title,
+                    "body": body,
+                    **style.as_data(),
+                },
                 android=messaging.AndroidConfig(priority="high", ttl=ALERT_PUSH_TTL_SECONDS),
             )
             messaging.send(message, app=self._firebase())
@@ -262,6 +277,8 @@ class NotificationService:
         title: str,
         body: str,
         style: "AlertStyle | None" = None,
+        *,
+        context: dict[str, str] | None = None,
     ) -> PushOutcome:
         """Send an iOS notification through APNs using .p8 token authentication.
 
@@ -290,6 +307,7 @@ class NotificationService:
             sound = {"critical": 1, "name": APNS_CRITICAL_SOUND, "volume": 1.0}
 
         payload: dict[str, object] = {
+            **(context or {}),
             "aps": {
                 "alert": {"title": title, "body": body},
                 "sound": sound,
@@ -356,8 +374,11 @@ class NotificationService:
         _apns_token = (token, now)
         return token
 
-    def send_alert_to(self, target: PushTarget) -> PushOutcome:
+    def send_alert_to(self, target: PushTarget, alert_id: uuid.UUID) -> PushOutcome:
         """Send the standard alert to one device, honouring owner preferences.
+
+        The payload names ``alert_id`` and the target's ``device_id``, which
+        the app sends back to POST /alerts/{alert_id}/received (FEAT-004).
 
         Touches no session and no ORM object, so it is safe in a worker thread
         (R-005). Only a transient failure retries, with linear backoff; a
@@ -368,6 +389,10 @@ class NotificationService:
             logger.info(f"Skipping push to {target.device_id}: owner has notifications off")
             return PushOutcome.SUPPRESSED
 
+        context = {
+            ALERT_DATA_ALERT_ID: str(alert_id),
+            ALERT_DATA_DEVICE_ID: str(target.device_id),
+        }
         outcome = PushOutcome.TRANSIENT_FAILURE
         for attempt in range(PUSH_MAX_RETRIES):
             outcome = self.send(
@@ -376,6 +401,7 @@ class NotificationService:
                 ALERT_NOTIFICATION_TITLE,
                 ALERT_NOTIFICATION_BODY,
                 target.style,
+                context=context,
             )
             if outcome is not PushOutcome.TRANSIENT_FAILURE:
                 return outcome
@@ -405,22 +431,6 @@ class NotificationService:
         device.status = DeviceStatus.OFFLINE.value
         self._db.flush()
         logger.info(f"Cleared stale push token for device {device_id}")
-        return True
-
-    def refresh_token(self, device_id: uuid.UUID, new_token: str) -> bool:
-        """Replace a device push token after the platform rotates it."""
-        if self._db is None:
-            raise RuntimeError("NotificationService needs a session to refresh a token")
-
-        device = self._db.get(Device, device_id)
-        if device is None:
-            return False
-
-        # A token names one app instance: any other row holding it is this phone's past.
-        DeviceIdentity(self._db).retire(device, None, {"push_token": new_token})
-        device.push_token = blank_to_none(new_token)
-        self._db.flush()
-        logger.info(f"Refreshed push token for device {device_id}")
         return True
 
     @staticmethod

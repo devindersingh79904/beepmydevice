@@ -8,8 +8,8 @@ import {NativeModules} from 'react-native';
 import {NetworkInfo} from 'react-native-network-info';
 
 import {
+  MDNS_PER_TYPE_MS,
   MDNS_SERVICE_TYPES,
-  MDNS_TIMEOUT_MS,
   SWEEP_CONCURRENCY,
   SWEEP_LAST_HOST,
   SWEEP_PORT,
@@ -169,9 +169,70 @@ export async function sweepSubnet(): Promise<Observation[]> {
     }));
 }
 
+function wait(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+/** The part of react-native-zeroconf this scan uses. */
+interface ZeroconfScanner {
+  on: (event: string, handler: (payload: unknown) => void) => void;
+  scan: (type: string, protocol: string, domain: string) => void;
+  stop: () => void;
+  removeDeviceListeners: () => void;
+}
+
+function toObservation(service: unknown): Observation | null {
+  if (typeof service !== 'object' || service === null) {
+    return null;
+  }
+  const {addresses, name} = service as {addresses?: unknown; name?: unknown};
+  const ip = Array.isArray(addresses)
+    ? // IPv4 only, or a device would be counted once per address family.
+      addresses.find(
+        (address): address is string =>
+          typeof address === 'string' && address.includes('.'),
+      )
+    : undefined;
+  if (ip === undefined) {
+    return null;
+  }
+  const deviceName = typeof name === 'string' ? name : null;
+  return {
+    ip_address: ip,
+    device_name: deviceName,
+    device_type: identifyType(deviceName),
+    discovered_via: 'MDNS',
+  };
+}
+
+/**
+ * Browses one service type, then stops it. The native module holds a single
+ * browse and a single multicast lock: each scan() stops the one before and
+ * releases its lock, so asking for every type at once left only the last one
+ * listening, with "MulticastLock under-locked" errors (R-006). One type at a
+ * time, each stopped before the next, keeps the lock balanced.
+ */
+async function browseType(
+  zeroconf: ZeroconfScanner,
+  type: string,
+): Promise<void> {
+  try {
+    zeroconf.scan(type, 'tcp', 'local.');
+  } catch {
+    logger.warn(`Could not scan for _${type}._tcp`);
+    return;
+  }
+  await wait(MDNS_PER_TYPE_MS);
+  try {
+    zeroconf.stop();
+  } catch {
+    // Already stopped; the next type starts clean either way.
+  }
+}
+
 /** Degrades to an empty list if Zeroconf is unavailable, so the sweep still runs. */
 export async function scanMdns(): Promise<Observation[]> {
-  let Zeroconf;
+  let Zeroconf: new () => ZeroconfScanner;
   try {
     // Lazy: a static import would throw at load where the native module is missing.
     // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -183,58 +244,64 @@ export async function scanMdns(): Promise<Observation[]> {
 
   const zeroconf = new Zeroconf();
   const found = new Map<string, Observation>();
-
-  return new Promise<Observation[]>(resolve => {
-    const finish = (): void => {
-      try {
-        zeroconf.stop();
-        zeroconf.removeDeviceListeners();
-      } catch {
-        // Already torn down; nothing to do.
-      }
-      resolve([...found.values()]);
-    };
-
-    zeroconf.on('resolved', (service: Record<string, unknown>) => {
-      const addresses = (service.addresses as string[] | undefined) ?? [];
-      // IPv4 only, or a device would be counted once per address family.
-      const ip = addresses.find(address => address.includes('.'));
-      if (ip === undefined) {
-        return;
-      }
-      const name = (service.name as string | undefined) ?? null;
-      found.set(ip, {
-        ip_address: ip,
-        device_name: name,
-        device_type: identifyType(name),
-        discovered_via: 'MDNS',
-      });
-    });
-
-    zeroconf.on('error', (error: unknown) => {
-      logger.warn('mDNS reported an error; keeping what was found', {
-        error: String(error),
-      });
-    });
-
-    for (const type of MDNS_SERVICE_TYPES) {
-      try {
-        zeroconf.scan(type, 'tcp', 'local.');
-      } catch {
-        logger.warn(`Could not scan for _${type}._tcp`);
-      }
+  zeroconf.on('resolved', service => {
+    const observation = toObservation(service);
+    if (observation !== null) {
+      found.set(observation.ip_address, observation);
     }
-
-    // mDNS has no "done"; the scan ends when we stop listening.
-    setTimeout(finish, MDNS_TIMEOUT_MS);
   });
+  zeroconf.on('error', error => {
+    logger.warn('mDNS reported an error; keeping what was found', {
+      error: String(error),
+    });
+  });
+
+  // mDNS has no "done"; each type ends when its window does.
+  for (const type of MDNS_SERVICE_TYPES) {
+    await browseType(zeroconf, type);
+  }
+  try {
+    zeroconf.removeDeviceListeners();
+  } catch {
+    // Already torn down; nothing to do.
+  }
+  return [...found.values()];
 }
 
-/** Both scans merged, one entry per address; mDNS wins since it has names. */
+/** A scan's findings, or none (logged) when it failed. */
+function fulfilledOrEmpty(
+  result: PromiseSettledResult<Observation[]>,
+  scan: string,
+): Observation[] {
+  if (result.status === 'fulfilled') {
+    return result.value;
+  }
+  logger.warn(`${scan} failed; merging what the other scan found`, {
+    error: String(result.reason),
+  });
+  return [];
+}
+
+/**
+ * Both scans merged, one entry per address; mDNS wins since it has names.
+ * Throws when both scans failed: that is not "nothing found", and must not be
+ * submitted as an empty scan.
+ */
 export async function scanNetwork(): Promise<Observation[]> {
-  // Sequential: a sweep saturating the radio would push mDNS replies past the window.
-  const named = await scanMdns();
-  const swept = await sweepSubnet();
+  // Together: one after the other took the whole mDNS window (every type in
+  // turn) plus the sweep. The sweep is capped at SWEEP_CONCURRENCY probes, a
+  // trickle beside a WiFi link, and each mDNS type gets a window several
+  // times longer than a responder needs, so neither crowds the other out.
+  // Settled, not all: one side failing must not discard what the other found.
+  const [mdns, sweep] = await Promise.allSettled([scanMdns(), sweepSubnet()]);
+  if (mdns.status === 'rejected' && sweep.status === 'rejected') {
+    logger.warn('Subnet sweep failed as well as mDNS', {
+      error: String(sweep.reason),
+    });
+    throw mdns.reason;
+  }
+  const named = fulfilledOrEmpty(mdns, 'mDNS');
+  const swept = fulfilledOrEmpty(sweep, 'Subnet sweep');
 
   const merged = new Map<string, Observation>();
   for (const observation of swept) {

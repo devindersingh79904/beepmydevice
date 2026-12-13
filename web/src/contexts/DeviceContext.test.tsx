@@ -1,9 +1,10 @@
 /** The shared device list: whole, de-duplicated and live (FE-003, FE-004, FE-005). */
 
-import {act, render, screen, waitFor} from '@testing-library/react';
+import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import type {ReactElement} from 'react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 
+import {ErrorBanner} from '@/components/primitives';
 import {DeviceProvider, useDevices} from '@/contexts/DeviceContext';
 import type {Device, DeviceStatusFrame} from '@/types/models';
 import {API_ROUTES, STORAGE_KEYS, WS_EVENTS} from '@/utils/constants';
@@ -11,9 +12,12 @@ import {removeItem, setItem} from '@/utils/storage';
 import {serveApi} from '@/test/api';
 import type {Reply} from '@/test/api';
 
-vi.mock('@/contexts/AuthContext', () => ({
-  useAuth: () => ({session: {user_id: 'user-1', email: 'me@example.com'}}),
-}));
+// One session object, as AuthContext keeps: a new one each render would rerun
+// the provider's fetch effect on every render, forever.
+vi.mock('@/contexts/AuthContext', () => {
+  const session = {user_id: 'user-1', email: 'me@example.com'};
+  return {useAuth: () => ({session})};
+});
 
 function device(id: string, overrides: Partial<Device> = {}): Device {
   return {
@@ -77,6 +81,19 @@ function emit(frame: Partial<DeviceStatusFrame> & {type: DeviceStatusFrame['type
 function Names(): ReactElement {
   const {devices} = useDevices();
   return <p data-testid="names">{devices.map(item => `${item.device_id}:${item.status}`).join(',')}</p>;
+}
+
+/** The provider's errors in a banner that, like a page's, cannot clear them. */
+function Errors(): ReactElement {
+  const {errors, refresh} = useDevices();
+  return (
+    <>
+      <ErrorBanner errors={errors} />
+      <button type="button" onClick={() => void refresh()}>
+        Refresh
+      </button>
+    </>
+  );
 }
 
 function names(): string {
@@ -149,5 +166,28 @@ describe('DeviceProvider', () => {
       window.dispatchEvent(new Event('focus'));
     });
     await waitFor(() => expect(names()).toBe('c:ONLINE'));
+  });
+
+  it('shows a failure again when the next refresh fails the same way', async () => {
+    serveApi(({url}): Reply => {
+      if (url === API_ROUTES.DEVICE_LIST) {
+        listRequests.push(url);
+      }
+      return {status: 500, errors: [{code: 'SYS_001', message: 'Internal error'}]};
+    });
+    render(
+      <DeviceProvider>
+        <Errors />
+      </DeviceProvider>,
+    );
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Internal error'));
+    fireEvent.click(screen.getByRole('button', {name: 'Dismiss'}));
+    expect(screen.queryByRole('alert')).toBeNull();
+    const fetched = listRequests.length;
+
+    fireEvent.click(screen.getByRole('button', {name: 'Refresh'}));
+
+    await waitFor(() => expect(listRequests.length).toBeGreaterThan(fetched));
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Internal error'));
   });
 });

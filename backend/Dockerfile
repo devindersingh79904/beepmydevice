@@ -61,8 +61,10 @@ USER appuser
 # on that client, so behind a proxy this must name the proxy -- an address or a
 # CIDR, comma separated -- or every user shares the proxy's one counter and a
 # single script locks everyone out. The default trusts only loopback, which is
-# safe and right when nothing proxies. Never "*": uvicorn would then believe a
-# hop the client wrote itself. See docs/DEPLOYMENT.md.
+# safe and right when nothing proxies. With two proxies in a row (a TLS edge in
+# front of the dashboard's nginx) name BOTH, or every user keys on the edge
+# (R-012). Never "*": uvicorn would then believe a hop the client wrote itself;
+# the API refuses to boot with it in production. See docs/DEPLOYMENT.md.
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     LOG_FILE_PATH="" \

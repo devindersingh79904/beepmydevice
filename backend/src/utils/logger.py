@@ -62,17 +62,17 @@ def get_logger(service_name: str) -> logging.Logger:
 
     logger.setLevel(settings.LOG_LEVEL.upper())
     formatter = logging.Formatter(fmt=LOG_FORMAT, datefmt=LOG_DATE_FORMAT)
-    correlation_filter = CorrelationIdFilter(service_name)
+    # On the logger, not a handler: the file handler is shared by every
+    # logger, and the service name this filter stamps differs per logger.
+    logger.addFilter(CorrelationIdFilter(service_name))
 
     console_handler = logging.StreamHandler(sys.stdout)
     console_handler.setFormatter(formatter)
-    console_handler.addFilter(correlation_filter)
     logger.addHandler(console_handler)
 
     if settings.LOG_FILE_PATH:
         file_handler = build_file_handler(Path(settings.LOG_FILE_PATH))
         file_handler.setFormatter(formatter)
-        file_handler.addFilter(correlation_filter)
         logger.addHandler(file_handler)
 
     logger.propagate = False
@@ -85,8 +85,10 @@ class TolerantRotatingFileHandler(RotatingFileHandler):
     On Windows a file another process holds open cannot be renamed (WinError
     32): pytest, a dev server and the seed script share one LOG_FILE_PATH. The
     stock handler then prints a traceback for every record. This one writes one
-    line to stderr, carries on in the current file, and tries again only after
-    LOG_ROLLOVER_RETRY_SECONDS. Production logs to stdout and has no file.
+    line to stderr the first time, carries on in the current file, and tries
+    again, silently, every LOG_ROLLOVER_RETRY_SECONDS. Within one process there
+    is one handler per file (``build_file_handler``), so the process never
+    blocks its own rotation. Production logs to stdout and has no file.
     """
 
     def __init__(self, log_path: Path) -> None:
@@ -97,6 +99,7 @@ class TolerantRotatingFileHandler(RotatingFileHandler):
             encoding="utf-8",
         )
         self._retry_at = 0.0
+        self._reported = False
 
     def shouldRollover(self, record: logging.LogRecord) -> int:
         """Not while a failed rotation is waiting out its retry interval."""
@@ -112,16 +115,29 @@ class TolerantRotatingFileHandler(RotatingFileHandler):
             self._retry_at = time.monotonic() + LOG_ROLLOVER_RETRY_SECONDS
             if self.stream is None:
                 self.stream = self._open()
-            sys.stderr.write(
-                f"Could not rotate {self.baseFilename} ({exc}); still writing to it, "
-                f"next try in {LOG_ROLLOVER_RETRY_SECONDS}s\n"
-            )
+            if not self._reported:
+                self._reported = True
+                sys.stderr.write(
+                    f"Could not rotate {self.baseFilename} ({exc}); another process "
+                    f"holds it. Still writing to it, retrying every "
+                    f"{LOG_ROLLOVER_RETRY_SECONDS}s without further notice\n"
+                )
+
+
+# One handler per file per process: a second handler on the same file holds it
+# open, so every rotation by the first fails with WinError 32 on Windows.
+_file_handlers: dict[Path, TolerantRotatingFileHandler] = {}
 
 
 def build_file_handler(log_path: Path) -> RotatingFileHandler:
-    """Return the rotating file handler for LOG_FILE_PATH, creating its folder."""
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    return TolerantRotatingFileHandler(log_path)
+    """Return this process's rotating handler for ``log_path``, creating its folder."""
+    key = log_path.resolve()
+    handler = _file_handlers.get(key)
+    if handler is None:
+        key.parent.mkdir(parents=True, exist_ok=True)
+        handler = TolerantRotatingFileHandler(key)
+        _file_handlers[key] = handler
+    return handler
 
 
 def log_exception(logger: logging.Logger, message: str, **context: Any) -> None:

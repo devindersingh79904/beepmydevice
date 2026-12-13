@@ -168,9 +168,15 @@ GUEST_REGISTER_IP_LIMIT: Final[RateLimit] = RateLimit("guest-ip", 10, SECONDS_PE
 SCAN_IP_LIMIT: Final[RateLimit] = RateLimit("scan-ip", 30, 15 * SECONDS_PER_MINUTE)
 # Per device, after authentication: a phone sends two a minute.
 HEARTBEAT_DEVICE_LIMIT: Final[RateLimit] = RateLimit("heartbeat", 10, SECONDS_PER_MINUTE)
+# Per address, before authentication: a phone sends one receipt per alert it
+# rings for, and a household shares one address.
+ALERT_RECEIPT_IP_LIMIT: Final[RateLimit] = RateLimit("receipt-ip", 60, SECONDS_PER_MINUTE)
 # Past this many tracked keys, a request first drops the keys whose window ended.
 RATE_LIMIT_PRUNE_THRESHOLD: Final[int] = 10_000
 RETRY_AFTER_HEADER: Final[str] = "Retry-After"
+# Per-address limits key an IPv6 client on its network of this prefix (SEC-020):
+# a home or a server is handed a whole /64, so one attacker holds 2^64 addresses.
+IPV6_RATE_LIMIT_PREFIX: Final[int] = 64
 
 # ---------------------------------------------------------------------------
 # Push notifications
@@ -197,6 +203,27 @@ ALERT_NOTIFICATION_TITLE: Final[str] = "BeepMyDevice"
 # Most devices one POST /alerts/send may name: one full page of the device list.
 # An empty list (the whole network) is how a client reaches more.
 MAX_ALERT_TARGETS: Final[int] = MAX_PAGE_SIZE
+# Longest a send to MAX_ALERT_TARGETS can push for: ceil(100 / 10) waves of
+# PUSH_TARGET_WORST_CASE_SECONDS each, 360 s.
+ALERT_SEND_WORST_CASE_SECONDS: Final[int] = (
+    -(-MAX_ALERT_TARGETS // PUSH_MAX_CONCURRENT_SENDS) * PUSH_TARGET_WORST_CASE_SECONDS
+)
+# A delivery still PENDING this long after its alert was written belongs to a
+# send whose process died between the commit and recording the outcomes; the
+# periodic pass marks it FAILED (PUSH_001). The cutoff is per alert, because a
+# whole-network send has no target cap: ALERT_DELIVERY_STALE_FACTOR times that
+# alert's own worst case, ceil(targets / PUSH_MAX_CONCURRENT_SENDS) waves of
+# PUSH_TARGET_WORST_CASE_SECONDS, so a send still in flight is never overtaken
+# however large. Never less than ALERT_DELIVERY_STALE_SECONDS (twice the worst
+# case of MAX_ALERT_TARGETS, 720 s), well past ALERT_PUSH_TTL_SECONDS, after
+# which the push could not ring anyway.
+ALERT_DELIVERY_STALE_FACTOR: Final[int] = 2
+ALERT_DELIVERY_STALE_SECONDS: Final[int] = (
+    ALERT_DELIVERY_STALE_FACTOR * ALERT_SEND_WORST_CASE_SECONDS
+)
+ALERT_DELIVERY_STALE_SECONDS_PER_WAVE: Final[int] = (
+    ALERT_DELIVERY_STALE_FACTOR * PUSH_TARGET_WORST_CASE_SECONDS
+)
 ALERT_NOTIFICATION_BODY: Final[str] = "Someone is looking for this device!"
 
 # The Android push is data-only: the app posts the ringing notification itself in
@@ -204,6 +231,14 @@ ALERT_NOTIFICATION_BODY: Final[str] = "Someone is looking for this device!"
 # so no channel id, sound or vibration pattern travels in the payload. Key names
 # are a wire contract with frontend/src/services/alarm.ts: append, never rename.
 ALERT_DATA_TYPE: Final[str] = "alert"
+# Appended to the alert payload (FEAT-004): which alert this push is and which
+# device it was sent to, so the app can acknowledge it with
+# POST /alerts/{alert_id}/received. Mirrored in frontend/src/utils/constants.ts.
+ALERT_DATA_ALERT_ID: Final[str] = "alert_id"
+ALERT_DATA_DEVICE_ID: Final[str] = "device_id"
+MSG_ALERT_RECEIVED: Final[str] = "Alert receipt recorded"
+MSG_ALERT_SENT: Final[str] = "Alert sent"
+MSG_ALERT_NOT_DELIVERED: Final[str] = "Alert could not be delivered"
 
 # alert_logs rows older than this are deleted by the periodic pass (R-011).
 # The privacy policy states this number ("Alert history: 90 days",
@@ -212,6 +247,16 @@ ALERT_LOG_RETENTION_DAYS: Final[int] = 90
 # At most this often: the pass rides the PERIODIC_TASK_INTERVAL_SECONDS loop,
 # and a 90-day window gains nothing from a DELETE every 30 seconds.
 ALERT_LOG_PRUNE_INTERVAL_SECONDS: Final[int] = SECONDS_PER_HOUR
+
+# ---------------------------------------------------------------------------
+# App versions (PLAY-045). POST /devices/register returns the oldest app
+# version the API still serves as ``min_app_version``; an older app prompts the
+# user to update. Raise it (MIN_APP_VERSION in the environment, or this
+# default) together with a breaking API change, never ahead of the store.
+# ---------------------------------------------------------------------------
+DEFAULT_MIN_APP_VERSION: Final[str] = "1.0.0"
+# MAJOR.MINOR.PATCH, digits only, no leading zeros (semver 2.0.0 core).
+SEMVER_CORE_PATTERN: Final[str] = r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
 
 # ---------------------------------------------------------------------------
 # WebSocket
@@ -309,11 +354,36 @@ class WsEvent(str, Enum):
 
 
 class AlertStatus(str, Enum):
-    """Delivery state of an alert."""
+    """Overall state of an alert, worked out from its deliveries (FEAT-004).
+
+    ``SENT``: a provider accepted the push for at least one target (some may
+    have failed; the deliveries say which). ``RECEIVED``: at least one target
+    acknowledged it. ``FAILED``: no target was reached, including when every
+    target had notifications turned off. Mirrored in both apps' types.
+    """
 
     SENT = "SENT"
     RECEIVED = "RECEIVED"
     FAILED = "FAILED"
+
+
+class DeliveryStatus(str, Enum):
+    """One target's state within an alert (FEAT-004, FEAT-005, BE-015).
+
+    ``PENDING``: written before the push and not yet answered by the provider;
+    still PENDING past its alert's stale cutoff (ALERT_DELIVERY_STALE_SECONDS at
+    least, more for a large alert), the periodic pass fails it.
+    ``SENT``: the provider accepted it. ``RECEIVED``: the device acknowledged
+    it. ``FAILED``: the provider could not deliver it. ``SUPPRESSED``: the
+    owner turned notifications off, so nothing was sent; not a failure.
+    Only PENDING and SENT may become RECEIVED.
+    """
+
+    PENDING = "PENDING"
+    SENT = "SENT"
+    RECEIVED = "RECEIVED"
+    FAILED = "FAILED"
+    SUPPRESSED = "SUPPRESSED"
 
 
 class ErrorCode(str, Enum):
@@ -348,6 +418,9 @@ class ErrorCode(str, Enum):
     PERMISSION_DENIED = "ALERT_003"
     PUSH_NOTIFICATION_FAILED = "ALERT_004"
     GUEST_CANNOT_SEND = "ALERT_005"
+    NOTIFICATIONS_OFF = "ALERT_006"
+    ALERT_NOT_FOUND = "ALERT_007"
+    ALERT_NOT_DELIVERED = "ALERT_008"
 
     # Validation
     MISSING_REQUIRED_FIELD = "VAL_001"
@@ -390,6 +463,9 @@ ERROR_MESSAGES: Final[dict[ErrorCode, str]] = {
         "Guest devices can receive alerts but cannot send them. "
         "Sign in with an account that belongs to this network to send alerts."
     ),
+    ErrorCode.NOTIFICATIONS_OFF: "Notifications are turned off on this device",
+    ErrorCode.ALERT_NOT_FOUND: "Alert not found",
+    ErrorCode.ALERT_NOT_DELIVERED: "This alert was not delivered to this device",
     ErrorCode.MISSING_REQUIRED_FIELD: "This field is required",
     ErrorCode.INVALID_FIELD_FORMAT: "This field has an invalid format",
     ErrorCode.INVALID_EMAIL_FORMAT: "Please enter a valid email address",

@@ -236,9 +236,9 @@ safe-area-context), and CMake embeds the absolute source path in each object
 file's path. From a deep checkout, `assembleDebug` fails with ninja's
 `Filename longer than 260 characters`. Any one of these fixes it:
 
-- **Check out at a short path**, e.g. `C:\srceepmydevice`.
-- **Map a short drive for the build** — `subst B: C:\path	oeepmydevice`,
-  build from `B:rontendndroid`, then `subst B: /d`. Good for
+- **Check out at a short path**, e.g. `C:\src\beepmydevice`.
+- **Map a short drive for the build** — `subst B: C:\path\to\beepmydevice`,
+  build from `B:\frontend\android`, then `subst B: /d`. Good for
   `assembleDebug`; for `bundleRelease` build from the real path, since Metro
   resolves the subst drive back to the real path and the release bundle step
   can fail (PLAY-052).

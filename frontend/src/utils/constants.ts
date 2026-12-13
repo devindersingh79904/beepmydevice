@@ -31,6 +31,21 @@ export const API_TIMEOUT_MS = 10_000;
  */
 export const TOKEN_REFRESH_LEEWAY_MS = 60_000;
 
+// --- Reachability (FEAT-016) -------------------------------------------------
+/**
+ * How often NetInfo re-probes `HEAD /health` while the API answers: one tiny
+ * request a minute, beside a heartbeat every 30 seconds. NetInfo's default.
+ */
+export const REACHABILITY_CHECK_INTERVAL_MS = 60_000;
+/**
+ * How often it re-probes while the API does not answer, so the "No
+ * connection" strip clears soon after the API is back without polling a
+ * dead network every 5 seconds (NetInfo's default).
+ */
+export const REACHABILITY_RETRY_INTERVAL_MS = 15_000;
+/** One probe gives up as an API request would. */
+export const REACHABILITY_TIMEOUT_MS = API_TIMEOUT_MS;
+
 // --- WebSocket reconnection -------------------------------------------------
 export const WS_RECONNECT_BASE_DELAY_MS = 1_000;
 export const WS_RECONNECT_MAX_DELAY_MS = 30_000;
@@ -125,6 +140,7 @@ export const API_ROUTES = {
   ALERT_SEND: '/alerts/send',
   ALERT_LOGS: '/alerts/logs',
   ALERT_LOGS_FOR_DEVICE: (id: string): string => `/alerts/logs/device/${id}`,
+  ALERT_RECEIVED: (alertId: string): string => `/alerts/${alertId}/received`,
   NETWORK_INVITES: '/networks/invites',
   NETWORK_INVITE_DETAIL: (id: string): string => `/networks/invites/${id}`,
   NETWORK_MEMBERS: '/networks/members',
@@ -134,6 +150,8 @@ export const API_ROUTES = {
   NETWORK_MEMBERSHIP_DETAIL: (wifiId: string): string =>
     `/networks/memberships/${wifiId}`,
   WS_STATUS: '/ws/status',
+  /** Unauthenticated liveness probe; NetInfo's reachability check (FEAT-016). */
+  HEALTH: '/health',
 } as const;
 
 // --- Network invites (must match backend) -----------------------------------
@@ -175,6 +193,11 @@ export const ANDROID_EXTRA_APP_PACKAGE = 'android.provider.extra.APP_PACKAGE';
  * reads the same field for versionName.
  */
 export const APP_VERSION: string = packageJson.version;
+/** This app's Play listing, opened by the update prompt (PLAY-045). */
+export const PLAY_STORE_APP_URL = 'market://details?id=';
+/** The same listing in a browser, where the Play Store app is missing. */
+export const PLAY_STORE_WEB_URL =
+  'https://play.google.com/store/apps/details?id=';
 
 // --- Alert playback ---------------------------------------------------------
 /**
@@ -185,6 +208,9 @@ const ALERT_RING_TIMEOUT_SECONDS = 120;
 export const ALERT_RING_TIMEOUT_MS = ALERT_RING_TIMEOUT_SECONDS * MS_PER_SECOND;
 /** The push `data.type` of an alert; backend ALERT_DATA_TYPE. */
 export const ALERT_MESSAGE_TYPE = 'alert';
+/** Push data keys naming the alert and its target; backend ALERT_DATA_ALERT_ID / _DEVICE_ID. */
+export const ALERT_DATA_ALERT_ID = 'alert_id';
+export const ALERT_DATA_DEVICE_ID = 'device_id';
 /** Lets the user grant Do Not Disturb access (Android 6+). */
 export const ANDROID_DND_ACCESS_SETTINGS =
   'android.settings.NOTIFICATION_POLICY_ACCESS_SETTINGS';
@@ -202,8 +228,6 @@ export const SWEEP_LAST_HOST = 254;
 /** What the sweep probes: TVs, printers and routers serve something on 80. */
 export const SWEEP_PORT = 80;
 
-export const MDNS_TIMEOUT_MS = 5_000;
-
 /** Bonjour service types to ask about. A phone advertises none of them. */
 export const MDNS_SERVICE_TYPES: readonly string[] = [
   'http',
@@ -215,3 +239,13 @@ export const MDNS_SERVICE_TYPES: readonly string[] = [
   'spotify-connect',
   'workstation',
 ];
+
+/**
+ * How long each service type is browsed. The native module runs one browse
+ * at a time, so the types take turns (R-006); a responder answers a query
+ * within about a second.
+ */
+export const MDNS_PER_TYPE_MS = 1_500;
+
+/** The whole mDNS window: every type, one after another. */
+export const MDNS_TIMEOUT_MS = MDNS_PER_TYPE_MS * MDNS_SERVICE_TYPES.length;

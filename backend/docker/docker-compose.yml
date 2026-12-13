@@ -75,11 +75,18 @@ services:
     build:
       context: ../../web
       dockerfile: Dockerfile
-      # Left unset on purpose. Vite inlines VITE_* at build time, and the
-      # defaults are same-origin paths (/api/v1, /ws/status) which the
+      # VITE_* are left unset on purpose. Vite inlines them at build time, and
+      # the defaults are same-origin paths (/api/v1, /ws/status) which the
       # container's own nginx proxies to `api` below. Passing an absolute URL
       # here would bake one host into the image.
-      args: {}
+      #
+      # This compose file is the production deploy path, so the legal gate
+      # (R-003) stays on: the build fails while web/legal/documents.json holds
+      # a [PLACEHOLDER]. A local developer opts out for one build with
+      #   ALLOW_LEGAL_PLACEHOLDERS=true docker compose -f docker/docker-compose.yml up --build
+      # and that image must never be deployed.
+      args:
+        ALLOW_LEGAL_PLACEHOLDERS: ${ALLOW_LEGAL_PLACEHOLDERS:-false}
     container_name: beepmydevice-web
     ports:
       # 8080 rather than 80: the host's port 80 is usually taken, and a

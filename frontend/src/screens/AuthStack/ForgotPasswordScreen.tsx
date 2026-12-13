@@ -1,4 +1,9 @@
-/** Password reset request. Never reveals whether the address has an account. */
+/**
+ * Password reset request. Never reveals whether the address has an account:
+ * the server answers the same either way, and so does the confirmation. A
+ * request that was refused or never arrived stays on the form with the reason
+ * in the banner, rather than claiming a link is on its way.
+ */
 
 import React, {useState} from 'react';
 import {useNavigation} from '@react-navigation/native';
@@ -14,7 +19,8 @@ import {
   TextField,
 } from '@components/index';
 import {useErrors} from '@hooks/useErrors';
-import * as authService from '@services/auth';
+import {usePassword} from '@hooks/usePassword';
+import {useRunSafely} from '@hooks/useRunSafely';
 import type {AuthStackParamList} from '@/navigation/AuthNavigator';
 import {colors, sizes, spacing, typography} from '@styles/theme';
 
@@ -27,7 +33,9 @@ type Navigation = NativeStackNavigationProp<
 
 export function ForgotPasswordScreen(): React.JSX.Element {
   const navigation = useNavigation<Navigation>();
-  const {errors, clearErrors} = useErrors();
+  const {errors, clearErrors, fieldErrors} = useErrors();
+  const runSafely = useRunSafely();
+  const {requestPasswordReset} = usePassword();
 
   const [email, setEmail] = useState('');
   const [emailError, setEmailError] = useState<string | undefined>();
@@ -43,12 +51,9 @@ export function ForgotPasswordScreen(): React.JSX.Element {
 
     setSubmitting(true);
     try {
-      await authService.forgotPassword(trimmed);
-    } catch {
-      // Swallowed: a failure would reveal whether the address exists.
+      setSent(await requestPasswordReset(trimmed));
     } finally {
       setSubmitting(false);
-      setSent(true);
     }
   };
 
@@ -81,12 +86,12 @@ export function ForgotPasswordScreen(): React.JSX.Element {
                 }}
                 placeholder="you@example.com"
                 keyboardType="email-address"
-                error={emailError}
+                error={emailError ?? fieldErrors.email}
               />
             </View>
             <Button
               label="Send reset link"
-              onPress={onSubmit}
+              onPress={() => runSafely(onSubmit)}
               isLoading={isSubmitting}
             />
           </>

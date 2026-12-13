@@ -20,6 +20,7 @@ import {
 import {ACCOUNT_STRINGS as T} from '@/constants/strings';
 import {useAuth} from '@hooks/useAuth';
 import {useErrors} from '@hooks/useErrors';
+import {useRunSafely} from '@hooks/useRunSafely';
 import {colors, sizes, spacing, typography} from '@styles/theme';
 
 export function DeleteAccountScreen(): React.JSX.Element {
@@ -29,14 +30,19 @@ export function DeleteAccountScreen(): React.JSX.Element {
   const [password, setPassword] = useState('');
   const [isConfirming, setConfirming] = useState(false);
   const [isDeleting, setDeleting] = useState(false);
+  const runSafely = useRunSafely();
 
   const onConfirm = (): void => {
     setConfirming(false);
     setDeleting(true);
     // A refusal (wrong password) reaches the banner through the context.
-    deleteAccount(password)
-      .catch(() => undefined)
-      .finally(() => setDeleting(false));
+    runSafely(async () => {
+      try {
+        await deleteAccount(password);
+      } finally {
+        setDeleting(false);
+      }
+    });
   };
 
   return (

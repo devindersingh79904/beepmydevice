@@ -52,8 +52,7 @@ def _blank_identities_to_null() -> None:
 
 def _merge_stray_networks() -> None:
     """Fold each admin's automatic networks into their oldest network with the same SSID."""
-    op.execute(
-        """
+    op.execute("""
         CREATE TEMP TABLE network_merge ON COMMIT DROP AS
         SELECT stray, keeper FROM (
             SELECT wifi_id AS stray, auto_created,
@@ -63,15 +62,12 @@ def _merge_stray_networks() -> None:
             FROM wifi_networks WHERE network_name IS NOT NULL
         ) ranked
         WHERE stray <> keeper AND auto_created
-        """
-    )
+        """)
     for table, key in KEYED_NETWORK_CHILDREN:
-        op.execute(
-            f"""
+        op.execute(f"""
             DELETE FROM {table} s USING network_merge m, {table} k
             WHERE s.wifi_id = m.stray AND k.wifi_id = m.keeper AND k.{key} = s.{key}
-            """
-        )
+            """)
     for table in (*PLAIN_NETWORK_CHILDREN, *(table for table, _ in KEYED_NETWORK_CHILDREN)):
         op.execute(
             f"UPDATE {table} t SET wifi_id = m.keeper FROM network_merge m WHERE t.wifi_id = m.stray"
@@ -81,8 +77,7 @@ def _merge_stray_networks() -> None:
 
 def _dedupe_devices(column: str) -> None:
     """Keep one row per value of ``column``: the latest to heartbeat, then the newest."""
-    op.execute(
-        f"""
+    op.execute(f"""
         CREATE TEMP TABLE device_merge ON COMMIT DROP AS
         SELECT loser, keeper FROM (
             SELECT device_id AS loser,
@@ -93,18 +88,15 @@ def _dedupe_devices(column: str) -> None:
             FROM devices WHERE {column} IS NOT NULL
         ) ranked
         WHERE loser <> keeper
-        """
-    )
-    op.execute(
-        """
+        """)
+    op.execute("""
         UPDATE alert_logs a SET target_devices = ARRAY(
             SELECT DISTINCT coalesce(m.keeper::text, t.id)
             FROM unnest(a.target_devices) AS t(id)
             LEFT JOIN device_merge m ON m.loser::text = t.id
         )
         WHERE EXISTS (SELECT 1 FROM device_merge m WHERE m.loser::text = ANY (a.target_devices))
-        """
-    )
+        """)
     op.execute("DELETE FROM devices d USING device_merge m WHERE d.device_id = m.loser")
     op.execute("DROP TABLE device_merge")
 

@@ -9,10 +9,12 @@ from fastapi.testclient import TestClient
 from sqlalchemy import event, func, select
 from sqlalchemy.orm import Session
 
+from src.config import settings
 from src.models.device import Device
 from src.models.network_bssid import NetworkBssid
 from src.models.wifi_network import WiFiNetwork
 from src.utils.constants import (
+    DEFAULT_MIN_APP_VERSION,
     DEFAULT_PAGE_SIZE,
     MAX_PAGE_SIZE,
     OFFLINE_THRESHOLD_SECONDS,
@@ -898,3 +900,60 @@ class TestMacValidation:
         assert _bssid_networks(db, VALID_MAC)
         row = db.get(Device, uuid.UUID(device["device_id"]))
         assert row is not None and row.last_bssid == VALID_MAC
+
+
+class TestMinAppVersion:
+    """PLAY-045: registration tells the app the oldest version the API still serves."""
+
+    def test_a_signed_in_registration_returns_it(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        assert register_device(client, auth_headers)["min_app_version"] == DEFAULT_MIN_APP_VERSION
+
+    def test_a_guest_registration_returns_it(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        register_device(client, auth_headers)
+
+        assert register_guest(client, auth_headers)["min_app_version"] == DEFAULT_MIN_APP_VERSION
+
+    def test_it_follows_the_setting(
+        self, client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(settings, "MIN_APP_VERSION", "2.1.0")
+
+        assert register_device(client, auth_headers)["min_app_version"] == "2.1.0"
+
+
+class TestNetworkAdminFlag:
+    """FE-014: registration says whether the caller may scan this network."""
+
+    def test_the_admin_is_told_so(self, client: TestClient, auth_headers: dict[str, str]) -> None:
+        assert register_device(client, auth_headers)["is_network_admin"] is True
+
+    def test_a_member_is_not(self, client: TestClient, auth_headers: dict[str, str]) -> None:
+        register_device(client, auth_headers)
+        member = register_user(client, "member@example.com")
+
+        joined = register_device(client, member, invite_code=create_invite(client, auth_headers))
+
+        assert joined["is_network_admin"] is False
+
+    def test_a_guest_is_not(self, client: TestClient, auth_headers: dict[str, str]) -> None:
+        register_device(client, auth_headers)
+
+        assert register_guest(client, auth_headers)["is_network_admin"] is False
+
+    def test_it_matches_what_the_scan_endpoint_accepts(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        admin = register_device(client, auth_headers)
+        member = register_user(client, "member@example.com")
+        joined = register_device(client, member, invite_code=create_invite(client, auth_headers))
+        body = {"wifi_mac": VALID_MAC, "devices": []}
+
+        by_admin = client.post("/devices/scan", json=body, headers=auth_headers)
+        by_member = client.post("/devices/scan", json=body, headers=member)
+
+        assert (admin["is_network_admin"], by_admin.status_code) == (True, 200)
+        assert (joined["is_network_admin"], by_member.status_code) == (False, 403)

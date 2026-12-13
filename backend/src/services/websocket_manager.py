@@ -125,8 +125,10 @@ class WebSocketManager:
     async def _close_where(self, chosen: Callable[[Principal], bool]) -> int:
         """Close, with 1008, every connection whose principal is ``chosen``."""
         targets = [client_id for client_id, who in list(self._principals.items()) if chosen(who)]
-        for client_id in targets:
-            await self._drop(client_id, WS_POLICY_VIOLATION)
+        # Together, not in turn (BE-030): each close waits up to
+        # WS_SEND_TIMEOUT_SECONDS on a peer that stopped reading, so n frozen
+        # sockets cost one timeout, not n.
+        await asyncio.gather(*(self._drop(client_id, WS_POLICY_VIOLATION) for client_id in targets))
         return len(targets)
 
     async def _drop(self, client_id: str, code: int) -> None:

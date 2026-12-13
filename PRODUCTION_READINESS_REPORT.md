@@ -5,18 +5,24 @@ Scope: `backend/`, `frontend/` (React Native, Android), `web/`, and the working 
 Every finding has an ID in [`docs/AUDIT.md`](docs/AUDIT.md), the single findings
 register; open items are listed in [`PENDING.md`](PENDING.md).
 
-> **Status update, 2026-12-13 (later the same day, still uncommitted).** The
-> sections below are the review as written. Since then, in the working tree:
-> blocker **B3** is fixed (R-002: `validate_bssid` uses `fullmatch` on register,
-> heartbeat and scan); **B4** is fixed (R-004: verified STARTTLS, plaintext SMTP
-> refused in production); the seed script behind **B6** now refuses production
-> and generates its password (R-009). R-005, R-010, R-011 (migration `0012`,
-> 90-day alert-history pruning gated to once an hour), R-013, R-015 and R-016
-> are fixed too. The terms are now accepted once per phone (R-001, extended
-> with `useTermsSync`; AUDIT D11), and `TERMS_VERSION` is 2026-12-13 for the
-> 90-day privacy text. Suites now: backend 451, mobile 347 (17 suites), web 124
-> (16 files); backend coverage 92.9%. B1, B2 and B5 still stand, so the verdict is still **NO-GO**;
-> `PENDING.md` and `docs/AUDIT.md` are current.
+> **Status update, 2026-12-13 (end of day, branch `fix/pending-items`,
+> uncommitted).** The sections below are the review as written. Since then, in
+> the working tree: blockers **B3** (R-002), **B4** (R-004) and the code half of
+> **B6** (R-009) are fixed, as are R-005 through R-016. The `fix/pending-items`
+> branch then closed every PENDING item that code could close: alert receipts
+> and per-device outcomes (`alert_deliveries`, `POST /alerts/{alert_id}/received`,
+> `ALERT_006`–`ALERT_008`, migration `0013` with CHECK constraints), the
+> minimum-app-version prompt, `HEAD /health` and the app's offline banner,
+> per-address limits behind two proxies and per-/64 for IPv6, the web dashboard's
+> cross-tab session lock, and the mobile and web error-display fixes; see the
+> `fix/pending-items` entry in the AUDIT batch log. The release builds of the
+> dashboard now refuse to build while legal placeholders remain (R-003's code
+> half). Suites now: backend 530 (coverage 93.7%), mobile 485 (18 suites),
+> web 215 (26 files); lint, type checks and the Alembic cycle (head `0013`)
+> clean. **B1** (production behind HEAD), **B2** (the legal text itself) and
+> **B5** (signing and Play Console) are owner work and still stand, so the
+> verdict is still **NO-GO**. `PENDING.md` lists what is open and
+> `docs/AUDIT.md` is current.
 
 How each claim was established:
 

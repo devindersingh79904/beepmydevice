@@ -2,11 +2,16 @@
   "name": "beepmydevice-web",
   "version": "1.0.0",
   "private": true,
+  "engines": {
+    "node": ">=22.18"
+  },
   "type": "module",
   "description": "BeepMyDevice web dashboard — the admin interface from frontend/docs/design/web/Web Dashboard.dc.html",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:release": "npm run legal:check && npm run build",
+    "legal:check": "node src/legal/placeholders.ts",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",

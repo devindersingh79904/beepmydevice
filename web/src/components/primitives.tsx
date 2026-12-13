@@ -1,14 +1,16 @@
 /** The small shared pieces every screen is built from, styled only by the design system's classes. */
 
-import {useState} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
 import type {ButtonHTMLAttributes, ReactElement, ReactNode} from 'react';
 
 import {Icon} from '@/components/Icon';
 import type {IconName} from '@/components/Icon';
 import type {ApiError} from '@/types/api';
-import type {AlertStatus, Device, DeviceStatus} from '@/types/models';
+import type {AlertStatus, DeliveryStatus, Device, DeviceStatus} from '@/types/models';
 import {
   ALERT_STATUS_LABEL,
+  BANNER_AUTO_DISMISS_MS,
+  DELIVERY_STATUS_LABEL,
   DEVICE_STATUS_LABEL,
   ICON_SIZE,
   SKELETON_ROWS,
@@ -123,7 +125,29 @@ export function PasswordInput({
 
 /* --- banner ------------------------------------------------------------- */
 
-/** The error banner. Renders every entry, each with its public error code. */
+/**
+ * What a list of errors says, independent of which array carries it: owners
+ * may rebuild an equal array on any render (a context refetch, a `useMemo`
+ * that recomputes), and that is not a new failure. NUL cannot occur in a code,
+ * field or message from the API, so two different lists never share a key.
+ */
+export function errorsSignature(errors: readonly ApiError[]): string {
+  return errors.map(error => `${error.code}\u0000${error.field ?? ''}\u0000${error.message}`).join('\u0001');
+}
+
+/**
+ * The error banner. Renders every entry, each with its public error code, and
+ * closes itself `BANNER_AUTO_DISMISS_MS` after its errors last changed, as the
+ * error contract requires of every non-field error (FE-009). This timer is the
+ * only one: dismissing, by hand or by time, calls `onDismiss` if given, which a
+ * `useApiErrors` owner wires to `dismissBanner` so its field errors stay.
+ *
+ * "Changed" is by content ({@link errorsSignature}), not array identity, so a
+ * re-render with an equal array neither re-opens a closed banner nor restarts
+ * the timer. The same errors show again once the list has been empty in
+ * between, which is how every owner reports a new failure: `useApiErrors`
+ * empties on dismiss and on submit, and the list contexts empty on success.
+ */
 export function ErrorBanner({
   errors,
   onDismiss,
@@ -131,7 +155,37 @@ export function ErrorBanner({
   errors: ApiError[];
   onDismiss?: () => void;
 }): ReactElement | null {
-  if (errors.length === 0) {
+  const signature = errorsSignature(errors);
+  const [hiddenFor, setHiddenFor] = useState<string | null>(null);
+  const [previousSignature, setPreviousSignature] = useState(signature);
+  const onDismissRef = useRef(onDismiss);
+  onDismissRef.current = onDismiss;
+
+  // Any change of errors re-arms the banner, so A, B, A shows A again and a
+  // failure repeated after an emptied list shows again (state adjusted during
+  // render, as React advises).
+  if (signature !== previousSignature) {
+    setPreviousSignature(signature);
+    setHiddenFor(null);
+  }
+
+  const dismiss = useCallback((): void => {
+    setHiddenFor(signature);
+    onDismissRef.current?.();
+  }, [signature]);
+
+  const hidden = hiddenFor === signature;
+
+  // Not once closed: a hand-dismissed banner must not report a second dismissal.
+  useEffect(() => {
+    if (signature === '' || hidden) {
+      return undefined;
+    }
+    const timer = window.setTimeout(dismiss, BANNER_AUTO_DISMISS_MS);
+    return () => window.clearTimeout(timer);
+  }, [signature, hidden, dismiss]);
+
+  if (errors.length === 0 || hidden) {
     return null;
   }
 
@@ -139,22 +193,16 @@ export function ErrorBanner({
     <div className="banner" role="alert">
       <Icon name="info" size={ICON_SIZE.medium} />
       <ul className="banner-list">
-        {errors.map(error => (
-          <li key={`${error.code}-${error.message}`}>
+        {errors.map((error, index) => (
+          // Two entries may share a code and message (one per field); the index keeps both.
+          <li key={`${index}-${error.code}`}>
             {error.message} <span className="banner-code">({error.code})</span>
           </li>
         ))}
       </ul>
-      {onDismiss !== undefined && (
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm"
-          onClick={onDismiss}
-          aria-label="Dismiss"
-        >
-          <Icon name="x" size={ICON_SIZE.small} />
-        </button>
-      )}
+      <button type="button" className="btn btn-ghost btn-sm" onClick={dismiss} aria-label="Dismiss">
+        <Icon name="x" size={ICON_SIZE.small} />
+      </button>
     </div>
   );
 }
@@ -182,6 +230,22 @@ export function AlertStatusTag({status}: {status: AlertStatus}): ReactElement {
       {ALERT_STATUS_LABEL[status]}
     </span>
   );
+}
+
+/**
+ * One target's delivery, styled as the canvas's alert details: reached in the
+ * accent, failed outlined, and pending or suppressed (notifications off, not a
+ * failure) neutral.
+ */
+export function DeliveryStatusTag({status}: {status: DeliveryStatus}): ReactElement {
+  const className =
+    status === 'SENT' || status === 'RECEIVED'
+      ? 'tag tag-accent'
+      : status === 'FAILED'
+        ? 'tag tag-outline'
+        : 'tag tag-neutral';
+
+  return <span className={className}>{DELIVERY_STATUS_LABEL[status]}</span>;
 }
 
 /** Accent, not warning: a guest is a normal participant on the network. */

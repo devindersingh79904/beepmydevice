@@ -18,6 +18,9 @@ import type {Member, Membership} from '@/types/network';
 import {useDevices} from './useDevices';
 import {useReportApiErrors} from './useErrors';
 import {useRegistration} from './useRegistration';
+import {getLogger} from '@utils/logger';
+
+const logger = getLogger('use-members');
 
 export interface UseMembersResult {
   /** Members of the network this user administers. */
@@ -64,7 +67,7 @@ function useMembershipLists(report: (error: unknown) => void): MembershipLists {
   }, [report]);
 
   useEffect(() => {
-    refresh().catch(() => undefined);
+    refresh().catch(error => logger.error('Could not load members', error));
   }, [refresh]);
 
   return {members, setMembers, memberships, setMemberships, isLoading, refresh};

@@ -14,6 +14,9 @@ import {AUTH_MARK_SIZE} from '@/utils/constants';
 
 type Mode = 'login' | 'register' | 'forgot';
 
+/** The request fields this form draws; a VAL_* error on any of them goes under it. */
+const AUTH_FIELDS = ['email', 'password', 'terms_version'] as const;
+
 const COPY: Record<Mode, {title: string; subtitle: string; submit: string}> = {
   login: {
     title: 'Sign in',
@@ -43,7 +46,7 @@ export function AuthPage(): ReactElement {
   const [mismatch, setMismatch] = useState(false);
   const [hasAgreed, setAgreed] = useState(false);
   // The only screen that shows AUTH_* errors; elsewhere they end the session.
-  const errors = useApiErrors({showAuthErrors: true});
+  const errors = useApiErrors({showAuthErrors: true, fields: AUTH_FIELDS});
 
   const copy = COPY[mode];
 
@@ -109,7 +112,7 @@ export function AuthPage(): ReactElement {
           </p>
         )}
 
-        <ErrorBanner errors={errors.banner} onDismiss={errors.clear} />
+        <ErrorBanner errors={errors.banner} onDismiss={errors.dismissBanner} />
 
         {sent ? (
           <p style={{margin: 'var(--space-6) 0'}}>

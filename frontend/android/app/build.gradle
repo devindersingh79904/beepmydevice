@@ -178,6 +178,13 @@ android {
             minifyEnabled enableMinifyInReleaseBuilds
             shrinkResources enableMinifyInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
+            // Symbol tables for the native libraries go into the app bundle, so
+            // Play symbolicates native crashes in Android Vitals and stops
+            // warning about missing symbols (PLAY-033). Vitals is the only
+            // crash reporting this app has (FEAT-020).
+            ndk {
+                debugSymbolLevel 'SYMBOL_TABLE'
+            }
         }
     }
 }
@@ -213,6 +220,15 @@ gradle.taskGraph.whenReady { graph ->
             problems << "${key} must start with ${scheme} in a release build, got '${value ?: '(unset)'}'. " +
                 "Set it in frontend/.env or in the file ENVFILE names."
         }
+    }
+
+    // Every key of the env file is compiled into BuildConfig and resources,
+    // readable by anyone with the APK (PLAY-032): only the two URLs may ship.
+    def allowedEnvKeys = ["API_BASE_URL", "WS_BASE_URL"]
+    def extraKeys = project.env.keySet().findAll { !(it in allowedEnvKeys) }
+    if (extraKeys) {
+        problems << "The env file has keys a release must not ship: ${extraKeys.sort().join(', ')}. " +
+            "Keep only ${allowedEnvKeys.join(' and ')} in frontend/.env (or the file ENVFILE names)."
     }
 
     if (problems) {

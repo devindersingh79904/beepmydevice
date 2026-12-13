@@ -21,12 +21,21 @@ export function Toggle({
     new Animated.Value(value ? sizes.toggleKnobTravel : sizes.toggleKnobInset),
   ).current;
 
+  // The knob starts where it belongs, so only a change animates; and a
+  // running slide stops with its toggle rather than updating it unmounted.
+  const animatedTo = useRef(value);
   useEffect(() => {
-    Animated.timing(offset, {
+    if (animatedTo.current === value) {
+      return undefined;
+    }
+    animatedTo.current = value;
+    const slide = Animated.timing(offset, {
       toValue: value ? sizes.toggleKnobTravel : sizes.toggleKnobInset,
       duration: TOGGLE_ANIMATION_MS,
       useNativeDriver: false,
-    }).start();
+    });
+    slide.start();
+    return (): void => slide.stop();
   }, [offset, value]);
 
   return (

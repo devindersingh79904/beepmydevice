@@ -15,6 +15,7 @@ export type {IconName} from './Icon';
 export {LoadingSpinner} from './LoadingSpinner';
 export {LocationDisclosure} from './LocationDisclosure';
 export {Logo} from './Logo';
+export {OfflineBanner} from './OfflineBanner';
 export {PermissionNotice, PermissionNotices} from './PermissionNotice';
 export type {PermissionNoticeProps} from './PermissionNotice';
 export {Rule} from './Rule';

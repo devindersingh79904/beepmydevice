@@ -13,7 +13,7 @@ import {useStatusSocket} from '@/hooks/useStatusSocket';
 import * as deviceService from '@/services/device.service';
 import type {ApiError} from '@/types/api';
 import type {Device, DeviceStatusFrame} from '@/types/models';
-import {toDisplayErrors} from '@/utils/api-client';
+import {toVisibleErrors} from '@/utils/api-client';
 import {getLogger} from '@/utils/logger';
 import {coalesce} from '@/utils/serial';
 
@@ -52,6 +52,8 @@ export function DeviceProvider({children}: {children: ReactNode}): ReactElement 
   const fetchDevices = useCallback(async () => {
     const startedIn = generation.current;
     setLoading(true);
+    // Emptied first, so the same failure again is a new banner, not one still closed.
+    setErrors([]);
     try {
       const items = await deviceService.listAllDevices();
       if (generation.current !== startedIn) {
@@ -61,9 +63,7 @@ export function DeviceProvider({children}: {children: ReactNode}): ReactElement 
       show(items);
       setErrors([]);
     } catch (error) {
-      // AUTH_* already ended the session in the interceptor.
-      const displayed = toDisplayErrors(error);
-      setErrors(displayed.filter(item => !item.code.startsWith('AUTH_')));
+      setErrors(toVisibleErrors(error));
     } finally {
       setLoading(false);
       setLoaded(true);

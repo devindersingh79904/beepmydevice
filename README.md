@@ -21,14 +21,15 @@ locked to a single ecosystem *and* a single account:
 | Apple Find My | Apple only | No — same Apple ID | No |
 | Google Find My Device | Android only | No — same Google account | No |
 | Tile / AirTag | Any (with tag) | Per-tag account | No |
-| **BeepMyDevice** | **iOS, Android, macOS, Windows** | **Yes — any accounts** | **No** |
+| **BeepMyDevice** | **Android today; iOS planned (macOS/Windows not started)** | **Yes — any accounts** | **No** |
 
 ## The Solution
 
 BeepMyDevice groups devices by **the WiFi network they are connected to** rather than by
-the account they are signed in to. Any device that reports the same WiFi MAC address
-belongs to the same alert group, so an admin can beep all of them from one screen —
-no shared login, no home hub, no bridge device.
+the account they are signed in to. The admin of a home network invites the household's
+phones with a one-time code; once in, they form one alert group whatever accounts they
+use, and the admin or any invited member can beep them from one screen — no shared
+login, no home hub, no bridge device.
 
 Because alerts only reach devices on the same network as the sender, the WiFi itself acts
 as the proximity check: you can only ring devices that are already within earshot.
@@ -44,11 +45,13 @@ as the proximity check: you can only ring devices that are already within earsho
 - **Invite-only networks** — the owner (admin) and members they invited can trigger
   alerts; guests can only receive them. Joining needs a one-time invite code, and
   network membership is verified server-side on every request
-- **WiFi discovery** — the phone lists TVs, printers and speakers that advertise on
-  the network (partial by nature: phones and laptops stay hidden)
+- **WiFi discovery** — the phone scans for TVs, printers and speakers that advertise on
+  the network and the web dashboard lists them (partial by nature: phones and laptops
+  stay hidden)
 - **Push-based delivery** — Firebase Cloud Messaging (Android) and APNs (iOS); no local
   network daemon required
-- **Alert history** — every alert is logged with its delivery status for auditing
+- **Alert history** — every alert is logged with each device's outcome: sent, failed,
+  notifications off, or received (the phone acknowledges the push); kept 90 days
 - **30-second heartbeat** — devices report status and battery continuously
 
 **Phase 2:** device grouping, selective alerts, Redis pub/sub for more than one API worker.
@@ -62,13 +65,14 @@ See [`docs/FEATURES.md`](docs/FEATURES.md) for the complete breakdown.
 
 | Layer | Technology |
 |---|---|
-| Mobile / desktop app | React Native, TypeScript, React Navigation v6 |
+| Mobile app | React Native 0.88 (New Architecture), TypeScript, React Navigation 7 |
+| Web dashboard | React 18, Vite, TypeScript; nginx in its image |
 | State | React Context API |
 | Backend API | Python 3.11 or 3.12 (not 3.13+), FastAPI, Uvicorn (ASGI) |
 | ORM | SQLAlchemy 2.0+ |
-| Database | PostgreSQL 12+ |
+| Database | PostgreSQL 12+ (17 is the one tested) |
 | Migrations | Alembic |
-| Auth | JWT (30-day expiry), bcrypt |
+| Auth | 15-minute access JWT (PyJWT) + rotating refresh token, sessions in the database, bcrypt |
 | Validation | Pydantic v2 |
 | Real-time | Native FastAPI WebSockets |
 | Push (Android) | Firebase Cloud Messaging via `firebase-admin` |
@@ -106,6 +110,8 @@ beepmydevice/
 │       ├── navigation/   Root / Auth / App navigators
 │       └── styles/       Theme, colors, spacing
 │
+├── web/              React admin dashboard (Vite); nginx serves it and proxies the API
+│
 ├── docs/             Specifications, architecture, API reference, standards
 └── .github/          Issue templates (CI workflows staged but disabled)
 ```
@@ -117,7 +123,7 @@ beepmydevice/
 ### Prerequisites
 
 - Python 3.11 or 3.12 (several pins have no wheels for 3.13+)
-- Node.js 18+
+- Node.js 22.18+ (the web legal check runs TypeScript directly; the images use Node 24)
 - PostgreSQL 12+
 - Xcode 15+ (for iOS builds) / Android Studio (for Android builds)
 - A Firebase project with Cloud Messaging enabled (Android push)
@@ -132,7 +138,7 @@ source venv/bin/activate          # Windows: venv\Scripts\activate
 pip install -r requirements.txt
 cp .env.example .env              # then fill in your values
 python -m alembic upgrade head
-uvicorn src.main:app --reload
+uvicorn src.main:app --reload --workers 1   # one worker: live status and rate limits are in memory
 ```
 
 Interactive API docs: <http://localhost:8000/docs>
@@ -165,6 +171,10 @@ cd frontend
 npm test
 npm test -- --coverage
 npm run lint
+
+# Web dashboard
+cd web
+npm test && npm run typecheck && npm run lint
 ```
 
 Target coverage is 70% minimum.
@@ -215,7 +225,7 @@ git push origin feature/device-grouping
 |---|---|
 | Android | Runs on real hardware and emulators; not yet on Google Play (see `PRODUCTION_READINESS_REPORT.md`) |
 | iOS | Native project generated; never built (needs a Mac and an APNs key) |
-| Web dashboard | Runs; deployed at app.beepmydevice.com |
+| Web dashboard | Runs; an older build is live at app.beepmydevice.com (production is behind HEAD, DEP-001) |
 | macOS / Windows | Not started: no native project exists |
 
 ---

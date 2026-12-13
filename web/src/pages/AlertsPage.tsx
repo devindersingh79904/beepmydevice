@@ -1,4 +1,8 @@
-/** The full alert history. There is no "Partial" status: the server never partially delivers. */
+/**
+ * The full alert history. The overall status is the server's (SENT, RECEIVED
+ * once any target acknowledged, FAILED); the details show each target's own
+ * outcome from `deliveries` (FEAT-005), which is where a partial delivery shows.
+ */
 
 import {useMemo, useState} from 'react';
 import type {ReactElement} from 'react';
@@ -7,28 +11,38 @@ import {Dialog} from '@/components/Dialog';
 import {
   AlertStatusTag,
   Button,
+  DeliveryStatusTag,
   EmptyState,
   ErrorBanner,
   SkeletonRows,
 } from '@/components/primitives';
 import {useDevices} from '@/contexts/DeviceContext';
 import {useAlerts} from '@/hooks/useAlerts';
-import {targetKind, targetNames} from '@/services/alert.service';
-import type {AlertLog, AlertStatus} from '@/types/models';
-import {DAY_MS, DEFAULT_PAGE_SIZE} from '@/utils/constants';
+import {ALERT_STRINGS} from '@/constants/strings';
+import {
+  matchesOutcome,
+  targetDeliveries,
+  targetKind,
+  targetNames,
+} from '@/services/alert.service';
+import type {OutcomeFilter} from '@/services/alert.service';
+import type {AlertLog} from '@/types/models';
+import {DAY_MS, DEFAULT_PAGE_SIZE, DELIVERY_STATUS_LABEL} from '@/utils/constants';
 import {count, timestamp} from '@/utils/format';
 
-type StatusFilter = 'all' | AlertStatus;
 type RangeFilter = 'all' | '7' | '30';
 
 const COLUMNS = 6;
+
+/** The outcomes the filter offers; PENDING is transient and not worth filtering on. */
+const OUTCOME_OPTIONS = ['SENT', 'RECEIVED', 'FAILED', 'SUPPRESSED'] as const;
 
 export function AlertsPage(): ReactElement {
   const {devices} = useDevices();
   const {alerts, pagination, loading, loaded, errors, page, setPage} =
     useAlerts(DEFAULT_PAGE_SIZE);
 
-  const [status, setStatus] = useState<StatusFilter>('all');
+  const [status, setStatus] = useState<OutcomeFilter>('all');
   const [range, setRange] = useState<RangeFilter>('all');
   const [deviceId, setDeviceId] = useState<string>('all');
   const [detail, setDetail] = useState<AlertLog | null>(null);
@@ -38,7 +52,7 @@ export function AlertsPage(): ReactElement {
     const earliest = range === 'all' ? 0 : Date.now() - Number(range) * DAY_MS;
 
     return alerts.filter(alert => {
-      if (status !== 'all' && alert.status !== status) {
+      if (!matchesOutcome(alert, status)) {
         return false;
       }
       if (deviceId !== 'all' && !alert.target_devices.includes(deviceId)) {
@@ -87,18 +101,20 @@ export function AlertsPage(): ReactElement {
         </select>
 
         <label className="sr-only" htmlFor="alert-status-filter">
-          Status
+          {ALERT_STRINGS.OUTCOME_FILTER_LABEL}
         </label>
         <select
           id="alert-status-filter"
           className="select"
           value={status}
-          onChange={event => setStatus(event.target.value as StatusFilter)}
+          onChange={event => setStatus(event.target.value as OutcomeFilter)}
         >
-          <option value="all">All status</option>
-          <option value="SENT">Sent</option>
-          <option value="RECEIVED">Received</option>
-          <option value="FAILED">Failed</option>
+          <option value="all">{ALERT_STRINGS.OUTCOME_ALL}</option>
+          {OUTCOME_OPTIONS.map(outcome => (
+            <option key={outcome} value={outcome}>
+              {DELIVERY_STATUS_LABEL[outcome]}
+            </option>
+          ))}
         </select>
       </div>
 
@@ -220,20 +236,38 @@ export function AlertsPage(): ReactElement {
           </div>
 
           <p className="card-kicker" style={{marginTop: 'var(--space-3)'}}>
-            Sent to
+            {ALERT_STRINGS.SENT_TO}
           </p>
-          <ul style={{margin: 0, paddingLeft: 'var(--space-4)'}}>
-            {targetNames(detail, devices).map(name => (
-              <li key={name}>{name}</li>
+          <ul className="delivery-list" aria-label={ALERT_STRINGS.SENT_TO}>
+            {targetDeliveries(detail, devices).map(target => (
+              <li key={target.deviceId} className="setting-row">
+                <span>
+                  <span className="setting-name">{target.name}</span>
+                  {target.receivedAt !== null && (
+                    <span className="setting-note">
+                      {ALERT_STRINGS.receivedAt(timestamp(target.receivedAt))}
+                    </span>
+                  )}
+                </span>
+                <span>
+                  {target.status === null ? (
+                    <span className="row-sub">{ALERT_STRINGS.LEGACY_DELIVERY}</span>
+                  ) : (
+                    <DeliveryStatusTag status={target.status} />
+                  )}
+                  {target.errorCode !== null && (
+                    <span className="banner-code"> ({target.errorCode})</span>
+                  )}
+                </span>
+              </li>
             ))}
           </ul>
 
-          {detail.status === 'SENT' && (
-            <p className="setting-note" style={{marginTop: 'var(--space-3)'}}>
-              SENT means the push was handed to the provider. Devices do not yet
-              acknowledge receipt, so no alert reaches RECEIVED in Phase 1.
-            </p>
-          )}
+          <p className="setting-note" style={{marginTop: 'var(--space-3)'}}>
+            {(detail.deliveries ?? []).length === 0
+              ? ALERT_STRINGS.LEGACY_NOTE
+              : ALERT_STRINGS.STATUS_NOTE}
+          </p>
         </Dialog>
       )}
     </>

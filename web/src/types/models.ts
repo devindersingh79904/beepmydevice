@@ -8,8 +8,19 @@ export type DeviceType = 'ios' | 'android' | 'windows' | 'macos';
 /** `UNKNOWN` means the device heartbeated from another WiFi network; it must not be alertable. */
 export type DeviceStatus = 'ONLINE' | 'OFFLINE' | 'UNKNOWN';
 
-/** Matches `AlertStatus` in the backend. */
+/**
+ * Matches `AlertStatus` in the backend: worked out from the deliveries. SENT,
+ * a provider accepted at least one push; RECEIVED, at least one target
+ * acknowledged it; FAILED, no target was reached (including all suppressed).
+ */
 export type AlertStatus = 'SENT' | 'RECEIVED' | 'FAILED';
+
+/**
+ * Matches `DeliveryStatus` in the backend: one target's state within an alert.
+ * SUPPRESSED means its owner turned notifications off (`ALERT_006`), so
+ * nothing was sent; it is not a failure.
+ */
+export type DeliveryStatus = 'PENDING' | 'SENT' | 'RECEIVED' | 'FAILED' | 'SUPPRESSED';
 
 /** Public view of a device. `status` is derived by the server; do not re-derive it here. */
 export interface Device {
@@ -25,24 +36,44 @@ export interface Device {
   is_guest: boolean;
 }
 
+/** One target's delivery within a logged alert (FEAT-005). */
+export interface AlertDelivery {
+  device_id: string;
+  status: DeliveryStatus;
+  error_code: string | null;
+  /** When the device acknowledged it; null until RECEIVED. */
+  received_at: string | null;
+}
+
 export interface AlertLog {
   alert_id: string;
-  /** Device IDs; the API does not expand these to names. */
+  /** Device IDs; the API does not expand these to names. A removed device's ID stays. */
   target_devices: string[];
   status: AlertStatus;
   created_at: string;
+  /**
+   * Per target. Empty for alerts sent before per-target records existed, and a
+   * removed device's goes with it. Absent from an API older than FEAT-005,
+   * which production may still run (DEP-001).
+   */
+  deliveries?: AlertDelivery[];
 }
 
-/** Per-device outcome of one alert, returned by POST /alerts/send. */
+/** Per-device outcome of one alert, returned by POST /alerts/send: SENT, FAILED or SUPPRESSED. */
 export interface AlertDeliveryStatus {
   device_id: string;
   device_name: string | null;
-  status: AlertStatus;
+  status: DeliveryStatus;
   error_code: string | null;
 }
 
 export interface SendAlertResult {
   alert_id: string;
+  /**
+   * The overall outcome. Absent from an API older than FEAT-005, which
+   * production may still run (DEP-001): derive it from `delivery_status` then.
+   */
+  status?: AlertStatus;
   delivery_status: AlertDeliveryStatus[];
 }
 
@@ -66,14 +97,20 @@ export interface TermsAcceptance {
   terms_accepted_at: string;
 }
 
-/** Notification settings. Omitted fields keep their stored value. */
+/** Notification settings as GET returns them: the columns are NOT NULL (DB-014). */
 export interface NotificationPreferences {
-  notifications_enabled: boolean | null;
-  sound_enabled: boolean | null;
-  vibration_enabled: boolean | null;
+  notifications_enabled: boolean;
+  sound_enabled: boolean;
+  vibration_enabled: boolean;
   /** Enforced on the phone via the Android notification channel the server picks. */
-  alert_on_silent: boolean | null;
+  alert_on_silent: boolean;
 }
+
+/** A PUT /auth/preferences body: omitted fields keep their stored value. */
+export type NotificationPreferencesUpdate = Partial<NotificationPreferences>;
+
+/** How a discovered device was found. Mirrors the backend's `discovered_via` values. */
+export type DiscoverySource = 'MDNS' | 'SWEEP';
 
 /** A frame from the status WebSocket, applied in memory rather than refetching. */
 export type WsEventType = (typeof WS_EVENTS)[keyof typeof WS_EVENTS];
@@ -112,7 +149,7 @@ export interface DiscoveredDevice {
   device_name: string | null;
   device_type: string | null;
   /** MDNS learned a name; SWEEP only learned that something answered. */
-  discovered_via: string;
+  discovered_via: DiscoverySource;
   first_seen: string;
   last_seen: string;
 }

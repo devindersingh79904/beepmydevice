@@ -6,6 +6,9 @@ import * as networkService from '@services/network';
 import type {Invite, InviteCreated} from '@/types/network';
 
 import {useReportApiErrors} from './useErrors';
+import {getLogger} from '@utils/logger';
+
+const logger = getLogger('use-invites');
 
 export interface UseInvitesResult {
   invites: Invite[];
@@ -67,7 +70,7 @@ export function useInvites(): UseInvitesResult {
   );
 
   useEffect(() => {
-    refresh().catch(() => undefined);
+    refresh().catch(error => logger.error('Could not load invites', error));
   }, [refresh]);
 
   return {invites, latest, isLoading, isCreating, refresh, create, revoke};

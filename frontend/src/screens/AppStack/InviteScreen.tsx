@@ -17,6 +17,7 @@ import {
 import {INVITE_STRINGS as T} from '@/constants/strings';
 import {useErrors} from '@hooks/useErrors';
 import {useInvites} from '@hooks/useInvites';
+import {useRunSafely} from '@hooks/useRunSafely';
 import {borderWidth, colors, spacing, typography} from '@styles/theme';
 import {formatClockTime} from '@utils/helpers';
 import {getLogger} from '@utils/logger';
@@ -25,6 +26,7 @@ import type {InviteCreated} from '@/types/network';
 const logger = getLogger('invite-screen');
 
 function LatestCode({invite}: {invite: InviteCreated}): React.JSX.Element {
+  const runSafely = useRunSafely();
   const onShare = async (): Promise<void> => {
     try {
       await Share.share({
@@ -50,9 +52,7 @@ function LatestCode({invite}: {invite: InviteCreated}): React.JSX.Element {
       <Button
         label={T.SHARE_BUTTON}
         variant="secondary"
-        onPress={() => {
-          onShare().catch(() => undefined);
-        }}
+        onPress={() => runSafely(onShare)}
       />
     </View>
   );
@@ -62,6 +62,7 @@ export function InviteScreen(): React.JSX.Element {
   const navigation = useNavigation();
   const {errors, clearErrors} = useErrors();
   const {invites, latest, isCreating, create, revoke} = useInvites();
+  const runSafely = useRunSafely();
 
   return (
     <Screen>
@@ -73,9 +74,7 @@ export function InviteScreen(): React.JSX.Element {
             <Text style={styles.text}>{T.INVITE_INTRO}</Text>
             <Button
               label={T.CREATE_BUTTON}
-              onPress={() => {
-                create().catch(() => undefined);
-              }}
+              onPress={() => runSafely(create)}
               isLoading={isCreating}
             />
           </View>
@@ -94,9 +93,7 @@ export function InviteScreen(): React.JSX.Element {
                   label={T.REVOKE_BUTTON}
                   variant="ghost"
                   size="card"
-                  onPress={() => {
-                    revoke(invite.invite_id).catch(() => undefined);
-                  }}
+                  onPress={() => runSafely(() => revoke(invite.invite_id))}
                 />
               </View>
             ))

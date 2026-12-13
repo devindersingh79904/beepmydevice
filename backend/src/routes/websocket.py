@@ -193,7 +193,8 @@ async def close_ended_sessions(scope: SessionScope) -> int:
 
 async def prune_alert_history(scope: SessionScope, gate: IntervalGate | None = None) -> int:
     """Delete alert history past ALERT_LOG_RETENTION_DAYS (R-011), at most once
-    per ALERT_LOG_PRUNE_INTERVAL_SECONDS; a call before then touches nothing.
+    per ALERT_LOG_PRUNE_INTERVAL_SECONDS after a successful run; a call before
+    then touches nothing, and a failed run is retried on the next call.
 
     Args:
         scope: Opens the database session.
@@ -202,14 +203,39 @@ async def prune_alert_history(scope: SessionScope, gate: IntervalGate | None = N
     Returns:
         How many rows were deleted; 0 when the gate held it back.
     """
-    if not (gate if gate is not None else alert_prune_gate).due():
+    gate = gate if gate is not None else alert_prune_gate
+    if not gate.due():
         return 0
 
     def prune() -> int:
         with scope() as db:
             return AlertService(db).prune_expired_logs()
 
-    return await run_blocking(prune)
+    # A failed prune raises before done(), so the next tick tries again.
+    pruned = await run_blocking(prune)
+    gate.done()
+    return pruned
+
+
+async def fail_stale_deliveries(scope: SessionScope) -> int:
+    """Fail the deliveries a lost send left PENDING past its alert's stale cutoff.
+
+    The cutoff is per alert (``_stale_before``; at least
+    ALERT_DELIVERY_STALE_SECONDS) and grows with the alert's target count.
+
+    A send commits its PENDING rows before the push and records the outcomes
+    after; a process that dies in between leaves them PENDING for good. Read
+    through a partial index, so running it every tick costs next to nothing.
+
+    Returns:
+        How many deliveries were failed.
+    """
+
+    def sweep() -> int:
+        with scope() as db:
+            return AlertService(db).fail_stale_deliveries()
+
+    return await run_blocking(sweep)
 
 
 # Each run every PERIODIC_TASK_INTERVAL_SECONDS by run_periodic_tasks.
@@ -217,14 +243,16 @@ PERIODIC_TASKS: tuple[Callable[[SessionScope], Awaitable[int]], ...] = (
     push_offline_transitions,
     close_ended_sessions,
     prune_alert_history,
+    fail_stale_deliveries,
 )
 
 
 async def run_periodic_tasks() -> None:
     """Every PERIODIC_TASK_INTERVAL_SECONDS, until cancelled: push the devices
-    that went quiet, close sockets whose session ended (SEC-015), and prune
+    that went quiet, close sockets whose session ended (SEC-015), prune
     expired alert history (R-011, itself at most once per
-    ALERT_LOG_PRUNE_INTERVAL_SECONDS)."""
+    ALERT_LOG_PRUNE_INTERVAL_SECONDS), and fail deliveries a lost send left
+    PENDING."""
     while True:
         await asyncio.sleep(PERIODIC_TASK_INTERVAL_SECONDS)
         for task in PERIODIC_TASKS:

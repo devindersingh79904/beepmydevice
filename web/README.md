@@ -31,6 +31,8 @@ to the wrong API.
 
 ```bash
 npm run build       # typechecks, then bundles to dist/
+npm run build:release  # legal:check first: what a deploy runs (and the Docker image)
+npm run legal:check # fails while legal/documents.json holds a [PLACEHOLDER] (R-003)
 npm test            # vitest
 npm run typecheck
 npm run lint
@@ -43,7 +45,16 @@ docker build -t beepmydevice-web .
 docker run -p 8080:80 beepmydevice-web
 ```
 
-Or with the API and database together, from `backend/`:
+The image build runs `npm run build:release`, so it **fails while
+`legal/documents.json` still holds a placeholder** (R-003): an image is what
+gets deployed. Until the owner fills them, a local image needs
+`--build-arg ALLOW_LEGAL_PLACEHOLDERS=true`, and must not be deployed. Any
+value other than `true` or `false` fails the build, so the image's
+`org.beepmydevice.legal-placeholders` label always names the build that ran.
+
+Or with the API and database together, from `backend/`. Compose is the
+production deploy path, so the gate holds there too; a local developer opts in
+with `ALLOW_LEGAL_PLACEHOLDERS=true docker compose ... up --build`:
 
 ```bash
 docker compose -f docker/docker-compose.yml up --build
@@ -76,7 +87,7 @@ See [`docs/DEPLOYMENT.md`](../docs/DEPLOYMENT.md) for a full deployment.
 
 ```
 src/
-  config/     env (defaulted, logged) and the Firebase registration
+  config/     env (defaulted, logged)
   styles/     tokens.css → base.css → layout.css, in that order
   types/      the API envelope and the domain objects
   utils/      the single axios instance, logger, storage, formatting
@@ -104,8 +115,12 @@ unwraps it.
 
 **Errors branch on the code, not the HTTP status.** `AUTH_002`/`AUTH_003` end
 the session (D4; `AUTH_002` only after one refresh through `POST /auth/refresh`
-fails), `VAL_*` marks the named field, everything else is a banner that closes
-itself. Every entry in the array is rendered, not just the first. 401 and a
+fails), `VAL_*` marks the named field when the screen draws it, and everything
+else, including a non-`VAL_*` error that names a field, is a banner that closes
+itself after 5 s (`ErrorBanner`, whoever owns the errors). Every entry in the
+array is rendered, not just the first; the only ones not shown are the
+session-ending `AUTH_002`/`AUTH_003` (`isAuthError`), since the user is already
+on the way to sign-in. 401 and a
 session code are not the same thing: a guest at the alert endpoint gets 403
 `ALERT_005`, and a wrong password is `AUTH_001`; neither logs anyone out.
 
@@ -145,34 +160,52 @@ dashboard links to them rather than holding a copy. Its `"version"` is the
 Terms version: sign-up sends it, and a session that accepted an older one is
 asked to accept again before the dashboard opens.
 
-## What is drawn but disabled
+## What the canvas draws and the dashboard does not
 
-The canvas specifies screens the API cannot serve in Phase 1. They are rendered
-and disabled with the reason stated, rather than deleted — a screen that
-quietly drops half its design reads as finished when it is not.
+The canvas specifies controls the API cannot serve. They are left out, not
+drawn disabled (FEAT-008, FEAT-009, FEAT-010), and the canvas is left as drawn
+for the owner to decide (PENDING.md §5): a control that does nothing
+reads as broken, and a "not available yet" note is a promise the release
+cannot keep.
 
 | Control | Why |
 |---|---|
-| Display name, profile photo | No profile endpoint. Login returns `user_id`, `token`, `expires_at` — not even the email |
+| Display name, profile photo | No profile endpoint. Login returns `user_id` and the tokens with their expiry — not even the email |
 | Rename WiFi network | No endpoint exposes the network record |
 | Custom alert message | `POST /alerts/send` accepts `device_ids` only |
 
-Two further gaps between the canvas and the server, handled rather than faked:
+Further gaps between the canvas and the server, handled rather than faked:
 
-- The canvas offers a **"Partial"** alert status. The server has none: alert
-  authorization aborts the whole request on any failure, so there is no partial
-  delivery to filter for.
-- **Sound / Vibration** in the send-alert modal are the *recipient's* stored
-  preferences, saved to `PUT /auth/preferences`. A sender must not be able to
-  override what a device's owner chose.
+- The canvas offers a **"Partial"** alert status. The server has none: an alert
+  any target was reached by is SENT (or RECEIVED), and a partial delivery shows
+  per device in Alert details instead.
+- **Per-device outcomes.** After a send, each target shows Sent, Failed or
+  Notifications off (`SUPPRESSED`, `ALERT_006`: its owner turned them off,
+  which is not a failure). Alert details show each target's delivery from
+  `deliveries`, including Received once the phone acknowledged it.
+- **Sound / Vibration** in the send-alert modal are the *sender's own*
+  preferences, saved to `PUT /auth/preferences`, and labelled so (FEAT-006).
+  They change nothing on a recipient's phone, which follows its owner's
+  settings; a sender must not be able to override those.
+
+**"Select all" past `MAX_ALERT_TARGETS`** sends the whole network (an empty
+`device_ids`) rather than a list the server would refuse. Within the limit it
+still names each device.
+
+**Several tabs share one session.** Tokens live in `localStorage`, and a
+refresh token is single use, so each refresh runs under a lock every tab shares
+(`utils/refresh-lock.ts`: Web Locks, or a lease in storage where those are
+missing). A tab that waited finds the token already rotated and uses it, rather
+than spending the old one and being signed out for reuse (R-007). A sign-out or
+sign-in in one tab reaches the others through the `storage` event.
 
 ## What is deliberately not here
 
-**Firebase does nothing.** The configuration is wired up so a browser build
-points at the same project as the mobile apps, but the dashboard's job is to
-*send* alerts, which goes through the REST API. Receiving would need a VAPID
-key, a service worker, and — the part no key can fix — a WiFi BSSID, which no
-browser exposes at any permission level. See `src/config/firebase.ts`.
+**There is no web push.** The dashboard's job is to *send* alerts, which goes
+through the REST API. Receiving would need a VAPID key, a service worker, and —
+the part no key can fix — a WiFi BSSID, which no browser exposes at any
+permission level. There is therefore no Firebase configuration in this app
+(QUAL-025).
 
 **Filtering and sorting are client-side.** The list endpoints accept `page` and
 `limit` and nothing else. Inventing query parameters would fail silently:

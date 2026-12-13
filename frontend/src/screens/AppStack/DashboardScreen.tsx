@@ -26,12 +26,14 @@ import {
   SkeletonCard,
   Toast,
 } from '@components/index';
-import {DASHBOARD_STRINGS} from '@/constants/strings';
+import {ALERT_OUTCOME_TOASTS, DASHBOARD_STRINGS} from '@/constants/strings';
 import {useAlerts} from '@hooks/useAlerts';
 import {useAuth} from '@hooks/useAuth';
 import {useDevices} from '@hooks/useDevices';
 import {useErrors} from '@hooks/useErrors';
 import {useNetworkScan} from '@hooks/useNetworkScan';
+import {useRegistration} from '@hooks/useRegistration';
+import {useRunSafely} from '@hooks/useRunSafely';
 import {useSetupNotices} from '@hooks/useSetupNotices';
 import {useToast} from '@hooks/useToast';
 import {useWebSocket} from '@hooks/useWebSocket';
@@ -59,13 +61,12 @@ function NetworkSummary({
       <Icon name="wifi" size={sizes.iconSm} color={colors.primary} />
       <View>
         <Text style={styles.networkName}>
-          {networkName ?? 'Finding network…'}
+          {networkName ?? DASHBOARD_STRINGS.FINDING_NETWORK}
         </Text>
         {/* A dropped socket is routine, so it is a status, not an error. */}
         <Text style={styles.deviceCount}>
-          {isConnected
-            ? `${online} of ${total} devices online`
-            : 'Reconnecting…'}
+          {DASHBOARD_STRINGS.onlineCount(online, total)}
+          {isConnected ? '' : ` · ${DASHBOARD_STRINGS.RECONNECTING}`}
         </Text>
       </View>
     </View>
@@ -84,11 +85,16 @@ export function DashboardScreen(): React.JSX.Element {
 
   const [target, setTarget] = useState<Device | null>(null);
   const {isScanning, scan} = useNetworkScan();
+  // Only an admin's scan is accepted; unknown (an older API) still shows it.
+  const {isNetworkAdmin} = useRegistration();
+  const canScan = isNetworkAdmin !== false;
+  const runSafely = useRunSafely();
+  const onRefresh = (): void => runSafely(refresh);
 
   const onScan = async (): Promise<void> => {
     const found = await scan();
     if (found === null) {
-      showToast('error', 'Could not scan this network');
+      showToast('error', DASHBOARD_STRINGS.SCAN_FAILED);
       return;
     }
     showToast(
@@ -113,12 +119,9 @@ export function DashboardScreen(): React.JSX.Element {
     if (target === null) {
       return;
     }
-    const sent = await sendAlert([target.device_id]);
+    const outcome = ALERT_OUTCOME_TOASTS[await sendAlert([target.device_id])];
     setTarget(null);
-    showToast(
-      sent ? 'success' : 'error',
-      sent ? 'Device alert sent!' : 'Failed to send alert',
-    );
+    showToast(outcome.tone, outcome.text);
   };
 
   return (
@@ -160,7 +163,7 @@ export function DashboardScreen(): React.JSX.Element {
             refreshControl={
               <RefreshControl
                 refreshing={isRefreshing}
-                onRefresh={refresh}
+                onRefresh={onRefresh}
                 tintColor={colors.primary}
               />
             }
@@ -170,7 +173,7 @@ export function DashboardScreen(): React.JSX.Element {
                 title="No devices found"
                 message="Make sure your devices are connected to the same WiFi network."
                 actionLabel="Refresh"
-                onAction={refresh}
+                onAction={onRefresh}
               />
             }
             renderItem={({item}) => (
@@ -183,17 +186,19 @@ export function DashboardScreen(): React.JSX.Element {
               />
             )}
             ListFooterComponent={
-              <View style={styles.scan}>
-                <Button
-                  label={isScanning ? 'Scanning…' : 'Scan this WiFi'}
-                  variant="secondary"
-                  disabled={isScanning}
-                  onPress={() => void onScan()}
-                />
-                <Text style={styles.scanNote}>
-                  {DASHBOARD_STRINGS.SCAN_NOTE}
-                </Text>
-              </View>
+              canScan ? (
+                <View style={styles.scan}>
+                  <Button
+                    label={isScanning ? 'Scanning…' : 'Scan this WiFi'}
+                    variant="secondary"
+                    disabled={isScanning}
+                    onPress={() => runSafely(onScan)}
+                  />
+                  <Text style={styles.scanNote}>
+                    {DASHBOARD_STRINGS.SCAN_NOTE}
+                  </Text>
+                </View>
+              ) : undefined
             }
           />
         )}
@@ -204,7 +209,7 @@ export function DashboardScreen(): React.JSX.Element {
         visible={target !== null}
         isSending={isSending}
         networkName={networkName ?? undefined}
-        onConfirm={onConfirmAlert}
+        onConfirm={() => runSafely(onConfirmAlert)}
         onCancel={() => setTarget(null)}
       />
     </Screen>

@@ -1,6 +1,6 @@
 /**
  * Settings › Account › Delete account. Confirms with the password; a wrong one
- * (AUTH_001 on `password`) stays on the field and does not sign out. On
+ * (AUTH_001) is shown in the banner and does not sign out. On
  * success the session is gone and the sign-in screen says why.
  */
 
@@ -19,8 +19,9 @@ export function DeleteAccountDialog({onClose}: {onClose: () => void}): ReactElem
   const {deleteAccount} = useAuth();
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
-  // AUTH_001 here is a wrong password, shown on the field.
-  const errors = useApiErrors({showAuthErrors: true});
+  // AUTH_001 here is a wrong password, shown in the banner (it is not VAL_*);
+  // `password` is listed for VAL_* errors.
+  const errors = useApiErrors({showAuthErrors: true, fields: ['password']});
 
   const submit = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
@@ -59,7 +60,7 @@ export function DeleteAccountDialog({onClose}: {onClose: () => void}): ReactElem
         </ul>
         <p>{T.IRREVERSIBLE}</p>
 
-        <ErrorBanner errors={errors.banner} onDismiss={errors.clear} />
+        <ErrorBanner errors={errors.banner} onDismiss={errors.dismissBanner} />
 
         <Field label={T.PASSWORD_LABEL} htmlFor="delete-password" error={errors.fields.password}>
           <PasswordInput

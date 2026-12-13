@@ -78,7 +78,9 @@ class IntervalGate:
     """Lets one recurring job through at most once per interval (in process memory).
 
     The first call is always let through, so a job gated this way still runs
-    soon after the process starts.
+    soon after the process starts. The interval starts only when the job
+    reports success with :meth:`done`: a run that failed (a database restart)
+    is let through again on the next call, not an interval later.
     """
 
     def __init__(
@@ -90,9 +92,9 @@ class IntervalGate:
         self._last: float | None = None
 
     def due(self) -> bool:
-        """True, and the interval restarts, when the job may run now; else False."""
-        now = self._clock()
-        if self._last is not None and now - self._last < self._interval:
-            return False
-        self._last = now
-        return True
+        """True when the job may run now; asking changes nothing."""
+        return self._last is None or self._clock() - self._last >= self._interval
+
+    def done(self) -> None:
+        """The job succeeded: hold it back for one interval from now."""
+        self._last = self._clock()

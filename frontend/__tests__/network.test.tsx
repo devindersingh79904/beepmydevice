@@ -163,6 +163,7 @@ function renderJoin(
           joinWithCode,
           claimThisWifi: jest.fn(),
           reregister: jest.fn(),
+          isNetworkAdmin: null,
         }}>
         <ConsentContext.Provider value={consent}>
           <JoinNetworkScreen />
@@ -232,6 +233,36 @@ describe('JoinNetworkScreen', () => {
     renderJoin(jest.fn());
 
     expect(screen.queryByLabelText(/accept the Terms of Service/)).toBeNull();
+    // The same "already accepted" line Sign up shows, not silence.
+    expect(screen.getByTestId('terms-already-accepted')).toBeTruthy();
+    expect(screen.getByText('Join network')).not.toBeDisabled();
+  });
+
+  it('shows no terms at all to a signed-in account', () => {
+    mockIsAuthenticated = true;
+    renderJoin(jest.fn());
+
+    expect(screen.queryByTestId('terms-already-accepted')).toBeNull();
+    expect(screen.queryByLabelText(/accept the Terms of Service/)).toBeNull();
+  });
+
+  it('shows the generic banner when joining fails unexpectedly (PLAY-022)', async () => {
+    const joinWithCode = jest.fn(async () => {
+      throw new TypeError('boom');
+    });
+    renderJoin(joinWithCode);
+
+    fireEvent.changeText(screen.getByTestId('invite-code'), 'ABCDE-FGHJK');
+    await act(async () => {
+      fireEvent.press(screen.getByText('Join network'));
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByText('Yes, join'));
+    });
+
+    expect(
+      await screen.findByText('Something went wrong. Please try again.'),
+    ).toBeTruthy();
   });
 
   it('shows where the phone now rings after joining', async () => {
@@ -407,6 +438,7 @@ function renderMembers(reregister: jest.Mock = jest.fn()): void {
           joinWithCode: jest.fn(),
           claimThisWifi: jest.fn(),
           reregister,
+          isNetworkAdmin: null,
         }}>
         <MembersScreen />
       </RegistrationContext.Provider>

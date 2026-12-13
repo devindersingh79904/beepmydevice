@@ -19,7 +19,12 @@ import {
   getDeviceTypeLabel,
   getStatusColor,
   getStatusPalette,
+  isVersionBelow,
   normalizeMacAddress,
+  parseStatusFrame,
+  applyStatusUpdate,
+  alertOutcome,
+  deliveryFor,
 } from '../src/utils/helpers';
 import {clearAll, getItem, removeItem, setItem} from '../src/utils/storage';
 
@@ -263,5 +268,163 @@ describe('serial', () => {
     await Promise.all([first, second, third]);
 
     expect(runs).toBe(2);
+  });
+});
+
+describe('parseStatusFrame (PLAY-027)', () => {
+  it('accepts a full device_status frame', () => {
+    const frame = {
+      type: 'device_status',
+      device_id: 'd1',
+      status: 'OFFLINE',
+      battery: 40,
+      timestamp: '2026-12-13T10:00:00Z',
+    };
+    expect(parseStatusFrame(frame)).toEqual(frame);
+  });
+
+  it.each([
+    ['a string', 'device_status'],
+    ['null', null],
+    ['an array', [{type: 'device_status'}]],
+    ['an unknown type', {type: 'hello', device_id: 'd1'}],
+    ['a status frame with no device', {type: 'device_status', status: 'ONLINE'}],
+    ['a numeric device id', {type: 'device_status', device_id: 7}],
+  ])('drops %s', (_label, raw) => {
+    expect(parseStatusFrame(raw)).toBeNull();
+  });
+
+  it('reads fields of the wrong type as unchanged', () => {
+    expect(
+      parseStatusFrame({
+        type: 'device_status',
+        device_id: 'd1',
+        status: 'ASLEEP',
+        battery: Number.NaN,
+        timestamp: 12,
+      }),
+    ).toEqual({
+      type: 'device_status',
+      device_id: 'd1',
+      status: null,
+      battery: null,
+      timestamp: null,
+    });
+  });
+
+  it('accepts a subscribed frame, which is about no device', () => {
+    expect(parseStatusFrame({type: 'subscribed'})).toEqual({
+      type: 'subscribed',
+      device_id: null,
+      status: null,
+      battery: null,
+      timestamp: null,
+    });
+  });
+
+  it('keeps the last heartbeat when an ONLINE frame has no timestamp', () => {
+    const device = {
+      device_id: 'd1',
+      status: 'OFFLINE',
+      last_heartbeat: '2026-12-13T09:00:00Z',
+      battery_level: 50,
+    } as Device;
+    const patched = applyStatusUpdate([device], {
+      type: 'device_status',
+      device_id: 'd1',
+      status: 'ONLINE',
+      battery: null,
+      timestamp: null,
+    });
+    expect(patched?.[0].status).toBe('ONLINE');
+    expect(patched?.[0].last_heartbeat).toBe('2026-12-13T09:00:00Z');
+  });
+});
+
+describe('isVersionBelow (PLAY-045)', () => {
+  it.each([
+    ['1.0.0', '1.0.1', true],
+    ['1.0.9', '1.1.0', true],
+    ['1.9.9', '2.0.0', true],
+    ['1.0.0', '1.0.0', false],
+    ['1.2.0', '1.1.9', false],
+    ['2.0.0', '1.99.99', false],
+    ['1.0.0-beta.1', '1.0.1', true],
+    ['v1.0.0', '1.0.0', false],
+    ['1.10.0', '1.9.0', false],
+  ])('%s below %s is %s', (current, minimum, expected) => {
+    expect(isVersionBelow(current, minimum)).toBe(expected);
+  });
+
+  it.each([['1.0'], [''], ['latest'], ['1.0.0.0']])(
+    'never prompts on an unreadable minimum %p',
+    minimum => {
+      expect(isVersionBelow('1.0.0', minimum)).toBe(false);
+    },
+  );
+});
+
+describe('logger levels (PLAY-025)', () => {
+  const {getLogger, minimumLogLevel} =
+    require('../src/utils/logger') as typeof import('../src/utils/logger');
+  const globals = globalThis as unknown as {__DEV__: boolean};
+
+  it('keeps every level in development and warnings up in release', () => {
+    expect(minimumLogLevel(true)).toBe('DEBUG');
+    expect(minimumLogLevel(false)).toBe('WARNING');
+  });
+
+  it('writes no debug or info line in a release build', () => {
+    const wasDev = globals.__DEV__;
+    const log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    const warn = jest
+      .spyOn(console, 'warn')
+      .mockImplementation(() => undefined);
+    globals.__DEV__ = false;
+    try {
+      const logger = getLogger('test');
+      logger.debug('debug line');
+      logger.info('info line');
+      logger.warn('warn line');
+      expect(log).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      globals.__DEV__ = wasDev;
+      log.mockRestore();
+      warn.mockRestore();
+    }
+  });
+});
+
+describe('alert outcomes (FEAT-004/005, ALERT_006)', () => {
+  const delivery = (status: string): never =>
+    ({device_id: 'd', device_name: null, status, error_code: null}) as never;
+
+  it.each([
+    [['SENT'], 'sent'],
+    [['FAILED', 'RECEIVED'], 'sent'],
+    [['PENDING'], 'sent'],
+    [['SUPPRESSED'], 'suppressed'],
+    [['FAILED', 'SUPPRESSED'], 'suppressed'],
+    [['FAILED'], 'failed'],
+    [[], 'failed'],
+  ])('%p is %p', (statuses, expected) => {
+    expect(alertOutcome(statuses.map(delivery))).toBe(expected);
+  });
+
+  it("reads a device's own delivery, falling back to the alert's status", () => {
+    const alert = {
+      alert_id: 'a1',
+      target_devices: ['d1', 'd2'],
+      status: 'RECEIVED' as const,
+      created_at: '',
+      deliveries: [
+        {device_id: 'd1', status: 'RECEIVED' as const, error_code: null, received_at: ''},
+        {device_id: 'd2', status: 'SUPPRESSED' as const, error_code: 'ALERT_006', received_at: null},
+      ],
+    };
+    expect(deliveryFor(alert, 'd1')).toBe('RECEIVED');
+    expect(deliveryFor(alert, 'd2')).toBe('SUPPRESSED');
+    expect(deliveryFor({...alert, deliveries: undefined}, 'd2')).toBe('RECEIVED');
   });
 });

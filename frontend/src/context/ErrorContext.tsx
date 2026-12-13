@@ -11,8 +11,9 @@ import React, {
 } from 'react';
 
 import type {ApiError} from '@/types/api';
-import {ERROR_PREFIX} from '@/types/api';
+import {ERROR_PREFIX, isAuthError} from '@/types/api';
 import {ERROR_AUTO_CLOSE_MS} from '@utils/constants';
+import {onUnexpectedError, UNEXPECTED_ERRORS} from '@utils/globalErrors';
 
 export interface ErrorContextValue {
   errors: ApiError[];
@@ -39,9 +40,32 @@ export function ErrorProvider({
     setErrors([]);
   }, []);
 
+  // Session-ending errors are dropped (D4): the api-client has already signed
+  // the user out, or the session they belonged to is gone (a superseded
+  // refresh), so a banner would only flash over the next screen. AUTH_001,
+  // AUTH_004 and an AUTH_003 on a field say something about the request and
+  // stay. Mirrors `toVisibleErrors` in `web/src/utils/api-client.ts`. Nothing
+  // left to show leaves the current banner as it is.
   const showErrors = useCallback((next: ApiError[]): void => {
-    setErrors(next);
+    const visible = next.filter(error => !isAuthError(error));
+    if (visible.length > 0 || next.length === 0) {
+      setErrors(visible);
+    }
   }, []);
+
+  // An error nothing caught gets the generic banner, not a tap that did
+  // nothing (PLAY-022). A fatal one is the ErrorBoundary's.
+  useEffect(
+    () =>
+      onUnexpectedError(isFatal => {
+        if (isFatal) {
+          return false;
+        }
+        setErrors([...UNEXPECTED_ERRORS]);
+        return true;
+      }),
+    [],
+  );
 
   useEffect(() => {
     if (errors.length === 0) {

@@ -73,3 +73,52 @@ class TestBlockedRotation:
 
         capsys.readouterr()
         assert Path(f"{path}.1").exists()
+
+
+class TestOneHandlerPerFile:
+    """Every logger of a process shares one handler, so the process never blocks itself."""
+
+    def test_the_same_path_gives_the_same_handler(self, tmp_path: Path) -> None:
+        path = tmp_path / "shared.log"
+
+        first = build_file_handler(path)
+        second = build_file_handler(tmp_path / "." / "shared.log")
+
+        assert first is second
+        first.close()
+
+    def test_two_loggers_on_one_file_rotate(self, tmp_path: Path) -> None:
+        """Before: each logger had its own handler, and every rotation hit WinError 32."""
+        path = tmp_path / "beepmydevice.log"
+        handler = build_file_handler(path)
+        handler.maxBytes = 1
+        loggers = [logging.getLogger(f"test-shared-{tmp_path.name}-{index}") for index in (1, 2)]
+        for log in loggers:
+            log.propagate = False
+            log.addHandler(build_file_handler(path))
+
+        for index in range(RECORDS):
+            loggers[index % 2].warning(f"record {index}")
+        handler.flush()
+
+        assert Path(f"{path}.1").exists()
+        for log in loggers:
+            log.removeHandler(handler)
+        handler.close()
+
+    def test_a_rotation_blocked_by_another_process_is_reported_once(
+        self,
+        file_logger: tuple[logging.Logger, logging.Handler, Path],
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        log, handler, path = file_logger
+        clock = [0.0]
+        monkeypatch.setattr(logger_module.time, "monotonic", lambda: clock[0])
+        monkeypatch.setattr(handler, "rotate", _locked)
+
+        for _ in range(3):
+            log.warning("still blocked")
+            clock[0] += logger_module.LOG_ROLLOVER_RETRY_SECONDS + 1
+
+        assert capsys.readouterr().err.count(str(path)) == 1

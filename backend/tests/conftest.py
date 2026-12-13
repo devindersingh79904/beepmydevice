@@ -81,6 +81,32 @@ def test_engine() -> Generator[object, None, None]:
     engine.dispose()
 
 
+# Credentials a developer's backend/.env may hold for real providers (TEST-001).
+_LIVE_CREDENTIALS = (
+    "FIREBASE_PROJECT_ID",
+    "FIREBASE_PRIVATE_KEY_ID",
+    "FIREBASE_PRIVATE_KEY",
+    "FIREBASE_CLIENT_EMAIL",
+    "APPLE_TEAM_ID",
+    "APPLE_KEY_ID",
+    "APPLE_KEY_PATH",
+    "SMTP_HOST",
+    "SMTP_USERNAME",
+    "SMTP_PASSWORD",
+)
+
+
+@pytest.fixture(autouse=True)
+def no_live_providers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test reaches Firebase, APNs or a mail server with the developer's real credentials.
+
+    Every provider reads as unconfigured unless a test configures it itself
+    (and stubs the transport); ``mock_push`` records pushes on top of this.
+    """
+    for name in _LIVE_CREDENTIALS:
+        monkeypatch.setattr(settings, name, "")
+
+
 @pytest.fixture(autouse=True)
 def fresh_rate_limits() -> Generator[None, None, None]:
     """Every test starts with untouched rate-limit counters (one shared client address)."""
@@ -176,6 +202,8 @@ class PushRecorder:
         self.dead_tokens: set[str] = set()
         # Per token: whether the push asked to override the silent switch.
         self.silent_override: dict[str, bool] = {}
+        # Per token: the IDs the push carried for the app's receipt (FEAT-004).
+        self.context: dict[str, dict[str, str]] = {}
 
     @property
     def all_tokens(self) -> list[str]:
@@ -210,9 +238,11 @@ def mock_push(monkeypatch: pytest.MonkeyPatch) -> PushRecorder:
         _title: str,
         _body: str,
         style: AlertStyle | None = None,
+        context: dict[str, str] | None = None,
     ) -> PushOutcome:
         recorder.firebase.append(push_token)
         recorder.silent_override[push_token] = (style or AlertStyle()).on_silent
+        recorder.context[push_token] = dict(context or {})
         return recorder.outcome_for(push_token)
 
     def fake_apns(
@@ -221,9 +251,11 @@ def mock_push(monkeypatch: pytest.MonkeyPatch) -> PushRecorder:
         _title: str,
         _body: str,
         style: AlertStyle | None = None,
+        context: dict[str, str] | None = None,
     ) -> PushOutcome:
         recorder.apns.append(push_token)
         recorder.silent_override[push_token] = (style or AlertStyle()).on_silent
+        recorder.context[push_token] = dict(context or {})
         return recorder.outcome_for(push_token)
 
     monkeypatch.setattr(NotificationService, "send_firebase_message", fake_firebase)

@@ -6,6 +6,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 
+from src.config import settings
 from src.database import get_db
 from src.middleware.auth_middleware import (
     Registrant,
@@ -145,6 +146,10 @@ async def register_device(
         device_token=registration.device_token,
         network_name=device.wifi_network.network_name,
         status=DeviceStatus(device.status),
+        min_app_version=settings.MIN_APP_VERSION,
+        is_network_admin=(
+            registrant.user_id is not None and device.wifi_network.user_id == registrant.user_id
+        ),
     ).model_dump(mode="json")
     added = device_frame(WsEvent.DEVICE_ADDED, device.device_id)
     await announce(db, registration.vacated, device_frame(WsEvent.DEVICE_REMOVED))

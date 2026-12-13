@@ -17,10 +17,10 @@ import {
   Toast,
   FormScrollView,
 } from '@components/index';
-import {isApiErrorArray} from '@services/api';
-import * as authService from '@services/auth';
 import {useAuth} from '@hooks/useAuth';
 import {useErrors} from '@hooks/useErrors';
+import {usePassword} from '@hooks/usePassword';
+import {useRunSafely} from '@hooks/useRunSafely';
 import {useToast} from '@hooks/useToast';
 import type {AppStackParamList} from '@/navigation/AppNavigator';
 import {colors, spacing, typography} from '@styles/theme';
@@ -32,7 +32,9 @@ type Navigation = NativeStackNavigationProp<AppStackParamList, 'Profile'>;
 export function ProfileScreen(): React.JSX.Element {
   const navigation = useNavigation<Navigation>();
   const {user} = useAuth();
-  const {errors, fieldErrors, clearErrors, showErrors} = useErrors();
+  const {errors, fieldErrors, clearErrors} = useErrors();
+  const {changePassword} = usePassword();
+  const runSafely = useRunSafely();
   const {toast, showToast, dismissToast} = useToast();
   const [isSubmitting, setSubmitting] = useState(false);
 
@@ -52,19 +54,17 @@ export function ProfileScreen(): React.JSX.Element {
     }
     setSubmitting(true);
     try {
-      await authService.changePassword({
+      const outcome = await changePassword({
         current_password: currentPassword,
         new_password: newPassword,
       });
-      // Cleared so the form cannot be resubmitted.
-      setCurrentPassword('');
-      setNewPassword('');
-      setConfirmation('');
-      showToast('success', 'Password changed');
-    } catch (error) {
-      if (isApiErrorArray(error)) {
-        showErrors(error);
-      } else {
+      if (outcome === 'changed') {
+        // Cleared so the form cannot be resubmitted.
+        setCurrentPassword('');
+        setNewPassword('');
+        setConfirmation('');
+        showToast('success', 'Password changed');
+      } else if (outcome === 'failed') {
         showToast('error', 'Could not change your password');
       }
     } finally {
@@ -131,7 +131,7 @@ export function ProfileScreen(): React.JSX.Element {
             </View>
             <Button
               label="Update password"
-              onPress={onSubmit}
+              onPress={() => runSafely(onSubmit)}
               disabled={!canSubmit}
               isLoading={isSubmitting}
             />

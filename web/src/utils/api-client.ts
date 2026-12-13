@@ -5,10 +5,18 @@
  *
  * Sessions (FEAT-003): the access token is renewed shortly before it expires,
  * and once more on an AUTH_002, through POST /auth/refresh; only when that is
- * refused does the session end. AUTH_003 ends it at once (D4).
+ * refused does the session end. AUTH_003 ends it at once (D4). Tabs share
+ * the tokens and refresh one at a time (R-007, `refresh-lock.ts`).
  *
- * Mirrors `frontend/src/utils/api-client.ts`, differing only in token storage
- * and configuration source.
+ * Each request records whose session it was made under, before it waits for
+ * a token. If another tab signs in as someone else before it is sent, it is
+ * never sent; before it is answered, it is never replayed; and a refresh it
+ * started never writes tokens back over the new state.
+ *
+ * Mirrors `frontend/src/utils/api-client.ts`, differing in token storage,
+ * configuration source, and the web-only cross-tab handling (refresh lock in
+ * `refresh-lock.ts`, per-request `sessionUserId`, superseded requests), which
+ * an app with a single session does not need.
  */
 
 import axios from 'axios';
@@ -16,6 +24,7 @@ import type {AxiosError, AxiosInstance, AxiosResponse, InternalAxiosRequestConfi
 
 import type {ApiError, ApiResponse, Paged, PaginationMeta} from '@/types/api';
 import {SESSION_EXPIRED_CODE, isAuthError} from '@/types/api';
+import type {Session} from '@/types/models';
 
 import {env} from '@/config/env';
 
@@ -36,7 +45,8 @@ import {
   saveSessionTokens,
 } from './credentials';
 import {getLogger} from './logger';
-import {removeItem} from './storage';
+import {withRefreshLock} from './refresh-lock';
+import {getJson, removeItem} from './storage';
 
 declare module 'axios' {
   interface AxiosRequestConfig {
@@ -44,13 +54,19 @@ declare module 'axios' {
     skipSessionRefresh?: boolean;
     /** Already retried once after a refresh. */
     sessionRetried?: boolean;
+    /** The user whose session sent the request; null when signed out. Set by the interceptor. */
+    sessionUserId?: string | null;
   }
 }
 
 const logger = getLogger('api-client');
 
-/** Outcome of one refresh: rejected means the session is over. */
-type RefreshOutcome = 'refreshed' | 'rejected' | 'unavailable';
+/**
+ * Outcome of one refresh: rejected means the session is over; superseded
+ * means another tab replaced it with a different user's, which must be left
+ * alone and must not answer for the old one.
+ */
+type RefreshOutcome = 'refreshed' | 'rejected' | 'unavailable' | 'superseded';
 
 /** A module-level slot rather than an import of AuthContext, which would be a cycle. */
 let unauthorizedHandler: (() => void) | null = null;
@@ -58,6 +74,8 @@ let unauthorizedHandler: (() => void) | null = null;
 export function setUnauthorizedHandler(handler: (() => void) | null): void {
   unauthorizedHandler = handler;
 }
+
+const UNREACHABLE_MESSAGE = 'Could not reach the server.';
 
 function transportError(message: string): ApiError[] {
   return [{code: 'SYS_001', message}];
@@ -81,7 +99,24 @@ function toApiErrors(error: AxiosError<ApiResponse<unknown>>): ApiError[] {
     return transportError('The server took too long to respond.');
   }
 
-  return transportError('Could not reach the server. Check that the API is running.');
+  return transportError(`${UNREACHABLE_MESSAGE} Check that the API is running.`);
+}
+
+/** The signed-in user, or null. Read from storage, so it reflects every tab. */
+function sessionUserId(): string | null {
+  return getJson<Session>(STORAGE_KEYS.SESSION)?.user_id ?? null;
+}
+
+/**
+ * The tokens are no longer the ones a refresh started from: gone means another
+ * tab signed out; a different user means it signed in as someone else; the
+ * same user means it rotated them, and they serve this tab as well.
+ */
+function outcomeOfChangedSession(userBefore: string | null): RefreshOutcome {
+  if (getRefreshToken() === null) {
+    return 'rejected';
+  }
+  return sessionUserId() === userBefore ? 'refreshed' : 'superseded';
 }
 
 function endSession(): void {
@@ -90,26 +125,69 @@ function endSession(): void {
   unauthorizedHandler?.();
 }
 
-async function requestRefresh(instance: AxiosInstance): Promise<RefreshOutcome> {
-  const refreshToken = getRefreshToken();
-  if (refreshToken === null) {
-    return 'rejected';
-  }
+/** POST /auth/refresh: the new tokens, or what the failure means for the session. */
+async function fetchRefresh(
+  instance: AxiosInstance,
+  refreshToken: string,
+): Promise<SessionTokens | RefreshOutcome> {
   try {
     const response = await instance.post<ApiResponse<SessionTokens>>(
       API_ROUTES.REFRESH,
       {refresh_token: refreshToken},
       {skipSessionRefresh: true},
     );
-    saveSessionTokens(unwrap(response));
-    return 'refreshed';
+    return unwrap(response);
   } catch (errors) {
     // Refused by the server, or never reached it: only the first ends the session.
     return isApiErrorArray(errors) && errors.some(isAuthError) ? 'rejected' : 'unavailable';
   }
 }
 
-/** One refresh at a time: concurrent callers share it, so a token is never spent twice. */
+/**
+ * Spends `refreshToken`. Its answer, tokens or refusal, counts only if that
+ * token is still the stored one: a sign-out in another tab while the request
+ * was out must stay a sign-out, not be undone by writing rotated tokens back,
+ * and a refusal of the old session must not end a new one.
+ */
+async function postRefresh(
+  instance: AxiosInstance,
+  refreshToken: string,
+  userBefore: string | null,
+): Promise<RefreshOutcome> {
+  const answer = await fetchRefresh(instance, refreshToken);
+  if (getRefreshToken() !== refreshToken) {
+    logger.debug('Session changed during the refresh; its answer is discarded');
+    return outcomeOfChangedSession(userBefore);
+  }
+  if (typeof answer === 'string') {
+    return answer;
+  }
+  saveSessionTokens(answer);
+  return 'refreshed';
+}
+
+/**
+ * Refresh under the cross-tab lock (R-007). The refresh token is read before
+ * waiting and again after: if another tab rotated it meanwhile, its new tokens
+ * are already in storage and spending the old one would look like theft. That
+ * counts as refreshed only while the session is still the same user's.
+ */
+async function requestRefresh(instance: AxiosInstance): Promise<RefreshOutcome> {
+  const seen = getRefreshToken();
+  if (seen === null) {
+    return 'rejected';
+  }
+  const userBefore = sessionUserId();
+  return withRefreshLock(async (): Promise<RefreshOutcome> => {
+    if (getRefreshToken() !== seen) {
+      logger.debug('Session changed by another tab while waiting to refresh');
+      return outcomeOfChangedSession(userBefore);
+    }
+    return postRefresh(instance, seen, userBefore);
+  });
+}
+
+/** One refresh at a time in this tab: concurrent callers share it, so a token is never spent twice. */
 let refreshInFlight: Promise<RefreshOutcome> | null = null;
 
 function refreshOnce(instance: AxiosInstance): Promise<RefreshOutcome> {
@@ -133,21 +211,74 @@ export async function getFreshAccessToken(
   return getAccessToken();
 }
 
+/** True while the stored session is still the user's that sent `config`. */
+function sameSessionUser(config: InternalAxiosRequestConfig): boolean {
+  return sessionUserId() === (config.sessionUserId ?? null);
+}
+
 /**
  * After an AUTH_002, refresh and replay the request once. Anything else that
- * ends the session (AUTH_003, a second AUTH_002) reads as rejected.
+ * ends the session (AUTH_003, a second AUTH_002) reads as rejected. A request
+ * sent under one user's session is never replayed under another's.
  */
 async function retryAfterRefresh(
   instance: AxiosInstance,
   config: InternalAxiosRequestConfig | undefined,
   errors: ApiError[],
 ): Promise<AxiosResponse | RefreshOutcome> {
+  // Whatever it says, an answer to the previous user's request ends nobody's session.
+  if (config !== undefined && !sameSessionUser(config)) {
+    return 'superseded';
+  }
   const expired = errors.some(item => item.code === SESSION_EXPIRED_CODE);
   if (config === undefined || !expired || config.sessionRetried === true) {
     return 'rejected';
   }
+  // Sent with a token another tab has since replaced: replay with the new one.
+  const stored = getAccessToken();
+  if (stored !== null && config.headers.get(AUTHORIZATION_HEADER) !== `Bearer ${stored}`) {
+    return instance.request({...config, sessionRetried: true});
+  }
   const outcome = await refreshOnce(instance);
-  return outcome === 'refreshed' ? instance.request({...config, sessionRetried: true}) : outcome;
+  if (outcome !== 'refreshed') {
+    return outcome;
+  }
+  // The refresh may have waited on another tab that signed in as someone else.
+  return sameSessionUser(config) ? instance.request({...config, sessionRetried: true}) : 'superseded';
+}
+
+/** The rejection for an outcome that did not recover the request. */
+function unrecoveredErrors(outcome: RefreshOutcome, errors: ApiError[]): ApiError[] {
+  // Unreachable is not refused: keep the session for the next try, and say why
+  // it failed rather than show nothing (the AUTH_002 is hidden from the user).
+  return outcome === 'unavailable' ? transportError(UNREACHABLE_MESSAGE) : errors;
+}
+
+/**
+ * Thrown by the request interceptor, before anything is sent, when the stored
+ * session became another user's while the request waited for a token.
+ */
+class RequestSuperseded extends Error {
+  constructor() {
+    super('The session changed to another user before the request was sent.');
+    this.name = 'RequestSuperseded';
+  }
+}
+
+/**
+ * What a superseded request rejects with. A session-ending code with no
+ * `field`, so `toVisibleErrors` drops it like the AUTH_002 of any other
+ * request the previous user left behind: the storage listener in AuthContext
+ * is already moving the screen to the new user.
+ */
+const SUPERSEDED_ERROR: ApiError = {
+  code: 'AUTH_003',
+  message: 'Another tab signed in as someone else, so the request was not sent.',
+};
+
+function withCorrelationId(config: InternalAxiosRequestConfig): InternalAxiosRequestConfig {
+  config.headers.set(CORRELATION_ID_HEADER, getCorrelationId());
+  return config;
 }
 
 function createApiClient(): AxiosInstance {
@@ -158,17 +289,29 @@ function createApiClient(): AxiosInstance {
   });
 
   instance.interceptors.request.use(async config => {
-    const token = config.skipSessionRefresh ? null : await getFreshAccessToken(instance);
+    // Whose request this is, fixed before any wait: a replay keeps the user of
+    // the original, and a refresh below may wait on another tab's sign-in.
+    config.sessionUserId ??= sessionUserId();
+    if (config.skipSessionRefresh) {
+      return withCorrelationId(config);
+    }
+    const token = await getFreshAccessToken(instance);
+    if (!sameSessionUser(config)) {
+      throw new RequestSuperseded();
+    }
     if (token !== null) {
       config.headers.set(AUTHORIZATION_HEADER, `Bearer ${token}`);
     }
-    config.headers.set(CORRELATION_ID_HEADER, getCorrelationId());
-    return config;
+    return withCorrelationId(config);
   });
 
   instance.interceptors.response.use(
     response => response,
-    async (error: AxiosError<ApiResponse<unknown>>) => {
+    async (error: AxiosError<ApiResponse<unknown>> | RequestSuperseded) => {
+      if (error instanceof RequestSuperseded) {
+        logger.debug('Another user signed in before the request was sent; it was not sent');
+        return Promise.reject([SUPERSEDED_ERROR]);
+      }
       const errors = toApiErrors(error);
 
       logger.error(
@@ -188,10 +331,11 @@ function createApiClient(): AxiosInstance {
         if (typeof recovered !== 'string') {
           return recovered;
         }
-        // Unreachable is not refused: keep the session for the next try.
+        // Only a refusal ends the session; a superseded one belongs to someone else now.
         if (recovered === 'rejected') {
           endSession();
         }
+        return Promise.reject(unrecoveredErrors(recovered, errors));
       }
 
       return Promise.reject(errors);
@@ -270,4 +414,13 @@ export function toDisplayErrors(value: unknown): ApiError[] {
   }
   const message = value instanceof Error ? value.message : 'Something went wrong.';
   return transportError(message);
+}
+
+/**
+ * {@link toDisplayErrors} without the errors that ended the session (D4): the
+ * interceptor has already signed the user out, so a banner would only flash.
+ * AUTH_001 and AUTH_004 stay; they say something about the request.
+ */
+export function toVisibleErrors(value: unknown): ApiError[] {
+  return toDisplayErrors(value).filter(item => !isAuthError(item));
 }

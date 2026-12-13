@@ -16,11 +16,20 @@ import {
   RegistrationContext,
   type RegistrationContextValue,
 } from '../src/context/RegistrationContext';
-import {SETUP_STRINGS} from '../src/constants/strings';
+import {
+  BATTERY_HELP,
+  HELP_STRINGS,
+  LOGOUT_STRINGS,
+  NOTIFICATION_SETTINGS_STRINGS,
+  REGISTER_HELP,
+  SETUP_STRINGS,
+} from '../src/constants/strings';
+import {HelpScreen} from '../src/screens/AppStack/HelpScreen';
 import {useAlerts} from '../src/hooks/useAlerts';
 import {useDeviceAlertHistory} from '../src/hooks/useDeviceAlertHistory';
 import {useDevices} from '../src/hooks/useDevices';
 import {usePreferences} from '../src/hooks/usePreferences';
+import {ERROR_BOUNDARY_STRINGS} from '../src/constants/strings';
 import {ForgotPasswordScreen} from '../src/screens/AuthStack/ForgotPasswordScreen';
 import {NotificationSettingsScreen} from '../src/screens/AppStack/NotificationSettingsScreen';
 import {ProfileScreen} from '../src/screens/AppStack/ProfileScreen';
@@ -32,13 +41,15 @@ jest.mock('../src/services/alert');
 jest.mock('../src/services/websocket');
 jest.mock('../src/services/notification');
 
+const mockNavigate = jest.fn();
+let mockRouteParams: Record<string, string> = {deviceId: 'device-1'};
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({
-    navigate: jest.fn(),
+    navigate: mockNavigate,
     popTo: jest.fn(),
     goBack: jest.fn(),
   }),
-  useRoute: () => ({params: {deviceId: 'device-1'}}),
+  useRoute: () => ({params: mockRouteParams}),
 }));
 
 const authService = require('../src/services/auth') as jest.Mocked<
@@ -74,6 +85,7 @@ const registration: RegistrationContextValue = {
   joinWithCode: jest.fn(),
   claimThisWifi: jest.fn(),
   reregister: jest.fn(),
+  isNetworkAdmin: null,
 };
 
 function Providers({children}: {children: React.ReactNode}): React.JSX.Element {
@@ -88,6 +100,22 @@ function Providers({children}: {children: React.ReactNode}): React.JSX.Element {
       </AuthProvider>
     </ErrorProvider>
   );
+}
+
+/** Promise hops for the providers' restore -> list -> name chain to land. */
+const SETTLE_TICKS = 50;
+
+/**
+ * Lets the providers' first async steps (the session restore above all) land
+ * inside act. A test that asserts synchronously right after render otherwise
+ * ends before they do, and they land outside act with a warning each.
+ */
+async function settleProviders(): Promise<void> {
+  await act(async () => {
+    for (let tick = 0; tick < SETTLE_TICKS; tick += 1) {
+      await Promise.resolve();
+    }
+  });
 }
 
 beforeEach(() => {
@@ -168,6 +196,201 @@ describe('usePreferences', () => {
 
     expect(result.current.preferences.notifications_enabled).toBe(true);
   });
+
+  it('resolves saved only once the server saved it (PLAY-024)', async () => {
+    const {result} = renderHook(() => usePreferences());
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    let outcome: string | undefined;
+    await act(async () => {
+      outcome = await result.current.setPreference('sound_enabled', false);
+    });
+    expect(outcome).toBe('saved');
+
+    // No banner to show it in, so nothing has been said yet.
+    authService.updatePreferences.mockRejectedValueOnce([
+      {code: 'SYS_001', message: 'Server unreachable'},
+    ]);
+    await act(async () => {
+      outcome = await result.current.setPreference('sound_enabled', true);
+    });
+    expect(outcome).toBe('failed');
+  });
+
+  it('resolves refused once the refusal is in the banner', async () => {
+    const {result} = renderHook(() => usePreferences(), {wrapper: Providers});
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    authService.updatePreferences.mockRejectedValueOnce([
+      {code: 'SYS_001', message: 'Server unreachable'},
+    ]);
+
+    let outcome: string | undefined;
+    await act(async () => {
+      outcome = await result.current.setPreference('sound_enabled', false);
+    });
+
+    expect(outcome).toBe('refused');
+  });
+
+  it('resolves failed for an error that never reached the banner', async () => {
+    const {result} = renderHook(() => usePreferences(), {wrapper: Providers});
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    authService.updatePreferences.mockRejectedValueOnce(new Error('boom'));
+
+    let outcome: string | undefined;
+    await act(async () => {
+      outcome = await result.current.setPreference('sound_enabled', false);
+    });
+
+    expect(outcome).toBe('failed');
+  });
+
+  it('keeps both of two quick toggles (PLAY-024)', async () => {
+    const resolvers: ((value: typeof ALL_ON) => void)[] = [];
+    authService.updatePreferences.mockImplementation(
+      () =>
+        new Promise(resolve => {
+          resolvers.push(resolve);
+        }),
+    );
+    const {result} = renderHook(() => usePreferences());
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    // Both from the same render, as two taps before a re-render would be.
+    const {setPreference} = result.current;
+    let first: Promise<unknown> = Promise.resolve();
+    let second: Promise<unknown> = Promise.resolve();
+    act(() => {
+      first = setPreference('sound_enabled', false);
+      second = setPreference('vibration_enabled', false);
+    });
+    expect(result.current.preferences.sound_enabled).toBe(false);
+    expect(result.current.preferences.vibration_enabled).toBe(false);
+
+    // The second answer lands first, and neither undoes the other.
+    await act(async () => {
+      resolvers[1]({...ALL_ON, vibration_enabled: false});
+      resolvers[0]({...ALL_ON, sound_enabled: false});
+      await Promise.all([first, second]);
+    });
+    expect(result.current.preferences.sound_enabled).toBe(false);
+    expect(result.current.preferences.vibration_enabled).toBe(false);
+  });
+
+  /** Holds each updatePreferences call until the test settles it. */
+  function heldUpdates(): {
+    resolve: (index: number, value: typeof ALL_ON) => void;
+    reject: (index: number, reason: unknown) => void;
+  } {
+    const pending: {
+      resolve: (value: typeof ALL_ON) => void;
+      reject: (reason: unknown) => void;
+    }[] = [];
+    authService.updatePreferences.mockImplementation(
+      () => new Promise((resolve, reject) => pending.push({resolve, reject})),
+    );
+    return {
+      resolve: (index, value) => pending[index].resolve(value),
+      reject: (index, reason) => pending[index].reject(reason),
+    };
+  }
+
+  /** Two taps of one toggle from one render: off, then on again. */
+  function tapTwice(
+    setPreference: ReturnType<typeof usePreferences>['setPreference'],
+  ): Promise<string>[] {
+    const saves: Promise<string>[] = [];
+    act(() => {
+      saves.push(setPreference('sound_enabled', false));
+      saves.push(setPreference('sound_enabled', true));
+    });
+    return saves;
+  }
+
+  it('keeps the newer of two taps on one toggle answered out of order', async () => {
+    const updates = heldUpdates();
+    const {result} = renderHook(() => usePreferences());
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    const saves = tapTwice(result.current.setPreference);
+
+    let outcomes: string[] = [];
+    await act(async () => {
+      updates.resolve(1, ALL_ON);
+      updates.resolve(0, {...ALL_ON, sound_enabled: false});
+      outcomes = await Promise.all(saves);
+    });
+
+    expect(result.current.preferences.sound_enabled).toBe(true);
+    expect(outcomes).toEqual(['superseded', 'saved']);
+  });
+
+  it('ignores an older failure that lands after the newer save', async () => {
+    const updates = heldUpdates();
+    const {result} = renderHook(() => usePreferences());
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    const saves = tapTwice(result.current.setPreference);
+
+    let outcomes: string[] = [];
+    await act(async () => {
+      updates.resolve(1, ALL_ON);
+      updates.reject(0, new Error('late'));
+      outcomes = await Promise.all(saves);
+    });
+
+    expect(result.current.preferences.sound_enabled).toBe(true);
+    expect(outcomes).toEqual(['superseded', 'saved']);
+  });
+
+  it('reverts the newest failure to the newest value the server confirmed', async () => {
+    const updates = heldUpdates();
+    const {result} = renderHook(() => usePreferences());
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    const saves = tapTwice(result.current.setPreference);
+
+    let outcomes: string[] = [];
+    await act(async () => {
+      updates.resolve(0, {...ALL_ON, sound_enabled: false});
+      updates.reject(1, new Error('lost'));
+      outcomes = await Promise.all(saves);
+    });
+
+    // The first tap was saved, so the server holds "off" now.
+    expect(result.current.preferences.sound_enabled).toBe(false);
+    expect(outcomes).toEqual(['superseded', 'failed']);
+  });
+
+  it('shows an older save that succeeds after the newer one failed', async () => {
+    const updates = heldUpdates();
+    const {result} = renderHook(() => usePreferences());
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    const saves = tapTwice(result.current.setPreference);
+
+    // The newer tap fails first and reverts to the last confirmed value.
+    let newer = '';
+    await act(async () => {
+      updates.reject(1, new Error('lost'));
+      newer = await saves[1];
+    });
+    expect(newer).toBe('failed');
+    expect(result.current.preferences.sound_enabled).toBe(true);
+
+    // Then the older tap lands: the server holds "off", so the screen must too.
+    let older = '';
+    await act(async () => {
+      updates.resolve(0, {...ALL_ON, sound_enabled: false});
+      older = await saves[0];
+    });
+    expect(older).toBe('superseded');
+    expect(result.current.preferences.sound_enabled).toBe(false);
+
+    // And a later failure reverts to it, not to the stale "on".
+    await act(async () => {
+      const third = result.current.setPreference('sound_enabled', true);
+      updates.reject(2, new Error('lost'));
+      await third;
+    });
+    expect(result.current.preferences.sound_enabled).toBe(false);
+  });
 });
 
 describe('SettingsScreen preferences', () => {
@@ -202,6 +425,48 @@ describe('SettingsScreen preferences', () => {
 
     await screen.findByText('NOTIFICATIONS');
     await waitFor(() => expect(screen.queryByText('Sound')).toBeNull());
+    // The push toggle is still sliding to off; unmounting stops it here
+    // rather than letting a frame land after the test, outside act.
+    screen.unmount();
+  });
+
+  it('says "Not saved" when a toggle fails with nothing in the banner', async () => {
+    authService.updatePreferences.mockRejectedValueOnce(new Error('boom'));
+    render(
+      <Providers>
+        <SettingsScreen />
+      </Providers>,
+    );
+    const toggle = await screen.findByLabelText('Alert vibration');
+
+    await act(async () => {
+      fireEvent.press(toggle);
+    });
+
+    expect(
+      await screen.findByText(NOTIFICATION_SETTINGS_STRINGS.SAVE_FAILED),
+    ).toBeTruthy();
+  });
+
+  it('adds no toast to a refusal already in the banner', async () => {
+    authService.updatePreferences.mockRejectedValueOnce([
+      {code: 'SYS_001', message: 'Server unreachable'},
+    ]);
+    render(
+      <Providers>
+        <SettingsScreen />
+      </Providers>,
+    );
+    const toggle = await screen.findByLabelText('Alert vibration');
+
+    await act(async () => {
+      fireEvent.press(toggle);
+    });
+
+    expect(await screen.findByText('Server unreachable')).toBeTruthy();
+    expect(
+      screen.queryByText(NOTIFICATION_SETTINGS_STRINGS.SAVE_FAILED),
+    ).toBeNull();
   });
 });
 
@@ -278,12 +543,74 @@ describe('ProfileScreen change password', () => {
     });
   });
 
+  async function submitPasswordChange(): Promise<void> {
+    fireEvent.changeText(
+      screen.getByLabelText('Current password'),
+      'OldPass123',
+    );
+    fireEvent.changeText(screen.getByLabelText('New password'), 'NewPass1234');
+    fireEvent.changeText(
+      screen.getByLabelText('Confirm new password'),
+      'NewPass1234',
+    );
+    await act(async () => {
+      fireEvent.press(screen.getByRole('button', {name: 'Update password'}));
+    });
+  }
+
+  it('confirms the change and clears the form', async () => {
+    authService.changePassword.mockResolvedValue(undefined);
+    render(
+      <Providers>
+        <ProfileScreen />
+      </Providers>,
+    );
+
+    await submitPasswordChange();
+
+    expect(screen.getByText('Password changed')).toBeTruthy();
+    expect(screen.getByLabelText('Current password').props.value).toBe('');
+  });
+
+  it('shows the server refusal and keeps what was typed', async () => {
+    authService.changePassword.mockRejectedValue([
+      {code: 'SYS_001', message: 'Server unreachable'},
+    ]);
+    render(
+      <Providers>
+        <ProfileScreen />
+      </Providers>,
+    );
+
+    await submitPasswordChange();
+
+    expect(screen.getByText('Server unreachable')).toBeTruthy();
+    expect(screen.queryByText('Password changed')).toBeNull();
+    expect(screen.getByLabelText('Current password').props.value).toBe(
+      'OldPass123',
+    );
+  });
+
+  it('says it could not change the password on an unexpected failure', async () => {
+    authService.changePassword.mockRejectedValue(new Error('boom'));
+    render(
+      <Providers>
+        <ProfileScreen />
+      </Providers>,
+    );
+
+    await submitPasswordChange();
+
+    expect(screen.getByText('Could not change your password')).toBeTruthy();
+  });
+
   it('keeps submit disabled while the confirmation does not match', async () => {
     render(
       <Providers>
         <ProfileScreen />
       </Providers>,
     );
+    await settleProviders();
 
     fireEvent.changeText(
       screen.getByLabelText('Current password'),
@@ -319,10 +646,9 @@ describe('ForgotPasswordScreen', () => {
     expect(screen.getByText('Check your email')).toBeTruthy();
   });
 
-  it('reports the same thing when the request fails', async () => {
-    authService.forgotPassword.mockRejectedValue([
-      {code: 'SYS_001', message: 'Server unreachable'},
-    ]);
+  it('shows the same confirmation whether or not the address has an account', async () => {
+    // The server answers identically either way; so must the screen.
+    authService.forgotPassword.mockResolvedValue(undefined);
     render(
       <Providers>
         <ForgotPasswordScreen />
@@ -337,8 +663,12 @@ describe('ForgotPasswordScreen', () => {
       fireEvent.press(screen.getByRole('button', {name: 'Send reset link'}));
     });
 
-    // Anything else would leak whether the address has an account.
     expect(screen.getByText('Check your email')).toBeTruthy();
+    expect(
+      screen.getByText(
+        'If ghost@example.com has an account, a reset link is on its way. The link works once and expires in an hour.',
+      ),
+    ).toBeTruthy();
   });
 
   it('validates the address before asking the server', async () => {
@@ -355,6 +685,56 @@ describe('ForgotPasswordScreen', () => {
 
     expect(screen.getByText('✗ Enter a valid email address')).toBeTruthy();
     expect(authService.forgotPassword).not.toHaveBeenCalled();
+  });
+});
+
+/** Renders the screen, types `email` and asks for a reset link. */
+async function requestResetFor(email: string): Promise<void> {
+  render(
+    <Providers>
+      <ForgotPasswordScreen />
+    </Providers>,
+  );
+  fireEvent.changeText(screen.getByTestId('forgot-email'), email);
+  await act(async () => {
+    fireEvent.press(screen.getByRole('button', {name: 'Send reset link'}));
+  });
+}
+
+describe('ForgotPasswordScreen when the request does not go through', () => {
+  it.each([
+    ['unreachable', 'SYS_001', 'Server unreachable'],
+    ['rate limited', 'RATE_001', 'Too many requests'],
+  ])(
+    'stays on the form and shows why when the server is %s',
+    async (_label, code, message) => {
+      authService.forgotPassword.mockRejectedValue([{code, message}]);
+      await requestResetFor('dev@example.com');
+
+      expect(screen.queryByText('Check your email')).toBeNull();
+      expect(screen.getByText(message)).toBeTruthy();
+      expect(
+        screen.getByRole('button', {name: 'Send reset link'}),
+      ).not.toBeDisabled();
+    },
+  );
+
+  it('marks the field when the server rejects the address', async () => {
+    authService.forgotPassword.mockRejectedValue([
+      {code: 'VAL_001', message: 'Invalid email', field: 'email'},
+    ]);
+    await requestResetFor('dev@example.com');
+
+    expect(screen.queryByText('Check your email')).toBeNull();
+    expect(screen.getByText('✗ Invalid email')).toBeTruthy();
+  });
+
+  it('shows the generic banner when the request fails unexpectedly', async () => {
+    authService.forgotPassword.mockRejectedValue(new Error('bug'));
+    await requestResetFor('dev@example.com');
+
+    expect(screen.queryByText('Check your email')).toBeNull();
+    expect(screen.getByText(ERROR_BOUNDARY_STRINGS.UNEXPECTED)).toBeTruthy();
   });
 });
 
@@ -375,11 +755,11 @@ describe('sendAlert delivery reporting', () => {
 
     const {result} = renderHook(() => useAlerts(), {wrapper: Providers});
 
-    let sent: boolean | undefined;
+    let sent: string | undefined;
     await act(async () => {
       sent = await result.current.sendAlert(['device-1']);
     });
-    expect(sent).toBe(false);
+    expect(sent).toBe('failed');
   });
 
   it('reports success when at least one device was reached', async () => {
@@ -403,11 +783,34 @@ describe('sendAlert delivery reporting', () => {
 
     const {result} = renderHook(() => useAlerts(), {wrapper: Providers});
 
-    let sent: boolean | undefined;
+    let sent: string | undefined;
     await act(async () => {
       sent = await result.current.sendAlert(['device-1', 'device-2']);
     });
-    expect(sent).toBe(true);
+    expect(sent).toBe('sent');
+  });
+
+  it('reports notifications off, not a failure, for a suppressed target', async () => {
+    alertService.sendAlert.mockResolvedValue({
+      alert_id: 'alert-3',
+      status: 'FAILED',
+      delivery_status: [
+        {
+          device_id: 'device-1',
+          device_name: 'Phone',
+          status: 'SUPPRESSED',
+          error_code: 'ALERT_006',
+        },
+      ],
+    });
+
+    const {result} = renderHook(() => useAlerts(), {wrapper: Providers});
+
+    let sent: string | undefined;
+    await act(async () => {
+      sent = await result.current.sendAlert(['device-1']);
+    });
+    expect(sent).toBe('suppressed');
   });
 });
 
@@ -495,7 +898,7 @@ describe('NotificationSettingsScreen: keeping alerts ringing', () => {
     );
 
     fireEvent.press(await screen.findByText(SETUP_STRINGS.HIBERNATION_ROW));
-    expect(registration.fixPausing).toHaveBeenCalled();
+    await waitFor(() => expect(registration.fixPausing).toHaveBeenCalled());
     // Do Not Disturb matters only to alerts that ring through silent mode.
     expect(screen.queryByText(SETUP_STRINGS.DND_ROW)).toBeNull();
   });
@@ -517,7 +920,7 @@ describe('NotificationSettingsScreen: keeping alerts ringing', () => {
 
     expect(await screen.findByText(SETUP_STRINGS.DND_EXPLAIN)).toBeTruthy();
     fireEvent.press(screen.getByText(SETUP_STRINGS.DND_ROW));
-    expect(registration.allowDnd).toHaveBeenCalled();
+    await waitFor(() => expect(registration.allowDnd).toHaveBeenCalled());
   });
 
   it('does nothing on tap once Do Not Disturb access is granted', async () => {
@@ -606,5 +1009,161 @@ describe('NotificationSettingsScreen', () => {
     });
 
     expect(box.props.accessibilityState.checked).toBe(true);
+  });
+});
+
+describe('SettingsScreen rows (R-008, FE-011)', () => {
+  it('opens the register help from "How to register a device?"', async () => {
+    render(
+      <Providers>
+        <SettingsScreen />
+      </Providers>,
+    );
+
+    fireEvent.press(await screen.findByText(HELP_STRINGS.REGISTER_ROW));
+
+    expect(mockNavigate).toHaveBeenCalledWith('Help', {topic: 'register'});
+  });
+
+  it('makes "Manage guests" a button rather than a dead row', async () => {
+    render(
+      <Providers>
+        <SettingsScreen />
+      </Providers>,
+    );
+
+    const row = await screen.findByRole('button', {name: /Manage guests/});
+    expect(() => fireEvent.press(row)).not.toThrow();
+  });
+
+  it('logs out once however often Confirm is tapped (PLAY-028)', async () => {
+    let finish: () => void = () => undefined;
+    authService.logout.mockReturnValue(
+      new Promise<void>(resolve => {
+        finish = resolve;
+      }),
+    );
+    render(
+      <Providers>
+        <SettingsScreen />
+      </Providers>,
+    );
+    fireEvent.press(await screen.findByText(LOGOUT_STRINGS.BUTTON));
+
+    const confirms = screen.getAllByRole('button', {
+      name: LOGOUT_STRINGS.CONFIRM,
+    });
+    await act(async () => {
+      confirms.forEach(fireEvent.press);
+      confirms.forEach(fireEvent.press);
+    });
+
+    expect(authService.logout).toHaveBeenCalledTimes(1);
+    await act(async () => finish());
+  });
+});
+
+describe('NotificationSettingsScreen Save (PLAY-024)', () => {
+  /** Toggles the preference and taps Save. */
+  async function editAndSave(): Promise<void> {
+    render(
+      <Providers>
+        <NotificationSettingsScreen />
+      </Providers>,
+    );
+    fireEvent.press(await screen.findByLabelText('Alert even on silent mode'));
+    await act(async () => {
+      fireEvent.press(screen.getByText(NOTIFICATION_SETTINGS_STRINGS.SAVE));
+    });
+  }
+
+  it('says a refusal once, in the banner, and keeps the edit', async () => {
+    authService.updatePreferences.mockRejectedValueOnce([
+      {code: 'SYS_001', message: 'Server unreachable'},
+    ]);
+
+    await editAndSave();
+
+    expect(screen.getByText('Server unreachable')).toBeTruthy();
+    expect(screen.queryByText(NOTIFICATION_SETTINGS_STRINGS.SAVED)).toBeNull();
+    expect(
+      screen.queryByText(NOTIFICATION_SETTINGS_STRINGS.SAVE_FAILED),
+    ).toBeNull();
+    // The edit is kept, so Save can be tried again.
+    expect(
+      screen.getByText(NOTIFICATION_SETTINGS_STRINGS.SAVE),
+    ).not.toBeDisabled();
+  });
+
+  it('says "Not saved" for a failure nothing else has shown', async () => {
+    authService.updatePreferences.mockRejectedValueOnce(new Error('boom'));
+
+    await editAndSave();
+
+    expect(screen.queryByText(NOTIFICATION_SETTINGS_STRINGS.SAVED)).toBeNull();
+    expect(
+      screen.getByText(NOTIFICATION_SETTINGS_STRINGS.SAVE_FAILED),
+    ).toBeTruthy();
+  });
+
+  it('says "Saved" once the server saved it', async () => {
+    await editAndSave();
+
+    expect(screen.getByText(NOTIFICATION_SETTINGS_STRINGS.SAVED)).toBeTruthy();
+  });
+
+  it('opens the battery advice from Keep alerts ringing (PLAY-039)', async () => {
+    registration.deliveryChecks = {
+      mayBePausedWhenUnused: false,
+      hasDndAccess: true,
+    };
+    render(
+      <Providers>
+        <NotificationSettingsScreen />
+      </Providers>,
+    );
+
+    fireEvent.press(await screen.findByText(HELP_STRINGS.BATTERY_ROW));
+
+    expect(mockNavigate).toHaveBeenCalledWith('Help', {topic: 'battery'});
+    registration.deliveryChecks = null;
+  });
+});
+
+describe('HelpScreen', () => {
+  afterEach(() => {
+    mockRouteParams = {deviceId: 'device-1'};
+  });
+
+  it('shows how to register a device', async () => {
+    mockRouteParams = {topic: 'register'};
+    render(
+      <Providers>
+        <HelpScreen />
+      </Providers>,
+    );
+    await settleProviders();
+
+    expect(screen.getByText(REGISTER_HELP.title)).toBeTruthy();
+    REGISTER_HELP.sections.forEach(section =>
+      expect(screen.getByText(section.heading)).toBeTruthy(),
+    );
+    expect(screen.queryByText(HELP_STRINGS.OPEN_APP_SETTINGS)).toBeNull();
+  });
+
+  it('shows the battery advice with a way to the app settings', async () => {
+    mockRouteParams = {topic: 'battery'};
+    render(
+      <Providers>
+        <HelpScreen />
+      </Providers>,
+    );
+
+    expect(screen.getByText(BATTERY_HELP.title)).toBeTruthy();
+    expect(screen.getByText('Samsung')).toBeTruthy();
+    await act(async () => {
+      fireEvent.press(screen.getByText(HELP_STRINGS.OPEN_APP_SETTINGS));
+    });
+    expect(deviceService.openAppSettings).toHaveBeenCalled();
   });
 });

@@ -20,6 +20,9 @@ const PHONE: Device = {
   is_guest: false,
 };
 
+/** On another WiFi network: the one status that blocks an alert. */
+const ELSEWHERE: Device = {...PHONE, device_id: 'device-2', device_name: 'Travel phone', status: 'UNKNOWN'};
+
 const TV: DiscoveredDevice = {
   discovered_id: 'seen-1',
   ip_address: '192.168.1.20',
@@ -31,7 +34,7 @@ const TV: DiscoveredDevice = {
 };
 
 vi.mock('@/contexts/DeviceContext', () => ({
-  useDevices: () => ({devices: [PHONE], loading: false, loaded: true, errors: [], live: true}),
+  useDevices: () => ({devices: [PHONE, ELSEWHERE], loading: false, loaded: true, errors: [], live: true}),
 }));
 vi.mock('@/hooks/useAlerts', () => ({useAlerts: () => ({alerts: []})}));
 vi.mock('@/hooks/usePreferences', () => ({
@@ -62,5 +65,18 @@ describe('DashboardPage', () => {
       .closest('section') as HTMLElement;
     expect(within(wifiPanel).queryByText('Pixel 8')).toBeNull();
     expect(within(wifiPanel).getByText('Living room TV')).toBeInTheDocument();
+  });
+
+  it('explains a disabled Send by network, not by heartbeat (FE-013)', () => {
+    render(
+      <MemoryRouter>
+        <DashboardPage />
+      </MemoryRouter>,
+    );
+
+    const row = screen.getByText('Travel phone').closest('tr') as HTMLElement;
+    const send = within(row).getByRole('button', {name: DASHBOARD_STRINGS.SEND_ALERT});
+    expect(send).toBeDisabled();
+    expect(send).toHaveAttribute('title', 'This device is on another network');
   });
 });

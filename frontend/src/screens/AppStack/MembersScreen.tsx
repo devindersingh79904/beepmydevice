@@ -20,6 +20,7 @@ import {INVITE_STRINGS, MEMBER_STRINGS as T} from '@/constants/strings';
 import {useErrors} from '@hooks/useErrors';
 import {useMembers} from '@hooks/useMembers';
 import {useToast} from '@hooks/useToast';
+import {useRunSafely} from '@hooks/useRunSafely';
 import {borderWidth, colors, spacing, typography} from '@styles/theme';
 import {formatDate} from '@utils/helpers';
 import type {Member, Membership} from '@/types/network';
@@ -144,15 +145,20 @@ function usePendingAction(
 ): PendingAction {
   const [pending, setPending] = useState<Pending>(null);
   const [isBusy, setBusy] = useState(false);
+  const runSafely = useRunSafely();
 
   const run = async (action: NonNullable<Pending>): Promise<void> => {
     setBusy(true);
-    const done =
-      action.kind === 'remove'
-        ? await members.removeMember(action.member.user_id)
-        : await members.leave(action.membership.wifi_id);
-    setBusy(false);
-    setPending(null);
+    let done = false;
+    try {
+      done =
+        action.kind === 'remove'
+          ? await members.removeMember(action.member.user_id)
+          : await members.leave(action.membership.wifi_id);
+    } finally {
+      setBusy(false);
+      setPending(null);
+    }
     if (done) {
       showToast('success', action.kind === 'remove' ? T.REMOVED : T.LEFT);
     }
@@ -160,7 +166,7 @@ function usePendingAction(
 
   const confirm = (): void => {
     if (pending !== null) {
-      run(pending).catch(() => undefined);
+      runSafely(() => run(pending));
     }
   };
 

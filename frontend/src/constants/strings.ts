@@ -194,6 +194,7 @@ export const NOTIFICATION_SETTINGS_STRINGS = {
   SAVE: 'Save',
   SAVING: 'Saving…',
   SAVED: 'Saved',
+  SAVE_FAILED: 'Not saved. Try again.',
 } as const;
 
 /** The ringing alert notification (services/alarm.ts). */
@@ -254,6 +255,17 @@ export const REGISTER_STRINGS = {
 } as const;
 
 export const DASHBOARD_STRINGS = {
+  FINDING_NETWORK: 'Finding network…',
+  onlineCount: (online: number, total: number): string =>
+    `${online} of ${total} devices online`,
+  /** Beside the count, never instead of it: the list is still usable (FE-018). */
+  RECONNECTING: 'Reconnecting…',
+  SCAN_FAILED: 'Could not scan this network',
+  ALERT_SENT: 'Device alert sent!',
+  ALERT_FAILED: 'Failed to send alert',
+  /** SUPPRESSED (ALERT_006): nothing was sent, and that is not a failure. */
+  ALERT_SUPPRESSED:
+    'Notifications are off on that device, so it was not beeped',
   SCAN_NOTE:
     'Finds TVs, printers and speakers on this network. Phones and laptops usually stay hidden, so this is not everything that is connected. Scanning sends the addresses and names of the devices it finds to our server, where they are kept for 24 hours. Results appear on the web dashboard.',
 } as const;
@@ -263,4 +275,124 @@ export const ERROR_BOUNDARY_STRINGS = {
   MESSAGE:
     'BeepMyDevice hit an unexpected problem. Restart to carry on; your devices are not affected.',
   RESTART: 'Restart',
+  /** The banner for a failure that was not an API error (PLAY-022). */
+  UNEXPECTED: 'Something went wrong. Please try again.',
+} as const;
+
+/** The prompt shown when the API needs a newer app (PLAY-045). */
+export const UPDATE_STRINGS = {
+  TITLE: 'Update BeepMyDevice',
+  MESSAGE:
+    'This version is too old for the BeepMyDevice service, so alerts may not reach this phone. Update the app to keep it ringing.',
+  UPDATE: 'Update',
+  LATER: 'Later',
+} as const;
+
+/** One help topic: a title and its sections, each a heading and its steps. */
+export interface HelpTopic {
+  title: string;
+  intro: string;
+  sections: readonly {heading: string; steps: readonly string[]}[];
+}
+
+/** Settings > "How to register a device?" (R-008). */
+export const REGISTER_HELP: HelpTopic = {
+  title: 'Register a device',
+  intro:
+    'A device appears here once the BeepMyDevice app is installed on it and it is connected to this WiFi. Only a phone with the app can ring; TVs, printers and other things a scan finds cannot.',
+  sections: [
+    {
+      heading: 'Your own phone',
+      steps: [
+        'Install BeepMyDevice and connect the phone to this WiFi.',
+        'Sign in with your account. The phone registers itself and appears under Manage devices.',
+        'Allow location when asked: Android shows which WiFi the phone is on only to apps with location access.',
+        'Allow notifications, or the phone cannot ring.',
+      ],
+    },
+    {
+      heading: "Someone else's phone",
+      steps: [
+        'In Settings, tap "Invite to this network" and share the code.',
+        'On their phone, they install BeepMyDevice, connect to this WiFi and tap "Join as a guest" on the sign-in screen, or "Join a network" in Settings if they have an account.',
+        'They enter the code. A guest needs no account: it rings when beeped, but cannot beep others.',
+      ],
+    },
+  ],
+};
+
+/**
+ * Settings > Notifications > "Battery settings" (PLAY-039). Some Android
+ * makers stop background apps beyond what stock Android does, and a stopped
+ * app's alerts arrive late or not at all. Names differ by version; these are
+ * the usual ones.
+ */
+export const BATTERY_HELP: HelpTopic = {
+  title: 'Battery settings',
+  intro:
+    'Some phones stop apps in the background to save battery, and then an alert can arrive late or not ring at all. If this phone missed an alert, allow BeepMyDevice to run in the background. The exact names vary with the phone and its Android version.',
+  sections: [
+    {
+      heading: 'Every Android phone',
+      steps: [
+        'Settings > Apps > BeepMyDevice > Battery (or App battery usage): choose Unrestricted.',
+        'Turn off "Pause app activity if unused" on the same page, if it is there.',
+      ],
+    },
+    {
+      heading: 'Samsung',
+      steps: [
+        'Settings > Battery > Background usage limits: make sure BeepMyDevice is not in "Sleeping apps" or "Deep sleeping apps", and add it to "Never sleeping apps".',
+      ],
+    },
+    {
+      heading: 'Xiaomi, Redmi and POCO',
+      steps: [
+        'Settings > Apps > Manage apps > BeepMyDevice > Battery saver: choose No restrictions.',
+        'Turn on Autostart on the same page.',
+      ],
+    },
+    {
+      heading: 'OnePlus, OPPO and realme',
+      steps: [
+        "Settings > Battery > Battery optimization (or App battery management): set BeepMyDevice to Don't optimize, and allow background activity.",
+      ],
+    },
+    {
+      heading: 'Huawei and Honor',
+      steps: [
+        'Settings > Battery > App launch: turn off "Manage automatically" for BeepMyDevice and leave all three switches on.',
+      ],
+    },
+  ],
+};
+
+export const HELP_STRINGS = {
+  REGISTER_ROW: 'How to register a device?',
+  BATTERY_ROW: 'Battery settings',
+  BATTERY_ROW_SUB: 'If alerts arrive late or not at all on this phone',
+  OPEN_APP_SETTINGS: 'Open app settings',
+} as const;
+
+/** The toast for each way a send can end (dashboard and device detail alike). */
+export const ALERT_OUTCOME_TOASTS = {
+  sent: {tone: 'success', text: DASHBOARD_STRINGS.ALERT_SENT},
+  suppressed: {tone: 'info', text: DASHBOARD_STRINGS.ALERT_SUPPRESSED},
+  failed: {tone: 'error', text: DASHBOARD_STRINGS.ALERT_FAILED},
+} as const;
+
+/** One device's outcome in its alert history (FEAT-005). */
+export const ALERT_HISTORY_STRINGS = {
+  PENDING: 'Sending…',
+  SENT: '✓ Sent',
+  RECEIVED: '✓ Received',
+  SUPPRESSED: 'Notifications off',
+  FAILED: '✗ Failed',
+} as const;
+
+/** The offline banner (FEAT-016). */
+export const OFFLINE_STRINGS = {
+  TITLE: 'No connection',
+  MESSAGE:
+    'Alerts and device status will update when this phone is back online.',
 } as const;

@@ -3,6 +3,8 @@
 import threading
 import time
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -1060,6 +1062,39 @@ class TestAlertLogRetention:
         db.expire_all()
         assert db.get(AlertLog, held) is None
 
+    def test_a_failed_prune_is_retried_on_the_next_tick(
+        self, client: TestClient, auth_headers: dict[str, str], db: Session
+    ) -> None:
+        """The interval starts after a successful prune, never after a failed one."""
+        phone = db.get(Device, uuid.UUID(register_device(client, auth_headers)["device_id"]))
+        assert phone is not None and phone.user_id is not None
+        expired = timedelta(days=ALERT_LOG_RETENTION_DAYS, hours=1)
+        now = [0.0]
+        gate = IntervalGate(ALERT_LOG_PRUNE_INTERVAL_SECONDS, clock=lambda: now[0])
+        self._log(db, phone.user_id, phone.wifi_id, expired)
+
+        @contextmanager
+        def broken_scope() -> Iterator[Session]:
+            raise ConnectionError("database restarting")
+            yield db  # pragma: no cover  # pylint: disable=unreachable
+
+        with pytest.raises(ConnectionError):
+            client.portal.call(prune_alert_history, broken_scope, gate)
+
+        now[0] += PERIODIC_TASK_INTERVAL_SECONDS
+        assert client.portal.call(prune_alert_history, shared_scope(db), gate) == 1
+
+    def test_the_gate_starts_its_interval_only_when_told_the_job_succeeded(self) -> None:
+        now = [0.0]
+        gate = IntervalGate(10, clock=lambda: now[0])
+
+        assert gate.due() and gate.due()
+        gate.done()
+        now[0] = 9
+        assert not gate.due()
+        now[0] = 10
+        assert gate.due()
+
     def test_prune_interval_is_an_hour(self) -> None:
         assert ALERT_LOG_PRUNE_INTERVAL_SECONDS == SECONDS_PER_HOUR
         assert ALERT_LOG_PRUNE_INTERVAL_SECONDS > PERIODIC_TASK_INTERVAL_SECONDS
@@ -1140,3 +1175,24 @@ class TestApnsBadDeviceToken:
         )
 
         assert outcome is notification_service.PushOutcome.TOKEN_INVALID
+
+
+class TestNoLiveProviders:
+    """TEST-001: without mock_push, a send reaches no real provider."""
+
+    def test_providers_read_as_unconfigured(self) -> None:
+        assert not settings.firebase_enabled
+        assert not settings.apns_enabled
+        assert not settings.smtp_enabled
+
+    def test_an_unmocked_send_reports_push_001(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        phone = register_device(client, auth_headers)
+
+        response = client.post(
+            "/alerts/send", json={"device_ids": [phone["device_id"]]}, headers=auth_headers
+        )
+
+        [entry] = _content(response)["delivery_status"]
+        assert entry["error_code"] == ErrorCode.PUSH_SERVICE_UNAVAILABLE.value

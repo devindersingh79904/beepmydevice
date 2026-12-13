@@ -15,8 +15,11 @@ WiFi network. The network is the proximity proof -- you can only ring what is
 already within earshot.
 
 It also means an account is only needed to *send*. A device can be findable
-without one, which is what guest access is: open the app on the network and you
-appear in the admin's list, alertable, with no login and no approval step.
+without one, which is what guest access is: a phone with no account redeems a
+single-use invite from the network's admin and then appears in the admin's
+list, alertable. Being on the WiFi is not enough on its own -- the BSSID is
+broadcast to anyone in range, so the invite is what admits a phone (decision
+D1 in `docs/AUDIT.md`).
 
 Everything below follows from that decision.
 
@@ -26,8 +29,8 @@ Everything below follows from that decision.
 
 ```
 +-----------------------------------------------------------+
-|                  Client apps (React Native)               |
-|      iOS   .   Android   .   macOS   .   Windows          |
+|  Mobile app (React Native)   .   Web dashboard (React)   |
+|  Android (run on hardware) . iOS (not yet built)          |
 +-----------+---------------------------------+-------------+
             | HTTPS + WSS                     | push receipt
             v                                 ^
@@ -37,7 +40,7 @@ Everything below follows from that decision.
 |  | routes/     thin HTTP + WS layer  |  |                 |
 |  +-----------------------------------+  |                 |
 |  | services/   auth . device . alert |  |                 |
-|  |             notification . ws     |--+                 |
+|  |      network . notification . ws  |--+                 |
 |  +-----------------------------------+                    |
 |  | models/     SQLAlchemy ORM        |                    |
 |  +-----------------------------------+                    |
@@ -69,50 +72,72 @@ PermissionError, ValueError) and routes translate them into error codes, so the
 domain logic has no idea HTTP exists and could be reused by a worker or CLI
 unchanged.
 
-### The five services
+### The services
 
 | Service | Owns |
 |---|---|
-| `AuthService` | Accounts, bcrypt hashing, JWT issue and verification |
-| `DeviceService` | The registry, heartbeats, derived status |
-| `AlertService` | Authorization, routing, audit logging |
+| `AuthService` | Accounts, bcrypt hashing, token verification, terms, preferences |
+| `SessionService` | Sign-in sessions (`auth_sessions`), refresh-token rotation and reuse detection |
+| `DeviceService` | The registry, heartbeats, derived status, the offline sweep |
+| `DeviceIdentity` | One install is one row: matching, replacing and retiring rows under an advisory lock |
+| `NetworkService` | Which network a BSSID and a user resolve to, BSSID adoption |
+| `InviteService`, `MembershipService` | Invite codes, members, leaving and removal (D1, D10) |
+| `AlertService` | Authorization, the alert and its per-target deliveries, receipts, retention |
+| `DiscoveryService` | What a phone reported seeing on the network |
 | `NotificationService` | Provider adapter -- FCM for Android, APNs for iOS |
 | `WebSocketManager` | Live connections, status broadcasting |
 
 `AlertService` is the security-critical one. `NotificationService` exists so
-that alert logic never branches on platform: it hands over a device and a
-message, and provider choice is made in one place.
+that alert logic never branches on platform: it hands over a target and a
+message, and provider choice is made in one place. `WebSocketManager` is the
+one service that imports a FastAPI type (`WebSocket`, AUDIT QUAL-008).
 
 ---
 
 ## Data model
 
 ```
-users --+--< wifi_networks --< devices
-        +--< devices
-        +--< alert_logs
+users --+--< wifi_networks --+--< devices --< alert_deliveries >--+
+        |                    +--< network_bssids                  |
+        |                    +--< network_members >-- users       |
+        |                    +--< network_invites                 |
+        |                    +--< discovered_devices              |
+        |                    +--< alert_logs ---------------------+
+        +--< auth_sessions
 ```
 
-Six tables, UUID primary keys throughout, all timestamps UTC.
+Ten tables, UUID primary keys throughout, all timestamps UTC. Thirteen Alembic
+revisions, `0001`-`0013`.
 
-`wifi_networks.mac_address` is unique, so one physical router maps to exactly
-one row and every device reporting that MAC lands in the same alert group.
+A network is identified by its **admin plus its BSSID** --
+`UNIQUE (user_id, mac_address)` -- never by the BSSID alone, so two accounts on
+one router get two separate groups and claiming someone's BSSID first gains
+nothing (SEC-001).
 
 A router usually advertises more than one BSSID -- one per band, one per mesh
-node -- and each is a different MAC. `wifi_aliases` holds the others. A BSSID
-nobody has claimed becomes an alias when a device already on a network
-registers from it broadcasting the **same SSID**; the device's row stays put
-and the home stays one alert group. A different or missing SSID creates a new
-network as before. An alias is never taken from a network that already has
-that MAC.
+node -- and each is a different MAC. Every BSSID of a network, the first one
+included, is a `network_bssids` row keyed `(user_id, mac_address)`. A BSSID
+becomes part of a network when a device already on it registers from it
+broadcasting the **same SSID**; the device's row stays put and the home stays
+one alert group.
+
 Devices carry a foreign key to both the user and the network -- the user for
-ownership, the network for the alert-group check. `alert_logs.target_devices` is
-a text array rather than a join table: rows are written once. A device's history
-(`GET /alerts/logs/device/{id}`) filters it with `@>`, served by a GIN index,
+ownership, the network for the alert-group check. One install is one row:
+partial unique indexes on `install_id` and `push_token` (D10, DB-001).
+
+An alert is one `alert_logs` row plus one `alert_deliveries` row per target
+(migration `0013`), written **before** the push so the push can carry the
+`alert_id`; each delivery moves from PENDING to SENT, FAILED, SUPPRESSED or,
+when the phone acknowledges, RECEIVED. `alert_logs.target_devices` (a text
+array) stays as the record of who was targeted, including devices since
+removed; a device's history filters it with `@>`, served by a GIN index,
 together with the indexed `wifi_id` (migration `0012`). Rows older than
 `ALERT_LOG_RETENTION_DAYS` (90) are deleted by the API's periodic pass.
+CHECK constraints keep the enumerated columns (`devices.status`,
+`device_type`, `battery_level`, the alert and delivery statuses,
+`discovered_via`) to the values the code branches on.
 
-**`discovered_devices` is the fifth table, and it is not a device table.** It
+**`discovered_devices` is not a device table.** It
 holds what a phone reported seeing on the network -- a TV, a printer, a router
 -- with no push token, no status, and no way to be alerted. It hangs off
 `wifi_networks`, keyed by `(wifi_id, ip_address)` rather than by MAC, because a
@@ -123,14 +148,14 @@ is what stops a Send alert button appearing over a printer.
 
 | | `user_id` | Receives alerts | Sends alerts | Lists devices |
 |---|---|---|---|---|
-| Owned | the owner | yes | yes, if network admin | yes |
+| Owned | the owner | yes | yes, if the network's admin or a member (D12) | yes |
 | Guest | null | yes | never | never |
 
 Guest-ness is derived from `user_id IS NULL` rather than stored in a column of
 its own, so the two can never drift apart. The API exposes it as `is_guest`.
 
-Foreign keys cascade, so deleting a user removes their networks and devices in
-one statement.
+Foreign keys cascade, so deleting a user removes their sessions, networks,
+devices, alerts and deliveries in one statement (DB-009).
 
 Full DDL: [BeepMyDevice_Repository_Setup.md](BeepMyDevice_Repository_Setup.md).
 
@@ -141,15 +166,19 @@ Full DDL: [BeepMyDevice_Repository_Setup.md](BeepMyDevice_Repository_Setup.md).
 ### Device registration
 
 ```
-App opens
-  -> request notification permission -> push token
-  -> request location permission -> read WiFi BSSID
+Terms accepted (Sign up, or Join network for a guest)
+  -> location disclosure, then permission -> read WiFi BSSID
+  -> notification pre-prompt, then permission -> push token
   -> POST /devices/register
-       signed in?  -> owned device, belongs to that user
-       not signed in? -> guest device, belongs to the network only,
-                         issued a device token for its own heartbeat
-  -> device stored with status ONLINE
+       signed in?  -> owned device: the user's own network, or one they
+                      were invited into (invite_code, or POST /networks/join)
+       not signed in? -> guest device: needs an invite_code; belongs to the
+                         network only, issued a device token for its own heartbeat
+  -> device stored with status ONLINE; the response carries is_network_admin
+     and min_app_version
 ```
+
+Nothing leaves the phone before the terms are accepted (PLAY-005).
 
 Which branch runs is decided by whether the request carries a valid user token,
 never by anything in the request body -- a client cannot ask to be an owner.
@@ -158,9 +187,10 @@ Location permission is required because both platforms classify the BSSID as
 location data. Without it the app cannot identify the network, and therefore
 cannot work at all.
 
-A guest registration requires the network to already exist. Otherwise the first
-device on an unknown MAC would create an ownerless network that nobody could
-ever administer, and the alert group would have no admin to send from.
+A guest registration requires an invite from an existing network's admin.
+Otherwise the first device on an unknown MAC would create an ownerless network
+that nobody could ever administer, and anyone in radio range could add
+themselves to a household's group.
 
 The **device token** issued to a guest authorises exactly one thing: that
 device's own heartbeat. It cannot list devices, cannot send alerts, and is
@@ -200,19 +230,31 @@ left the network, so it is outside the alert group and must not be alertable.
 
 ```
 POST /alerts/send
-  -> 1. all targets share one wifi_id?  no -> ALERT_001
-  -> 2. sender its admin or a member?   no -> ALERT_003   (D12)
-  -> 3. any reachable targets?          no -> ALERT_002
-  -> snapshot each target as a PushTarget (token, platform, owner's style)
+  -> AlertService.resolve_targets
+     1. all targets share one wifi_id?  no -> ALERT_001
+     2. sender its admin or a member?   no -> ALERT_003   (D12)
+     3. any target still on the network? no -> ALERT_002
+  -> open_alert: alert_logs row + one PENDING alert_deliveries row per target
+  -> snapshot each target as a PushTarget (token, platform, owner's style,
+     notifications-off)
   -> commit: no transaction is held across the network calls
-  -> fan out via FCM / APNs, bounded concurrency, worker threads
-  -> clear disowned tokens, write alert_logs row
+  -> fan out via FCM / APNs (alert_id and device_id in the data), bounded
+     concurrency, worker threads
+  -> clear disowned tokens; record_outcomes: SENT / FAILED / SUPPRESSED
   -> return per-device delivery status
+
+Later, on the phone that rang:
+POST /alerts/{alert_id}/received   (device token, or the owner's user token)
+  -> PENDING or SENT -> RECEIVED; the alert becomes RECEIVED
 ```
 
-The checks run in that order and any failure aborts the entire request. There is
-no partial delivery -- a request that would ring three of four devices rings
-none, so the sender is never left believing an alert went out when it did not.
+The checks run in that order and any failure aborts the entire request before
+anything is written or pushed: **authorization** is all-or-nothing, so a
+request naming one device on another network rings nothing. **Delivery** is
+then per device: one failed push does not fail the others, and the alert's
+overall status is RECEIVED once any target acknowledged, SENT if any push was
+accepted, otherwise FAILED. A periodic sweep fails deliveries still PENDING
+after a lost send.
 
 Note what is **not** checked: that the sender owns each target. Guest devices
 have no owner, and alerting them is the point of guest access, so shared network
@@ -220,9 +262,10 @@ membership carries the entire membership boundary. Ownership is still required
 of the *sender* -- check 2 -- which is what makes a guest structurally unable to
 send rather than merely blocked in the interface.
 
-Delivery status is reported per device, so a single failed push surfaces as
-`ALERT_004` for that device without failing the others (`PUSH_001` when the
-server has no credentials for that provider).
+Delivery status is reported per device: a failed push surfaces as `ALERT_004`
+for that device (`PUSH_001` when the server has no credentials for that
+provider), and a target whose owner turned notifications off is `SUPPRESSED`
+with `ALERT_006`, which is not a failure.
 
 The fan-out threads receive only frozen `PushTarget` values and a notifier with
 no session: a SQLAlchemy `Session` belongs to one thread at a time, so every
@@ -279,8 +322,11 @@ iOS Keychain (FE-008), not in AsyncStorage.
 
 ## Security
 
-**Authentication** -- bcrypt password hashing, JWT with a 30-day expiry carried
-in the `Authorization` header. Tokens never appear in URLs or logs.
+**Authentication** -- bcrypt password hashing; a 15-minute access JWT naming a
+server-side session, renewed through a rotating refresh token (see Sessions
+above), carried in the `Authorization` header. Per-address and per-account rate
+limits on the auth and registration routes. Tokens never appear in URLs or
+logs.
 
 **Authorization** -- network membership and admin rights are re-verified on the
 server for every alert. The client is never trusted to assert which network it
@@ -299,32 +345,22 @@ endpoint. Errors return generic messages; internal detail stays server-side.
 
 ### Threat notes
 
-**Open guest registration is a deliberate trade.** Anyone who can reach the API
-and supply a valid WiFi MAC can register a guest device on that network. The
-BSSID is not a secret -- it is visible to anyone in radio range -- so in practice
-this means anyone near the home, or anyone who has ever been near it, can add a
-device to the list.
+**Joining takes an invite (D1).** The BSSID is not a secret -- it is visible to
+anyone in radio range and published in wardriving databases -- so knowing it
+admits nobody. A guest, or a signed-in user joining a network they do not
+administer, needs a single-use invite code from its admin (10 of 30 symbols,
+HMAC-hashed, 30 minutes). Registering with a BSSID someone else administers
+without one is `INVITE_002`; claiming a BSSID first only creates the claimant's
+own empty group (SEC-001). Guest registration and invite redemption are rate
+limited (SEC-002), and the admin can remove any device or member at any time.
 
-What that gets them is bounded:
+What an admitted guest gets is bounded: it **receives** alerts and **appears in
+the admin's list**, and it **cannot** list devices, read any device's details or
+send alerts -- its device token authorises only its own heartbeat.
 
-- They can **receive** alerts on their own device. A stranger's phone beeping is
-  a nuisance to them, not a compromise of the household.
-- They **appear in the admin's list**, which is arguably the correct outcome:
-  the admin sees an unrecognised device and can remove it.
-- They **cannot** enumerate devices, read any device's details, send alerts, or
-  learn anything about the network beyond the MAC they already had.
-
-The residual risk is list pollution -- a script registering many guests to make
-the dashboard unusable. Rate limiting on guest registration and invite
-redemption (SEC-002) is the mitigation; admin removal is the manual one. This was accepted because
-requiring approval would defeat guest access: the guest's whole value is that a
-visitor's phone becomes findable without anyone setting anything up.
-
-**MAC spoofing.** A device reporting a MAC it cannot actually see joins an alert
-group it is not physically in. For guests this is the same exposure as above.
-For *owned* devices it is bounded by needing valid credentials for an account on
-that network. Binding a device to a network on first registration and requiring
-admin approval to re-bind is the Phase 2 hardening.
+**MAC spoofing.** A device reporting a MAC it cannot actually see stays in the
+network it was admitted to; a heartbeat from a BSSID outside that network sets
+it `UNKNOWN`, which makes it unalertable until it reports from home again.
 
 ---
 
@@ -351,14 +387,11 @@ when every registered device heartbeats every 30 seconds.
 The design leaves room for the planned phases without rework:
 
 - **Device groups (Phase 2)** -- a `device_groups` table and a group filter in
-  `AlertService.send_alert`; no change to the authorization checks.
+  `AlertService.resolve_targets`; no change to the authorization checks.
 - **Multi-admin (Phase 2)** -- an admin role on the user/network join; only
   `verify_admin` changes.
-- **Promoting a guest** -- a guest that later signs in becomes owned by setting
-  `user_id`; nothing else about the row changes, and `is_guest` follows.
-- **Guest approval (Phase 2)** -- if open registration proves too permissive, a
-  pending state ahead of the alert group is additive; the alert checks are
-  unaffected.
+- **Promoting a guest** -- a guest that later signs in keeps its one row per
+  install; `user_id` is set and `is_guest` follows (DB-002).
 - **Multiple networks** -- already supported by the schema; a user may own many
   `wifi_networks` rows.
 - **New platforms** -- add a `DeviceType` and a branch in `NotificationService`;

@@ -7,6 +7,7 @@ import {AUTH_STRINGS} from '@/constants/strings';
 import * as authService from '@/services/auth.service';
 import type {Session} from '@/types/models';
 import {setUnauthorizedHandler} from '@/utils/api-client';
+import {STORAGE_KEYS} from '@/utils/constants';
 
 interface AuthContextValue {
   session: Session | null;
@@ -25,6 +26,14 @@ interface AuthContextValue {
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
+
+/** Same signed-in account in the same Terms state; the expiry may differ. */
+function sameAccount(a: Session | null, b: Session | null): boolean {
+  if (a === null || b === null) {
+    return a === b;
+  }
+  return a.user_id === b.user_id && a.email === b.email && a.terms_version === b.terms_version;
+}
 
 export function AuthProvider({children}: {children: ReactNode}): ReactElement {
   const [session, setSession] = useState<Session | null>(null);
@@ -45,6 +54,21 @@ export function AuthProvider({children}: {children: ReactNode}): ReactElement {
     setUnauthorizedHandler(handleUnauthorized);
     return () => setUnauthorizedHandler(null);
   }, [handleUnauthorized]);
+
+  // Tabs share one stored session (R-007): follow another tab's sign-in,
+  // sign-out, Terms acceptance or refresh rather than acting on a stale copy.
+  useEffect(() => {
+    const onStorage = (event: StorageEvent): void => {
+      if (event.key === STORAGE_KEYS.SESSION || event.key === null) {
+        const stored = authService.restoreSession();
+        // A refresh elsewhere only moves the expiry; keeping the same object
+        // spares every consumer keyed on the session a refetch.
+        setSession(current => (sameAccount(current, stored) ? current : stored));
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
 
   const signIn = useCallback(async (email: string, password: string) => {
     setSession(await authService.login(email, password));

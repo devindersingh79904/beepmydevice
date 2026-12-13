@@ -326,6 +326,28 @@ describe('terms and account deletion', () => {
     });
   });
 
+  it('does not stamp an account that signed in while accepting', async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    apiClient.post.mockReturnValueOnce(
+      new Promise(resolve => {
+        answer = resolve;
+      }),
+    );
+    const accepting = authService.acceptTerms('2026-12-05');
+    // Let it read the stored user and send the request.
+    await new Promise(resolve => setImmediate(resolve));
+    const before = await authService.getStoredUser();
+    const other = {...before!, user_id: 'user-2', terms_version: null};
+    await setItem(STORAGE_KEYS.USER, other);
+
+    answer(unwrapped({terms_version: '2026-12-05', terms_accepted_at: 'now'}));
+    const user = await accepting;
+
+    expect(user?.user_id).toBe('user-1');
+    expect(user?.terms_version).toBe('2026-12-05');
+    await expect(authService.getStoredUser()).resolves.toEqual(other);
+  });
+
   it('deletes the account with the password and forgets the session', async () => {
     await AsyncStorage.setItem(
       STORAGE_KEYS.LOCATION_DISCLOSURE,

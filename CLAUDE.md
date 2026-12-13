@@ -9,19 +9,21 @@ it is signed in to. Apple Find My and Google Find My Device group devices by
 **account**; this groups them by **network**. That one substitution is both the
 product differentiator and the security model.
 
-**Phase 1 is all but complete.** The backend serves thirty-one HTTP endpoints
-(auth 12, devices 8, alerts 3, networks 8) plus `GET /health` and the status
-WebSocket; the frontend has every screen from the design canvas wired to real
-services, contexts and hooks, with both native projects generated and
-configured.
+**Phase 1 is all but complete.** The backend serves thirty-two HTTP endpoints
+(auth 12, devices 8, alerts 4, networks 8) plus `GET`/`HEAD /health` and the
+status WebSocket; the frontend has every screen from the design canvas wired to
+real services, contexts and hooks, with both native projects generated and
+configured. What remains is owner work (legal text, deploy, Play Console),
+checks on physical devices, design decisions, and smaller engineering items and
+refactors, all listed in `PENDING.md`.
 
 Last run on 2026-12-13 (Windows, Python 3.12, Node, PostgreSQL 17), all green:
 
 | Suite | Result |
 |---|---|
-| Backend | 451 passed · coverage 92.9% · `mypy` clean (52 files) · `pylint` 10.00 · `black --check` clean · `alembic upgrade head` / `check` / `downgrade base` / `upgrade head` clean |
-| Frontend | 347 passed (17 suites) · coverage 86.6% statements, thresholds met · `tsc` clean · `eslint` 0 errors, 20 `max-lines-per-function` warnings |
-| Web | 124 passed (16 files) · `tsc` clean · `eslint --max-warnings 0` clean · `npm run build` clean |
+| Backend | 530 passed · coverage 93.7% · `mypy` clean (53 files) · `pylint` 10.00 · `black --check` clean · `alembic upgrade head` / `check` / `downgrade base` / `upgrade head` clean |
+| Frontend | 485 passed (18 suites) · coverage 90.7% statements, thresholds met · `tsc` clean · `eslint` 0 errors, 17 `max-lines-per-function` warnings |
+| Web | 215 passed (26 files) · `tsc` clean · `eslint --max-warnings 0` clean · `npm run build` clean |
 
 [`docs/FEATURES.md`](docs/FEATURES.md) lists every feature as done / partial /
 missing with evidence; [`docs/AUDIT.md`](docs/AUDIT.md) is the single register
@@ -45,9 +47,9 @@ code is expected to match it, and a change to either should change both.
 
 | Deployable | Stack | Tests |
 |---|---|---|
-| `backend/` | Python 3.11/3.12, FastAPI, SQLAlchemy 2.0 (sync, behind `run_blocking`), Alembic, PostgreSQL 17, python-jose JWT, bcrypt, firebase-admin (FCM), httpx (APNs) | pytest against real PostgreSQL; `pyproject.toml` holds black/mypy/pylint/pytest/coverage config (`fail_under = 70`) |
-| `frontend/` | React Native 0.88.1 (New Architecture, Hermes), TypeScript strict, React Navigation 7, axios, `@react-native-firebase/messaging`, react-native-keychain (session in the Android Keystore), react-native-zeroconf; ringing is native (`AlertAlarm.kt`); react-native-web + Vite for the review-only browser build | Jest (`jest.setup.js`, tests in `frontend/__tests__/`) |
-| `web/` | React 18, Vite 5, react-router-dom 6, axios; nginx in its Docker image | Vitest + Testing Library (jsdom) |
+| `backend/` | Python 3.11/3.12, FastAPI, SQLAlchemy 2.0 (sync, behind `run_blocking`), Alembic, PostgreSQL 17, PyJWT, bcrypt, firebase-admin (FCM), httpx (APNs) | pytest against real PostgreSQL; `pyproject.toml` holds black/mypy/pylint/pytest/coverage config (`fail_under = 70`) |
+| `frontend/` | React Native 0.88.1 (New Architecture, Hermes), TypeScript strict, React Navigation 7, axios, `@react-native-firebase/messaging`, react-native-keychain (session in the Android Keystore), react-native-zeroconf, `@react-native-community/netinfo`; ringing is native (`AlertAlarm.kt`); react-native-web + Vite for the review-only browser build | Jest (`jest.setup.js`, tests in `frontend/__tests__/`) |
+| `web/` | React 18, Vite 5, react-router-dom 7, axios; nginx in its Docker image | Vitest + Testing Library (jsdom) |
 
 ## Folder map
 
@@ -59,12 +61,15 @@ backend/
   src/services/          auth, session, device, device_identity, network, invite, membership,
                          alert, discovery, notification (FCM/APNs), websocket_manager
   src/models/            user, auth_session, wifi_network, network_bssid, network_member,
-                         network_invite, device, discovered_device, alert_log
+                         network_invite, device, discovered_device, alert_log (+ AlertDelivery),
+                         checks (CHECK constraints from the enums)
   src/schemas/           pydantic request/response models
-  src/middleware/        auth_middleware.py (user/device/guest tokens), logging_middleware.py
-  src/utils/             constants (+ ErrorCode), responses, concurrency, validators, logger, email
-  migrations/versions/   twelve Alembic revisions, 0001–0012, head 0012
-  tests/                 conftest.py + 15 test_*.py files
+  src/middleware/        auth_middleware.py (user/device/guest tokens), logging_middleware.py,
+                         rate_limit.py
+  src/utils/             constants (+ ErrorCode), responses, concurrency, validators, logger, email,
+                         rate_limit
+  migrations/versions/   thirteen Alembic revisions, 0001–0013, head 0013
+  tests/                 conftest.py + 21 test_*.py files
   docker/                docker-compose.yml (db + api + web), entrypoint.sh
   Dockerfile, scripts/   image; init_db.py (create_all), seed_data.py (one admin + network + devices, random password); dev/test only
 frontend/
@@ -109,21 +114,25 @@ cd docker && docker compose up --build  # API + PostgreSQL together
 
 # Frontend (from frontend/)
 npm start                               # Metro bundler
-npm run ios | npm run android          # android needs JDK 17 (see PENDING.md); ios needs a Mac
-npm run build:android                   # gradlew assembleRelease
+npm run ios | npm run android          # android builds with JDK 17+ (Gradle 9.4.1); ios needs a Mac
+npm run build:android                   # gradlew assembleRelease (APK)
+npm run bundle:android                  # gradlew bundleRelease (the AAB Play takes)
+npm run legal:sync                      # copy web/legal/documents.json into the app
 npm run web                             # the app itself on web via Vite, port 19006
 npm test                                # jest
 npm run test:coverage                   # jest --coverage, enforces thresholds
 npm test -- hooks.test.ts               # one file
 npm test -- -t "auto-clears errors"     # one test
-npm run typecheck && npm run lint       # lint is eslint src/; warnings do not fail it
+npm run typecheck && npm run lint       # type-aware eslint src/; errors fail it, the 17
+                                        # max-lines-per-function warnings do not
 # npm run windows / npm run macos exist but cannot succeed: there is no native project.
 
 # Web dashboard (from web/)
 npm run dev                             # port 3000, proxies /api/v1 and /ws to :8000
 npm test && npm run typecheck && npm run lint
 npm run build                           # typechecks, then bundles
-docker build -t beepmydevice-web .      # its own Dockerfile; nginx serves dist/
+npm run build:release                   # legal:check first: fails while legal placeholders remain
+docker build -t beepmydevice-web .      # its own Dockerfile (runs build:release); nginx serves dist/
 ```
 
 The backend refuses to start while `SECRET_KEY` is still the `.env.example`
@@ -140,7 +149,7 @@ Things about the test setup that are easy to miss:
   it creates itself. Migrations are only exercised by running `alembic`.
 - **If PostgreSQL is unreachable the whole suite is skipped, not failed**
   (`conftest.py`, `pytest.skip(..., allow_module_level=True)`). "No failures"
-  is not "passed" — check the count says 451 passed.
+  is not "passed" — check the count says 530 passed.
 - `TEST_DATABASE_URL` overrides the derived test URL. Use it when port 5432 is
   taken by another project's PostgreSQL, e.g. run a throwaway
   `postgres:17-alpine` on 5433 and point `TEST_DATABASE_URL` (and
@@ -181,13 +190,14 @@ register a device or receive an alert** — no browser exposes a WiFi BSSID, and
 the BSSID is the alert group's identity. It is for reviewing the mobile screens
 on a desktop, not for use. The dashboard is the supported browser experience.
 
-Nothing calls upward. Backend services import no FastAPI symbols and raise
-domain exceptions (`LookupError`, `PermissionError`, `ValueError`) that routes
+Nothing calls upward. Backend services import no FastAPI symbols (one known
+exception: `websocket_manager` types its sockets with FastAPI's `WebSocket`,
+AUDIT QUAL-008) and raise domain exceptions (`LookupError`, `PermissionError`, `ValueError`) that routes
 translate into error codes — that is what keeps the domain reusable and
 testable without an HTTP client. On the frontend, a screen never imports axios.
 
-Tables: `users` → `wifi_networks` → `devices`, plus `alert_logs`,
-`auth_sessions`, `discovered_devices`, `network_bssids`, `network_members` and
+Tables: `users` → `wifi_networks` → `devices`, plus `alert_logs` (with one
+`alert_deliveries` row per target), `auth_sessions`, `discovered_devices`, `network_bssids`, `network_members` and
 `network_invites`. A network is identified by its **admin plus its BSSID**
 (`UNIQUE (user_id, mac_address)`), never by the BSSID alone: two accounts on
 one router get two separate groups. Every BSSID of a network (second band, mesh
@@ -222,11 +232,21 @@ sweep finds only what answers on a port. Neither sees a phone or a laptop.
 
 ## The rules that are easy to break
 
-**The WiFi MAC is the trust boundary.** `AlertService.send_alert` runs three
-checks in order — all targets share one `wifi_id`, the sender is that network's
-admin or a member of it (decision D12), no target has left the network. Any
-failure aborts the whole request;
-there is no partial delivery. A heartbeat reporting a MAC outside the device's
+**The WiFi MAC is the trust boundary.** `POST /alerts/send` first runs
+`AlertService.resolve_targets`, three checks in order — all targets share one
+`wifi_id`, the sender is that network's admin or a member of it (decision D12),
+no target has left the network. Any failure aborts the whole request before
+anything is written or pushed; authorization is all-or-nothing. Only then does
+`open_alert` write the `alert_logs` row and one PENDING `alert_deliveries` row
+per target and commit, so the push can carry `alert_id`. The fan-out gets plain
+`PushTarget` snapshots and a session-less notifier (a Session is not
+thread-safe), and `record_outcomes` stores each target's result: SENT, FAILED,
+or SUPPRESSED when its owner turned notifications off (`ALERT_006`). Delivery is
+therefore per device: the alert is RECEIVED once any target acknowledged, SENT
+if any push was accepted, otherwise FAILED. A phone
+that receives the push acknowledges it with `POST /alerts/{alert_id}/received`
+(PENDING/SENT → RECEIVED), and a periodic sweep fails deliveries left PENDING by
+a lost send. A heartbeat reporting a MAC outside the device's
 network (neither its MAC nor an alias) sets status `UNKNOWN`, not `ONLINE`, and
 `UNKNOWN` devices must not be alertable. Placeholder BSSIDs such as
 `02:00:00:00:00:00` are rejected on both sides, on register, heartbeat and
@@ -268,8 +288,18 @@ not hypothetical. Wrap them in `src.utils.concurrency.run_blocking`; use
 array. Pagination goes under `data.pagination`.
 
 **One axios instance per app.** `frontend/src/utils/api-client.ts` and
-`web/src/utils/api-client.ts` are deliberate mirrors, differing only in where
-the token is stored and where configuration comes from.
+`web/src/utils/api-client.ts` are deliberate mirrors: the same envelope
+handling, proactive refresh, single-flight refresh and one replay after
+`AUTH_002`. They differ in where the tokens are stored (Keystore/Keychain via
+`utils/credentials.ts` on the phone, localStorage on the web), where
+configuration comes from, and in what only the web needs: dashboard tabs share
+one session through localStorage and a refresh token is single-use, so the web
+client refreshes under a lock every tab shares (`web/src/utils/refresh-lock.ts`,
+Web Locks with a localStorage-lease fallback), re-reads a token another tab
+already rotated, and records on each request whose session it was made under
+(`sessionUserId`), so a request outlived by another tab signing in as someone
+else is never sent or replayed, and its refresh never writes tokens over the
+new session.
 
 Within either app there is exactly one. A second instance or a bare `fetch`
 bypasses the interceptors and sends requests with no auth token and no
@@ -288,10 +318,15 @@ is part of that contract, not a preference.
 both sides and are marked as such.
 
 **Error codes are a public contract.** `AUTH_*`, `DEVICE_*`, `ALERT_*`, `VAL_*`,
-plus `DB_001` / `PUSH_001` / `SYS_001`. Never renumber; append. The frontend
-branches on the prefix: `AUTH_*` logs out, `VAL_*` highlights the field,
-everything else is a banner that auto-closes after 5 seconds. Render every entry
-in the array, not just the first.
+`INVITE_*`, `NETWORK_*`, `RATE_001`, plus `DB_001` / `PUSH_001` / `SYS_001`.
+Never renumber; append. Both clients branch the same way (decision D4,
+`isAuthError` in each `types/api.ts`): only `AUTH_002` after a refused refresh
+and `AUTH_003` without a `field` end the session, and those are not shown, since
+the user is already on the way to sign-in. Every other `AUTH_*` (a wrong
+password `AUTH_001`, a refused `AUTH_004`) is an ordinary banner. `VAL_*` on a
+field the screen draws highlights that field; everything else is a banner that
+auto-closes after 5 seconds. Render every entry in the array, not just the
+first.
 
 **Correlation IDs.** One UUID per client session in `X-Correlation-ID`; the
 backend binds it to a `ContextVar` so every log line carries it. Never pass one
@@ -299,9 +334,11 @@ as an argument just to log it.
 
 ## Known limits, already decided
 
-`WebSocketManager` holds connections in process memory, so the API must run a
-**single Uvicorn worker** until Redis pub/sub lands in Phase 2 — with multiple
-workers, status silently stops updating for some users. Sync SQLAlchemy stays
+`WebSocketManager` holds connections, and the rate limiter its counters, in
+process memory, so the API must run a **single Uvicorn worker** until Redis
+pub/sub lands in Phase 2 — with multiple workers, status silently stops
+updating for some users and every limit is multiplied by the worker count.
+Sessions are already in the database. Sync SQLAlchemy stays
 until an end-to-end async migration; a file-by-file mix would be worse than
 either alone.
 
@@ -309,7 +346,7 @@ either alone.
 
 `docs/README.md` is the index. `docs/FEATURES.md` is the feature inventory with
 status and evidence; `docs/AUDIT.md` is the single register of findings (IDs
-`BE-`/`FE-`/`DB-`/`SEC-`/`TEST-`/`EMU-`/`DOC-`), updated in place rather than
+`BE-`/`FE-`/`DB-`/`SEC-`/`TEST-`/`DOC-`/`MIG-`/`REL-`/`FEAT-`/`DEP-`/`PLAY-`/`QUAL-`/`R-`), updated in place rather than
 restated elsewhere. `docs/ARCHITECTURE.md` covers design,
 `docs/API.md` the endpoints and error table, `docs/CODING_STANDARDS.md` the
 cross-cutting contract. Per-side rules live in `backend/docs/CODING_STYLE.md`

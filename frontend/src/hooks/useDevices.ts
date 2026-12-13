@@ -12,7 +12,8 @@ export interface UseDevicesResult {
   isLoading: boolean;
   isRefreshing: boolean;
   refresh: () => Promise<void>;
-  removeDevice: (deviceId: string) => Promise<void>;
+  /** True once the server removed it; a refusal goes to the banner. */
+  removeDevice: (deviceId: string) => Promise<boolean>;
 }
 
 export function useDevices(): UseDevicesResult {

@@ -16,16 +16,18 @@ import React, {
 
 import type {
   AlertDeliveryStatus,
+  AlertOutcome,
   Device,
   DeviceStatusUpdate,
 } from '@/types/device';
 import {useAppActive} from '@hooks/useAppActive';
+import {useOnReconnect} from '@hooks/useOnReconnect';
 import {isApiErrorArray} from '@services/api';
 import * as alertService from '@services/alert';
 import * as deviceService from '@services/device';
 import * as websocketService from '@services/websocket';
 import {FIRST_PAGE, MAX_PAGE_SIZE} from '@utils/constants';
-import {applyStatusUpdate, uniqueDevices} from '@utils/helpers';
+import {alertOutcome, applyStatusUpdate, uniqueDevices} from '@utils/helpers';
 import {getLogger} from '@utils/logger';
 import {coalesce} from '@utils/serial';
 
@@ -40,10 +42,11 @@ export interface DeviceContextValue {
   isLoading: boolean;
   isRefreshing: boolean;
   refresh: () => Promise<void>;
-  removeDevice: (deviceId: string) => Promise<void>;
+  /** True once the server removed it; a refusal goes to the banner. */
+  removeDevice: (deviceId: string) => Promise<boolean>;
   isSending: boolean;
   lastDelivery: AlertDeliveryStatus[];
-  sendAlert: (deviceIds: string[]) => Promise<boolean>;
+  sendAlert: (deviceIds: string[]) => Promise<AlertOutcome>;
 }
 
 export const DeviceContext = createContext<DeviceContextValue | undefined>(
@@ -133,10 +136,18 @@ export function DeviceProvider({
   // Overlapping requests (a frame, a pull, a return to the app) share one rerun.
   const reload = useMemo(() => coalesce(fetchDevices), [fetchDevices]);
 
+  /**
+   * A pull also reopens a status socket that gave up (PLAY-038). The spinner
+   * stops however the reload ends, or a throw would leave it on (PLAY-023).
+   */
   const refresh = useCallback(async (): Promise<void> => {
     setRefreshing(true);
-    await reload();
-    setRefreshing(false);
+    websocketService.reconnectNow();
+    try {
+      await reload();
+    } finally {
+      setRefreshing(false);
+    }
   }, [reload]);
 
   useEffect(() => {
@@ -147,13 +158,13 @@ export function DeviceProvider({
     }
     const loadFirst = async (): Promise<void> => {
       setLoading(true);
-      await reload();
-      setLoading(false);
+      try {
+        await reload();
+      } finally {
+        setLoading(false);
+      }
     };
-    loadFirst().catch(error => {
-      logger.error('Could not load devices', error);
-      setLoading(false);
-    });
+    loadFirst().catch(error => logger.error('Could not load devices', error));
   }, [isAuthenticated, reload, show]);
 
   // The list went stale while the app was in the background (FE-005).
@@ -162,7 +173,16 @@ export function DeviceProvider({
       reload().catch(error => logger.error('Could not refresh devices', error));
     }
   }, [isAuthenticated, reload]);
-  useAppActive(reloadIfSignedIn);
+  // And the socket may have given up while it was there (PLAY-038).
+  const resumeIfSignedIn = useCallback((): void => {
+    if (isAuthenticated) {
+      websocketService.reconnectNow();
+    }
+    reloadIfSignedIn();
+  }, [isAuthenticated, reloadIfSignedIn]);
+  useAppActive(resumeIfSignedIn);
+  // Back online: the same catch-up, since nothing arrived meanwhile (FEAT-016).
+  useOnReconnect(resumeIfSignedIn);
   // A ref, so a new error context does not reopen the socket.
   const reloadRef = useRef(reloadIfSignedIn);
   useEffect(() => {
@@ -194,38 +214,38 @@ export function DeviceProvider({
   }, [auth?.token, isAuthenticated, show]);
 
   const removeDevice = useCallback(
-    async (deviceId: string): Promise<void> => {
+    async (deviceId: string): Promise<boolean> => {
       try {
         await deviceService.removeDevice(deviceId);
         show(
           devicesRef.current.filter(device => device.device_id !== deviceId),
         );
+        return true;
       } catch (error) {
         report(error);
+        return false;
       }
     },
     [report, show],
   );
 
   const sendAlert = useCallback(
-    async (deviceIds: string[]): Promise<boolean> => {
+    async (deviceIds: string[]): Promise<AlertOutcome> => {
       setSending(true);
       try {
         const result = await alertService.sendAlert({device_ids: deviceIds});
         setLastDelivery(result.delivery_status);
 
-        // A 200 can still mean every push failed; success is any device reached.
-        const delivered = result.delivery_status.some(
-          item => item.status !== 'FAILED',
-        );
+        // A 200 can still mean every push failed, or that notifications are
+        // off on the target (SUPPRESSED, ALERT_006): judged per device.
+        const outcome = alertOutcome(result.delivery_status);
         logger.info(
-          `Alert ${result.alert_id} to ${deviceIds.length} device(s): ` +
-            `${delivered ? 'delivered' : 'no device reached'}`,
+          `Alert ${result.alert_id} to ${deviceIds.length} device(s): ${outcome}`,
         );
-        return delivered;
+        return outcome;
       } catch (error) {
         report(error);
-        return false;
+        return 'failed';
       } finally {
         setSending(false);
       }

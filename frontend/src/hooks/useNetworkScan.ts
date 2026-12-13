@@ -5,6 +5,7 @@
 
 import {useCallback, useRef, useState} from 'react';
 
+import {isApiErrorArray} from '@services/api';
 import * as deviceService from '@services/device';
 import {scanNetwork} from '@services/discovery';
 import {getLogger} from '@utils/logger';
@@ -13,7 +14,11 @@ const logger = getLogger('use-network-scan');
 
 export interface UseNetworkScanResult {
   isScanning: boolean;
-  /** Devices recorded, or null if the scan could not run (not the same as 0). */
+  /**
+   * Devices recorded, or null if the scan could not run (not the same as 0).
+   * A refusal from the server is thrown as its ApiError[], so the banner can
+   * say why (FE-014), rather than a generic "could not scan".
+   */
   scan: () => Promise<number | null>;
 }
 
@@ -39,6 +44,9 @@ export function useNetworkScan(): UseNetworkScanResult {
       const found = await scanNetwork();
       return await deviceService.submitScan(wifiMac, found);
     } catch (error) {
+      if (isApiErrorArray(error)) {
+        throw error;
+      }
       logger.error('Network scan failed', error);
       return null;
     } finally {

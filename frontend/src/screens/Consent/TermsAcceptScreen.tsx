@@ -30,6 +30,7 @@ import {LEGAL_STRINGS as T} from '@/constants/strings';
 import {useAuth} from '@hooks/useAuth';
 import {useConsent} from '@hooks/useConsent';
 import {useErrors} from '@hooks/useErrors';
+import {useRunSafely} from '@hooks/useRunSafely';
 import type {ConsentStackParamList} from '@/navigation/ConsentNavigator';
 import {colors, spacing, typography} from '@styles/theme';
 
@@ -52,22 +53,19 @@ function Actions({
   onAccept,
   exit,
 }: ActionsProps): React.JSX.Element {
+  const runSafely = useRunSafely();
   return (
     <View style={styles.actions}>
       <Button
         label={T.ACCEPT_BUTTON}
-        onPress={() => {
-          onAccept().catch(() => undefined);
-        }}
+        onPress={() => runSafely(onAccept)}
         disabled={!canAccept}
         isLoading={isSubmitting}
       />
       <Button
         label={exit.label}
         variant="ghost"
-        onPress={() => {
-          Promise.resolve(exit.onPress()).catch(() => undefined);
-        }}
+        onPress={() => runSafely(async () => exit.onPress())}
       />
     </View>
   );

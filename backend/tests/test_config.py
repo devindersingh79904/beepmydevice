@@ -10,7 +10,7 @@ import pytest
 from pydantic import ValidationError
 
 from src.config import Settings
-from src.utils.constants import MIN_SECRET_KEY_BYTES, Environment
+from src.utils.constants import DEFAULT_MIN_APP_VERSION, MIN_SECRET_KEY_BYTES, Environment
 
 STRONG_KEY = "k" * MIN_SECRET_KEY_BYTES
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -215,3 +215,38 @@ def _valid_env() -> dict[str, str]:
         "LOG_LEVEL": "INFO",
         "APPLE_TEAM_ID": "",
     }
+
+
+class TestMinAppVersion:
+    """PLAY-045: the oldest app version served is a MAJOR.MINOR.PATCH string."""
+
+    def test_defaults_to_the_first_release(self) -> None:
+        assert _settings().MIN_APP_VERSION == DEFAULT_MIN_APP_VERSION
+
+    @pytest.mark.parametrize("version", ["1.0.0", "2.13.0", "10.0.1"])
+    def test_accepts_semver(self, version: str) -> None:
+        assert _settings(MIN_APP_VERSION=version).MIN_APP_VERSION == version
+
+    @pytest.mark.parametrize("version", ["1.0", "v1.0.0", "1.0.0-beta", "01.0.0", "", "1.0.0\n"])
+    def test_refuses_anything_else(self, version: str) -> None:
+        assert "MIN_APP_VERSION" in _refusal(MIN_APP_VERSION=version)
+
+
+class TestForwardedAllowIps:
+    """R-012: whose X-Forwarded-For uvicorn believes; a typo or '*' must not boot production."""
+
+    @pytest.mark.parametrize(
+        "value", ["127.0.0.1", "172.28.0.0/24, 10.10.0.0/16", "fd00::/8", "unix:/tmp/a.sock"]
+    )
+    def test_accepts_addresses_and_networks(self, value: str) -> None:
+        assert _settings(FORWARDED_ALLOW_IPS=value).FORWARDED_ALLOW_IPS == value
+
+    @pytest.mark.parametrize("value", ["172.28.0.0/33", "proxy.internal", "10.0.0.1,*"])
+    def test_refuses_what_is_not_an_address(self, value: str) -> None:
+        assert "FORWARDED_ALLOW_IPS" in _refusal(FORWARDED_ALLOW_IPS=value)
+
+    def test_production_refuses_the_wildcard(self) -> None:
+        assert "FORWARDED_ALLOW_IPS is '*'" in _refusal(FORWARDED_ALLOW_IPS="*")
+
+    def test_development_allows_the_wildcard(self) -> None:
+        assert _settings(ENVIRONMENT="development", FORWARDED_ALLOW_IPS="*")

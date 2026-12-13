@@ -1,6 +1,8 @@
 /**
  * Catches a render error so it shows a way back instead of closing the app
- * (in a release build a fatal JS error kills it). PLAY-013.
+ * (in a release build a fatal JS error kills it). PLAY-013. A fatal error
+ * outside rendering -- a timer, an event handler -- reaches the same fallback
+ * through the global handler (`utils/globalErrors.ts`, PLAY-022).
  */
 
 import React, {Component, type ErrorInfo, type ReactNode} from 'react';
@@ -8,6 +10,7 @@ import {StyleSheet, Text, View} from 'react-native';
 
 import {ERROR_BOUNDARY_STRINGS as T} from '@/constants/strings';
 import {colors, spacing, typography} from '@styles/theme';
+import {onUnexpectedError} from '@utils/globalErrors';
 import {getLogger} from '@utils/logger';
 
 import {Button} from './Button';
@@ -27,6 +30,23 @@ export class ErrorBoundary extends Component<
   ErrorBoundaryState
 > {
   state: ErrorBoundaryState = {hasError: false};
+
+  private unsubscribe: (() => void) | null = null;
+
+  componentDidMount(): void {
+    this.unsubscribe = onUnexpectedError(isFatal => {
+      if (!isFatal) {
+        return false;
+      }
+      this.setState({hasError: true});
+      return true;
+    });
+  }
+
+  componentWillUnmount(): void {
+    this.unsubscribe?.();
+    this.unsubscribe = null;
+  }
 
   static getDerivedStateFromError(): ErrorBoundaryState {
     return {hasError: true};

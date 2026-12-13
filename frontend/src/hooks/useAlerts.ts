@@ -3,7 +3,7 @@
 import {useContext} from 'react';
 
 import {DeviceContext} from '@context/DeviceContext';
-import type {AlertDeliveryStatus} from '@/types/device';
+import type {AlertDeliveryStatus, AlertOutcome} from '@/types/device';
 
 export interface UseAlertsResult {
   isSending: boolean;
@@ -13,7 +13,7 @@ export interface UseAlertsResult {
    * An empty array targets every device on the network. Errors go to the
    * error context, not a rejected promise.
    */
-  sendAlert: (deviceIds: string[]) => Promise<boolean>;
+  sendAlert: (deviceIds: string[]) => Promise<AlertOutcome>;
 }
 
 export function useAlerts(): UseAlertsResult {

@@ -1,5 +1,7 @@
 """Environment-driven configuration; nothing else should read ``os.environ``."""
 
+import ipaddress
+import re
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlparse
@@ -12,12 +14,17 @@ from src.utils.constants import (
     CORS_WILDCARD,
     ACCESS_TOKEN_EXPIRE_MINUTES as DEFAULT_ACCESS_MINUTES,
     DEBUG_LOG_LEVEL,
+    DEFAULT_MIN_APP_VERSION,
     MIN_SECRET_KEY_BYTES,
     REFRESH_TOKEN_EXPIRE_DAYS as DEFAULT_REFRESH_DAYS,
+    SEMVER_CORE_PATTERN,
     Environment,
 )
 
 BASE_DIR: Path = Path(__file__).resolve().parent.parent
+
+# uvicorn also accepts a unix socket literal in FORWARDED_ALLOW_IPS.
+UNIX_SOCKET_PREFIX = "unix:"
 
 
 class Settings(BaseSettings):
@@ -94,6 +101,44 @@ class Settings(BaseSettings):
     # --- CORS --------------------------------------------------------------
     CORS_ORIGINS: list[str] = Field(default_factory=list)
 
+    # --- Clients -----------------------------------------------------------
+    # The oldest app version this API still serves (PLAY-045), MAJOR.MINOR.PATCH.
+    # Returned by POST /devices/register as min_app_version; an older app asks
+    # its user to update. Raise it with a breaking API change.
+    MIN_APP_VERSION: str = DEFAULT_MIN_APP_VERSION
+
+    # --- Proxies (R-012, SEC-019) ------------------------------------------
+    # Read by uvicorn itself (--proxy-headers): the peers whose X-Forwarded-For
+    # it believes, as addresses or CIDRs, comma separated. Declared here only
+    # so a value uvicorn would misread, or "*" in production, refuses to boot.
+    FORWARDED_ALLOW_IPS: str = "127.0.0.1"
+
+    @field_validator("MIN_APP_VERSION")
+    @classmethod
+    def min_app_version_must_be_semver(cls, value: str) -> str:
+        """Refuse anything but MAJOR.MINOR.PATCH, which the apps compare part by part."""
+        if not re.fullmatch(SEMVER_CORE_PATTERN, value):
+            raise ValueError("MIN_APP_VERSION must be MAJOR.MINOR.PATCH, e.g. 1.2.0")
+        return value
+
+    @field_validator("FORWARDED_ALLOW_IPS")
+    @classmethod
+    def forwarded_allow_ips_must_parse(cls, value: str) -> str:
+        """Every entry an address, a network or a unix socket; or the wildcard on its own."""
+        entries = [entry.strip() for entry in value.split(",") if entry.strip()]
+        if entries == [CORS_WILDCARD]:
+            return value
+        for entry in entries:
+            if entry.startswith(UNIX_SOCKET_PREFIX):
+                continue
+            try:
+                ipaddress.ip_network(entry, strict=False)
+            except ValueError as exc:
+                raise ValueError(
+                    f"FORWARDED_ALLOW_IPS entry {entry!r} is not an address or CIDR"
+                ) from exc
+        return value
+
     @field_validator("SECRET_KEY")
     @classmethod
     def secret_key_must_be_changed(cls, value: str) -> str:
@@ -145,6 +190,9 @@ class Settings(BaseSettings):
             ),
         )
         problems = [message for failed, message in checks if failed]
+        if CORS_WILDCARD in self.FORWARDED_ALLOW_IPS:
+            # Anyone could then name their own address and dodge every per-IP limit.
+            problems.append("FORWARDED_ALLOW_IPS is '*'; name the proxy's address or network")
         rejected = list(filter(self._is_dev_origin, self.CORS_ORIGINS))
         if rejected:
             problems.append(f"CORS_ORIGINS has origins not allowed in production: {rejected}")

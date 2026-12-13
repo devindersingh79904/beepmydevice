@@ -6,6 +6,27 @@ import {v4 as uuidv4} from 'uuid';
 
 export type LogLevel = 'DEBUG' | 'INFO' | 'WARNING' | 'ERROR' | 'CRITICAL';
 
+const LEVEL_RANK: Record<LogLevel, number> = {
+  DEBUG: 0,
+  INFO: 1,
+  WARNING: 2,
+  ERROR: 3,
+  CRITICAL: 4,
+};
+
+/**
+ * A release build writes warnings and errors only (PLAY-025): debug and info
+ * lines, with their correlation IDs, have no business in a user's logcat.
+ * Mirrors the web logger.
+ */
+export function minimumLogLevel(isDev: boolean = __DEV__): LogLevel {
+  return isDev ? 'DEBUG' : 'WARNING';
+}
+
+function isEnabled(level: LogLevel): boolean {
+  return LEVEL_RANK[level] >= LEVEL_RANK[minimumLogLevel()];
+}
+
 /** One correlation ID per app session, not per request. */
 let correlationId: string | null = null;
 
@@ -47,14 +68,20 @@ export interface Logger {
 
 export function getLogger(serviceName: string): Logger {
   return {
-    debug: (message, context) =>
-      console.log(
-        formatLine('DEBUG', serviceName, message) + formatContext(context),
-      ),
-    info: (message, context) =>
-      console.log(
-        formatLine('INFO', serviceName, message) + formatContext(context),
-      ),
+    debug: (message, context): void => {
+      if (isEnabled('DEBUG')) {
+        console.log(
+          formatLine('DEBUG', serviceName, message) + formatContext(context),
+        );
+      }
+    },
+    info: (message, context): void => {
+      if (isEnabled('INFO')) {
+        console.log(
+          formatLine('INFO', serviceName, message) + formatContext(context),
+        );
+      }
+    },
     warn: (message, context) =>
       console.warn(
         formatLine('WARNING', serviceName, message) + formatContext(context),

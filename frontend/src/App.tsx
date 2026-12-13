@@ -10,8 +10,13 @@ import {SafeAreaProvider} from 'react-native-safe-area-context';
 import {ConfirmDialog} from '@components/ConfirmDialog';
 import {ErrorBoundary} from '@components/ErrorBoundary';
 import {TERMS_VERSION} from '@/constants/legal';
-import {DISCLOSURE_STRINGS, SETUP_STRINGS} from '@/constants/strings';
+import {
+  DISCLOSURE_STRINGS,
+  SETUP_STRINGS,
+  UPDATE_STRINGS,
+} from '@/constants/strings';
 import {AuthProvider} from '@context/AuthContext';
+import {ConnectivityProvider} from '@context/ConnectivityContext';
 import {ConsentProvider} from '@context/ConsentContext';
 import {DeviceProvider} from '@context/DeviceContext';
 import {ErrorProvider} from '@context/ErrorContext';
@@ -29,6 +34,8 @@ import {
   usePushNotifications,
   type UsePushNotificationsResult,
 } from '@hooks/usePushNotifications';
+import {useRunSafely} from '@hooks/useRunSafely';
+import {useUpdatePrompt} from '@hooks/useUpdatePrompt';
 import {RootNavigator} from '@/navigation/RootNavigator';
 
 /**
@@ -59,6 +66,7 @@ function useRegistrationValue(
       joinWithCode: device.joinWithCode,
       claimThisWifi: device.claimThisWifi,
       reregister: device.reregister,
+      isNetworkAdmin: device.isNetworkAdmin,
       notificationStatus: push.status,
       fixNotifications: push.fixNotifications,
       deliveryChecks: push.deliveryChecks,
@@ -73,12 +81,29 @@ function useRegistrationValue(
       device.joinWithCode,
       device.claimThisWifi,
       device.reregister,
+      device.isNetworkAdmin,
       push.status,
       push.fixNotifications,
       push.deliveryChecks,
       push.fixPausing,
       push.allowDnd,
     ],
+  );
+}
+
+/** Shown when the API needs a newer app than this one (PLAY-045). */
+function UpdatePrompt(): React.JSX.Element {
+  const {isVisible, openStore, dismiss} = useUpdatePrompt();
+  return (
+    <ConfirmDialog
+      visible={isVisible}
+      title={UPDATE_STRINGS.TITLE}
+      message={UPDATE_STRINGS.MESSAGE}
+      confirmLabel={UPDATE_STRINGS.UPDATE}
+      cancelLabel={UPDATE_STRINGS.LATER}
+      onConfirm={openStore}
+      onCancel={dismiss}
+    />
   );
 }
 
@@ -96,6 +121,7 @@ function DeviceSession(): React.JSX.Element {
     hasConsented,
   );
   const registration = useRegistrationValue(device, push);
+  const runSafely = useRunSafely();
   return (
     <RegistrationContext.Provider value={registration}>
       <RootNavigator />
@@ -106,13 +132,10 @@ function DeviceSession(): React.JSX.Element {
         message={SETUP_STRINGS.NOTIFICATIONS_PREPROMPT_MESSAGE}
         confirmLabel={DISCLOSURE_STRINGS.CONTINUE}
         cancelLabel={DISCLOSURE_STRINGS.NOT_NOW}
-        onConfirm={() => {
-          push.answerPrePrompt(true).catch(() => undefined);
-        }}
-        onCancel={() => {
-          push.answerPrePrompt(false).catch(() => undefined);
-        }}
+        onConfirm={() => runSafely(() => push.answerPrePrompt(true))}
+        onCancel={() => runSafely(() => push.answerPrePrompt(false))}
       />
+      <UpdatePrompt />
     </RegistrationContext.Provider>
   );
 }
@@ -122,13 +145,15 @@ export default function App(): React.JSX.Element {
     <SafeAreaProvider>
       <ErrorBoundary>
         <ErrorProvider>
-          <ConsentProvider>
-            <AuthProvider>
-              <DeviceProvider>
-                <DeviceSession />
-              </DeviceProvider>
-            </AuthProvider>
-          </ConsentProvider>
+          <ConnectivityProvider>
+            <ConsentProvider>
+              <AuthProvider>
+                <DeviceProvider>
+                  <DeviceSession />
+                </DeviceProvider>
+              </AuthProvider>
+            </ConsentProvider>
+          </ConnectivityProvider>
         </ErrorProvider>
       </ErrorBoundary>
     </SafeAreaProvider>

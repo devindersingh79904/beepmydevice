@@ -72,6 +72,19 @@ export function DevicesPage(): ReactElement {
 
   const filtersApplied = status !== 'all' || query.trim() !== '';
 
+  /**
+   * Closes the confirmation, and its errors with it: they must not greet the
+   * next one. A no-op while a removal is in flight, as Cancel is disabled then:
+   * Escape or the backdrop must not close it before its outcome can be shown.
+   */
+  const closeConfirm = (): void => {
+    if (removing) {
+      return;
+    }
+    removeErrors.clear();
+    setConfirming(null);
+  };
+
   const confirmRemove = async (): Promise<void> => {
     if (confirming === null) {
       return;
@@ -91,7 +104,6 @@ export function DevicesPage(): ReactElement {
   return (
     <>
       <ErrorBanner errors={errors} />
-      <ErrorBanner errors={removeErrors.banner} onDismiss={removeErrors.clear} />
 
       <div className="toolbar">
         <label className="sr-only" htmlFor="device-search">
@@ -242,10 +254,10 @@ export function DevicesPage(): ReactElement {
       {confirming !== null && (
         <Dialog
           title="Remove device"
-          onClose={() => setConfirming(null)}
+          onClose={closeConfirm}
           actions={
             <>
-              <Button onClick={() => setConfirming(null)} disabled={removing}>
+              <Button onClick={closeConfirm} disabled={removing}>
                 Cancel
               </Button>
               <Button variant="danger" onClick={() => void confirmRemove()} disabled={removing}>
@@ -254,7 +266,8 @@ export function DevicesPage(): ReactElement {
             </>
           }
         >
-          <ErrorBanner errors={removeErrors.banner} />
+          {/* A removal's errors are drawn here only, beside the action that failed. */}
+          <ErrorBanner errors={removeErrors.banner} onDismiss={removeErrors.dismissBanner} />
           <p>
             <strong>{deviceLabel(confirming)}</strong> will stop appearing here and can no longer
             be alerted.

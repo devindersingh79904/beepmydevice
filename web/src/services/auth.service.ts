@@ -1,7 +1,12 @@
 /** Authentication: owns the API shape and the token's lifetime. */
 
 import {TERMS_VERSION} from '@/legal/documents';
-import type {AuthToken, NotificationPreferences, TermsAcceptance} from '@/types/models';
+import type {
+  AuthToken,
+  NotificationPreferences,
+  NotificationPreferencesUpdate,
+  TermsAcceptance,
+} from '@/types/models';
 import type {Session} from '@/types/models';
 import {API_ROUTES, STORAGE_KEYS} from '@/utils/constants';
 import {del, get, post, put} from '@/utils/api-client';
@@ -111,7 +116,7 @@ export async function getPreferences(): Promise<NotificationPreferences> {
 
 /** Partial: send only what changed. Enforced server-side. */
 export async function updatePreferences(
-  patch: Partial<NotificationPreferences>,
+  patch: NotificationPreferencesUpdate,
 ): Promise<NotificationPreferences> {
   return put<NotificationPreferences>(API_ROUTES.PREFERENCES, patch);
 }

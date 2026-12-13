@@ -29,6 +29,7 @@ import {
   RegistrationContext,
   type RegistrationContextValue,
 } from '../src/context/RegistrationContext';
+import {useAuth} from '../src/hooks/useAuth';
 import {useConsent} from '../src/hooks/useConsent';
 import {useSetupNotices} from '../src/hooks/useSetupNotices';
 import {DeleteAccountScreen} from '../src/screens/AppStack/DeleteAccountScreen';
@@ -212,6 +213,61 @@ describe('TermsAcceptScreen', () => {
 
     expect(authService.acceptTerms).toHaveBeenCalledWith(TERMS_VERSION);
   });
+
+  it('keeps the account signed in when no stored user came back from accepting', async () => {
+    signIn();
+    authService.acceptTerms.mockResolvedValue(null);
+    const {result} = renderHook(() => useAuth(), {wrapper: Providers});
+    await waitFor(() => expect(result.current.isAuthenticated).toBe(true));
+
+    await act(async () => {
+      await result.current.acceptTerms();
+    });
+
+    expect(result.current.isAuthenticated).toBe(true);
+    expect(result.current.user?.user_id).toBe(SIGNED_IN.user_id);
+    expect(result.current.user?.terms_version).toBe(TERMS_VERSION);
+  });
+
+  it.each([
+    ['the updated user', {...SIGNED_IN, terms_version: TERMS_VERSION}],
+    ['nothing stored', null],
+  ])(
+    'leaves an account switched in mid-accept alone (%s came back)',
+    async (_label, returned) => {
+      signIn();
+      let finish: (user: typeof returned) => void = () => undefined;
+      authService.acceptTerms.mockReturnValue(
+        new Promise(resolve => {
+          finish = resolve;
+        }),
+      );
+      const {result} = renderHook(() => useAuth(), {wrapper: Providers});
+      await waitFor(() => expect(result.current.isAuthenticated).toBe(true));
+
+      let accepting: Promise<void> = Promise.resolve();
+      act(() => {
+        accepting = result.current.acceptTerms();
+      });
+      const other = {...SIGNED_IN, user_id: 'user-2', email: 'b@example.com'};
+      authService.login.mockResolvedValue({
+        token: 'other-jwt',
+      } as Awaited<ReturnType<typeof authService.login>>);
+      authService.getStoredUser.mockResolvedValue(other);
+      await act(async () => {
+        await result.current.login({
+          email: other.email,
+          password: 'sup3rsecret',
+        });
+      });
+      await act(async () => {
+        finish(returned);
+        await accepting;
+      });
+
+      expect(result.current.user).toEqual(other);
+    },
+  );
 
   it('tells a signed-out guest with an old version what changed, and lets it sign in instead', async () => {
     await acceptedEarlierVersion();
@@ -425,6 +481,7 @@ describe('useSetupNotices', () => {
       joinWithCode: jest.fn(),
       claimThisWifi: jest.fn(),
       reregister: jest.fn(),
+      isNetworkAdmin: null,
       notificationStatus: 'granted',
       fixNotifications: jest.fn(async () => undefined),
       deliveryChecks: null,

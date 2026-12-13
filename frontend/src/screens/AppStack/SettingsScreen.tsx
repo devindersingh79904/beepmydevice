@@ -1,6 +1,6 @@
 /** Settings: account, current WiFi network, device management, logout. */
 
-import React, {useState} from 'react';
+import React, {useRef, useState} from 'react';
 import {useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import {Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
@@ -20,17 +20,20 @@ import {
 } from '@components/index';
 import {
   ACCOUNT_STRINGS,
+  HELP_STRINGS,
   INVITE_STRINGS,
   LEGAL_STRINGS,
   LOGOUT_STRINGS,
   MEMBER_STRINGS,
+  NOTIFICATION_SETTINGS_STRINGS,
   SETUP_STRINGS,
 } from '@/constants/strings';
 import {useAuth} from '@hooks/useAuth';
 import {useDevices} from '@hooks/useDevices';
-import {useErrors, useReportApiErrors} from '@hooks/useErrors';
+import {useErrors} from '@hooks/useErrors';
 import {usePreferences} from '@hooks/usePreferences';
 import {useRegistration} from '@hooks/useRegistration';
+import {useRunSafely, type RunSafely} from '@hooks/useRunSafely';
 import {useToast} from '@hooks/useToast';
 import type {AppStackParamList} from '@/navigation/AppNavigator';
 import {borderWidth, colors, spacing, typography} from '@styles/theme';
@@ -78,71 +81,121 @@ interface ClaimThisWifi {
 /** "Use this WiFi as my network", behind a confirmation (D10). */
 function useClaimThisWifi(
   showToast: ReturnType<typeof useToast>['showToast'],
+  runSafely: RunSafely,
 ): ClaimThisWifi {
   const {claimThisWifi} = useRegistration();
   const {refresh} = useDevices();
-  const report = useReportApiErrors();
   const [isOpen, setOpen] = useState(false);
 
+  // Failures, API or not, reach the banner through runSafely.
   const claim = async (): Promise<void> => {
     setOpen(false);
-    try {
-      const outcome = await claimThisWifi();
-      if (outcome.kind === 'no-wifi') {
-        showToast('error', MEMBER_STRINGS.CLAIM_NO_WIFI);
-        return;
-      }
-      const name = outcome.networkName ?? INVITE_STRINGS.MY_NETWORK_FALLBACK;
-      showToast('success', MEMBER_STRINGS.claimed(name));
-      await refresh();
-    } catch (error) {
-      report(error);
+    const outcome = await claimThisWifi();
+    if (outcome.kind === 'no-wifi') {
+      showToast('error', MEMBER_STRINGS.CLAIM_NO_WIFI);
+      return;
     }
+    const name = outcome.networkName ?? INVITE_STRINGS.MY_NETWORK_FALLBACK;
+    showToast('success', MEMBER_STRINGS.claimed(name));
+    await refresh();
   };
 
   return {
     isOpen,
     open: (): void => setOpen(true),
     close: (): void => setOpen(false),
-    confirm: (): void => {
-      claim().catch(() => undefined);
-    },
+    confirm: (): void => runSafely(claim),
+  };
+}
+
+/** Logout behind its confirm, which cannot be sent twice (PLAY-028). */
+function useLogoutConfirm(runSafely: RunSafely): {
+  isOpen: boolean;
+  isLoggingOut: boolean;
+  open: () => void;
+  close: () => void;
+  confirm: () => void;
+} {
+  const {logout} = useAuth();
+  const [isOpen, setOpen] = useState(false);
+  const [isLoggingOut, setLoggingOut] = useState(false);
+  // A ref as well as state: two taps in one frame both see the old state.
+  const isSending = useRef(false);
+
+  const confirm = (): void => {
+    if (isSending.current) {
+      return;
+    }
+    isSending.current = true;
+    setLoggingOut(true);
+    runSafely(async () => {
+      try {
+        await logout();
+      } finally {
+        isSending.current = false;
+        setLoggingOut(false);
+      }
+    });
+  };
+
+  return {
+    isOpen,
+    isLoggingOut,
+    open: (): void => setOpen(true),
+    close: (): void => setOpen(false),
+    confirm,
   };
 }
 
 export function SettingsScreen(): React.JSX.Element {
   const navigation = useNavigation<Navigation>();
-  const {user, logout} = useAuth();
+  const {user} = useAuth();
   const {devices, removeDevice} = useDevices();
   const {errors, clearErrors} = useErrors();
   const {toast, showToast, dismissToast} = useToast();
-  const claimWifi = useClaimThisWifi(showToast);
+  const runSafely = useRunSafely();
+  const claimWifi = useClaimThisWifi(showToast, runSafely);
+  const logoutConfirm = useLogoutConfirm(runSafely);
 
   const {preferences, setPreference} = usePreferences();
   const {notificationStatus, fixNotifications} = useRegistration();
-  const [isLogoutOpen, setLogoutOpen] = useState(false);
+  // "Manage guests" scrolls to the guest list below it (R-008, FE-011).
+  const scrollView = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const guestSectionY = useRef(0);
 
   // The server preference means nothing while the system blocks every alert.
   const isSystemOff =
     notificationStatus === 'denied' || notificationStatus === 'blocked';
-  const turnOnInSystem = (): void => {
-    fixNotifications().catch(() => undefined);
-  };
+  const turnOnInSystem = (): void => runSafely(fixNotifications);
+  const toggle = (
+    key: 'notifications_enabled' | 'sound_enabled' | 'vibration_enabled',
+    value: boolean,
+  ): void =>
+    // A refusal is already in the banner; a failure nothing showed gets the
+    // same toast as Notification settings, so a toggle never snaps back silently.
+    runSafely(async () => {
+      if ((await setPreference(key, value)) === 'failed') {
+        showToast('error', NOTIFICATION_SETTINGS_STRINGS.SAVE_FAILED);
+      }
+    });
 
   const guests = devices.filter(device => device.is_guest);
   const email = user?.email ?? 'Signed in';
 
-  const onRemoveGuest = async (deviceId: string): Promise<void> => {
-    await removeDevice(deviceId);
-    showToast('success', 'Guest removed');
-  };
+  // "Guest removed" only when it was (FE-013); a refusal is in the banner.
+  const onRemoveGuest = (deviceId: string): void =>
+    runSafely(async () => {
+      if (await removeDevice(deviceId)) {
+        showToast('success', 'Guest removed');
+      }
+    });
 
   return (
     <Screen>
       <ScreenHeader title="Settings" onBack={navigation.goBack} />
       <View style={styles.body}>
         <ErrorAlert errors={errors} onDismiss={clearErrors} />
-        <ScrollView>
+        <ScrollView ref={scrollView}>
           <SettingsSectionHeader>ACCOUNT</SettingsSectionHeader>
           <Pressable
             accessibilityRole="button"
@@ -206,10 +259,22 @@ export function SettingsScreen(): React.JSX.Element {
             label="Manage guests"
             icon="user-plus"
             count={guests.length}
+            onPress={() =>
+              scrollView.current?.scrollTo({y: guestSectionY.current})
+            }
           />
-          <SettingsRow label="How to register a device?" icon="help-circle" />
+          <SettingsRow
+            label={HELP_STRINGS.REGISTER_ROW}
+            icon="help-circle"
+            onPress={() => navigation.navigate('Help', {topic: 'register'})}
+          />
 
-          <SettingsSectionHeader>GUEST MANAGEMENT</SettingsSectionHeader>
+          <View
+            onLayout={event => {
+              guestSectionY.current = event.nativeEvent.layout.y;
+            }}>
+            <SettingsSectionHeader>GUEST MANAGEMENT</SettingsSectionHeader>
+          </View>
           {guests.length === 0 ? (
             <Text style={styles.emptyGuests}>
               No guest devices on this network
@@ -246,7 +311,7 @@ export function SettingsScreen(): React.JSX.Element {
                 onValueChange={value =>
                   isSystemOff
                     ? turnOnInSystem()
-                    : void setPreference('notifications_enabled', value)
+                    : toggle('notifications_enabled', value)
                 }
                 accessibilityLabel="Push notifications"
               />
@@ -260,9 +325,7 @@ export function SettingsScreen(): React.JSX.Element {
                 accessory={
                   <Toggle
                     value={preferences.sound_enabled}
-                    onValueChange={value =>
-                      void setPreference('sound_enabled', value)
-                    }
+                    onValueChange={value => toggle('sound_enabled', value)}
                     accessibilityLabel="Alert sound"
                   />
                 }
@@ -273,9 +336,7 @@ export function SettingsScreen(): React.JSX.Element {
                 accessory={
                   <Toggle
                     value={preferences.vibration_enabled}
-                    onValueChange={value =>
-                      void setPreference('vibration_enabled', value)
-                    }
+                    onValueChange={value => toggle('vibration_enabled', value)}
                     accessibilityLabel="Alert vibration"
                   />
                 }
@@ -301,7 +362,7 @@ export function SettingsScreen(): React.JSX.Element {
               label={LOGOUT_STRINGS.BUTTON}
               variant="outlineAccent"
               alignStart
-              onPress={() => setLogoutOpen(true)}
+              onPress={logoutConfirm.open}
             />
           </View>
         </ScrollView>
@@ -309,12 +370,13 @@ export function SettingsScreen(): React.JSX.Element {
       </View>
 
       <ConfirmDialog
-        visible={isLogoutOpen}
+        visible={logoutConfirm.isOpen}
         title={LOGOUT_STRINGS.TITLE}
         message={LOGOUT_STRINGS.MESSAGE}
         confirmLabel={LOGOUT_STRINGS.CONFIRM}
-        onConfirm={logout}
-        onCancel={() => setLogoutOpen(false)}
+        isBusy={logoutConfirm.isLoggingOut}
+        onConfirm={logoutConfirm.confirm}
+        onCancel={logoutConfirm.close}
       />
       <ConfirmDialog
         visible={claimWifi.isOpen}

@@ -110,7 +110,7 @@ export function MembersSection(): ReactElement {
   return (
     <section className="panel settings-section">
       <h2 className="panel-title">{T.SECTION_TITLE}</h2>
-      <ErrorBanner errors={errors.banner} onDismiss={errors.clear} />
+      <ErrorBanner errors={errors.banner} onDismiss={errors.dismissBanner} />
       <p className="setting-note">{T.INTRO}</p>
 
       <h3>{T.MEMBERS_HEADING}</h3>

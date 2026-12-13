@@ -1,4 +1,4 @@
-/** Stack shown while signed in: dashboard, device detail, settings, profile, legal. */
+/** Stack shown while signed in: dashboard, device detail, settings, profile, legal, help. */
 
 import React from 'react';
 import {createNativeStackNavigator} from '@react-navigation/native-stack';
@@ -8,6 +8,7 @@ import type {LegalDocumentId} from '@/constants/legal';
 import {DashboardScreen} from '@screens/AppStack/DashboardScreen';
 import {DeleteAccountScreen} from '@screens/AppStack/DeleteAccountScreen';
 import {DeviceDetailScreen} from '@screens/AppStack/DeviceDetailScreen';
+import {HelpScreen, type HelpTopicId} from '@screens/AppStack/HelpScreen';
 import {InviteScreen} from '@screens/AppStack/InviteScreen';
 import {MembersScreen} from '@screens/AppStack/MembersScreen';
 import {JoinNetworkScreen} from '@screens/AuthStack/JoinNetworkScreen';
@@ -27,6 +28,7 @@ export type AppStackParamList = {
   JoinNetwork: undefined;
   Members: undefined;
   DeleteAccount: undefined;
+  Help: {topic: HelpTopicId};
 };
 
 const Stack = createNativeStackNavigator<AppStackParamList>();
@@ -49,6 +51,7 @@ export function AppNavigator(): React.JSX.Element {
       <Stack.Screen name="JoinNetwork" component={JoinNetworkScreen} />
       <Stack.Screen name="Members" component={MembersScreen} />
       <Stack.Screen name="DeleteAccount" component={DeleteAccountScreen} />
+      <Stack.Screen name="Help" component={HelpScreen} />
     </Stack.Navigator>
   );
 }

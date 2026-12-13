@@ -46,26 +46,46 @@ function useRecordOnInstall(accountAccepted: boolean): void {
   }, [isOwed, acceptTerms]);
 }
 
-/** Server acceptance from an install that holds the current version. */
-function useRecordOnServer(owesServer: boolean, userId: string | null): boolean {
+/**
+ * Server acceptance from an install that holds the current version.
+ *
+ * `triedFor` is the account the last request was for, so a failure falls back
+ * to the terms screen instead of looping. It is the account the request was
+ * *sent* for, and the effect re-runs when it settles: if the account changed
+ * while a request was out, the new account is sent its own, rather than the
+ * splash waiting on a request nobody will make. Signing out clears it, so the
+ * same account signing in again is tried again.
+ */
+function useRecordOnServer(
+  owesServer: boolean,
+  userId: string | null,
+): boolean {
   const {acceptTerms} = useAuth();
-  // The account last tried, so a failure falls back to the screen, not a loop.
   const [triedFor, setTriedFor] = useState<string | null>(null);
   const isSending = useRef(false);
   const isSyncing = owesServer && triedFor !== userId;
+
+  useEffect(() => {
+    if (userId === null) {
+      setTriedFor(null);
+    }
+  }, [userId]);
 
   useEffect(() => {
     if (!isSyncing || isSending.current) {
       return;
     }
     isSending.current = true;
+    const sentFor = userId;
     acceptTerms()
       .catch(error => logger.error('Could not record the terms', error))
       .finally(() => {
         isSending.current = false;
-        setTriedFor(userId);
+        setTriedFor(sentFor);
       });
-  }, [isSyncing, acceptTerms, userId]);
+    // triedFor: settling a request for an account that has since changed must
+    // start the request for the current one.
+  }, [isSyncing, acceptTerms, userId, triedFor]);
 
   return isSyncing;
 }

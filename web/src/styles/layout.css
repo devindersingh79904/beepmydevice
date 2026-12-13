@@ -416,6 +416,8 @@
   border-bottom: var(--rule-row) solid var(--color-divider);
 }
 .setting-row:last-child { border-bottom: 0; }
+/* Alert details: one setting-row per target, as the canvas's "Sent to" list. */
+.delivery-list { list-style: none; margin: 0; padding: 0; }
 .setting-name { font-size: 14px; }
 .setting-note {
   font-size: 12px;

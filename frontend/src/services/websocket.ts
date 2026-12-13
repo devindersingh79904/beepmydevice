@@ -16,6 +16,7 @@ import {
   WS_RECONNECT_MAX_DELAY_MS,
 } from '@utils/constants';
 import {getFreshAccessToken} from '@utils/api-client';
+import {parseStatusFrame} from '@utils/helpers';
 import {getLogger} from '@utils/logger';
 
 const logger = getLogger('websocket-service');
@@ -46,6 +47,8 @@ function scheduleReconnect(): void {
     return;
   }
   if (attempt >= WS_MAX_RECONNECT_ATTEMPTS) {
+    // Until the app returns to the foreground or the list is pulled
+    // (reconnectNow), not for good (PLAY-038).
     logger.warn(`Giving up after ${attempt} reconnect attempts`);
     return;
   }
@@ -54,6 +57,7 @@ function scheduleReconnect(): void {
   attempt += 1;
   logger.info(`Reconnecting in ${delay}ms (attempt ${attempt})`);
   reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
     if (shouldConnect) {
       openSocket();
     }
@@ -88,12 +92,20 @@ function openSocket(): void {
   };
 
   socket.onmessage = (event: WebSocketMessageEvent): void => {
+    let raw: unknown;
     try {
-      const update = JSON.parse(String(event.data)) as DeviceStatusUpdate;
-      statusListeners.forEach(listener => listener(update));
+      raw = JSON.parse(String(event.data));
     } catch (error) {
       logger.error('Unparseable status frame', error);
+      return;
     }
+    // Checked, not cast: a frame of the wrong shape is dropped (PLAY-027).
+    const update = parseStatusFrame(raw);
+    if (update === null) {
+      logger.warn('Ignoring a status frame of an unexpected shape');
+      return;
+    }
+    statusListeners.forEach(listener => listener(update));
   };
 
   socket.onerror = (): void => {
@@ -113,6 +125,25 @@ export function connect(): void {
   disconnect();
   shouldConnect = true;
   attempt = 0;
+  openSocket();
+}
+
+/**
+ * Opens the socket now if it is meant to be open and is not: after it gave up
+ * (PLAY-038, FE-018), or while it waits out a backoff. Called when the app
+ * returns to the foreground and on pull-to-refresh. Does nothing while signed
+ * out, or while a socket is open or opening.
+ */
+export function reconnectNow(): void {
+  if (!shouldConnect || socket !== null) {
+    return;
+  }
+  if (reconnectTimer !== null) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  attempt = 0;
+  logger.info('Reconnecting the status socket now');
   openSocket();
 }
 

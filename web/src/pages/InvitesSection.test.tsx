@@ -132,7 +132,7 @@ describe('InvitesSection', () => {
     expect(screen.getByRole('status')).toHaveTextContent('You are now a member of Friends-WiFi');
   });
 
-  it('puts an invalid-code error under the field', async () => {
+  it('shows an invalid-code error in the banner, since it is not VAL_*', async () => {
     post.mockRejectedValue([
       {
         code: 'INVITE_001',
@@ -152,6 +152,27 @@ describe('InvitesSection', () => {
       fireEvent.click(screen.getByRole('button', {name: 'Yes, join'}));
     });
 
-    expect(screen.getByRole('alert')).toHaveTextContent('This invite code is not valid.');
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'This invite code is not valid. (INVITE_001)',
+    );
+  });
+
+  it('puts a VAL_* error on the code under the field', async () => {
+    post.mockRejectedValue([{code: 'VAL_002', message: 'Malformed code', field: 'code'}]);
+    render(<InvitesSection />);
+
+    fireEvent.change(screen.getByLabelText('Invite code'), {
+      target: {value: 'ABCDE-FGHJK'},
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', {name: 'Join network'}));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', {name: 'Yes, join'}));
+    });
+
+    expect(screen.getByLabelText('Invite code')).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.queryByText(/\(VAL_002\)/)).toBeNull();
+    expect(screen.getByText('Malformed code')).toBeInTheDocument();
   });
 });

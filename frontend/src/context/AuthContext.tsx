@@ -6,6 +6,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -133,10 +134,27 @@ export function AuthProvider({children}: AuthProviderProps): React.JSX.Element {
     forgetSession();
   }, [forgetSession]);
 
+  // Read by acceptTerms when its request returns, which may be after a switch.
+  const userRef = useRef(user);
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
+
   const acceptTerms = useCallback(
     (): Promise<void> =>
       attempt(async () => {
-        setUser(await authService.acceptTerms(TERMS_VERSION));
+        const acceptedFor = userRef.current?.user_id ?? null;
+        const updated = await authService.acceptTerms(TERMS_VERSION);
+        // Null means no user was stored to update, not that the session
+        // ended: the server accepted, so record the version on whoever it
+        // was accepted for rather than signing them out. An account switched
+        // in while the request was out is left alone: it accepted nothing.
+        const owner = updated?.user_id ?? acceptedFor;
+        setUser(current =>
+          current === null || current.user_id !== owner
+            ? current
+            : (updated ?? {...current, terms_version: TERMS_VERSION}),
+        );
       }),
     [attempt],
   );

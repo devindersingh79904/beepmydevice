@@ -5,7 +5,7 @@ import {useCallback, useEffect, useState} from 'react';
 import * as alertService from '@/services/alert.service';
 import type {ApiError, PaginationMeta} from '@/types/api';
 import type {AlertLog} from '@/types/models';
-import {toDisplayErrors} from '@/utils/api-client';
+import {toVisibleErrors} from '@/utils/api-client';
 import {DEFAULT_PAGE_SIZE, FIRST_PAGE} from '@/utils/constants';
 
 interface AlertsState {
@@ -37,7 +37,7 @@ export function useAlerts(limit: number = DEFAULT_PAGE_SIZE): AlertsState {
         setPagination(result.pagination);
       } catch (error) {
         // AUTH_* already ended the session in the interceptor.
-        setErrors(toDisplayErrors(error).filter(item => !item.code.startsWith('AUTH_')));
+        setErrors(toVisibleErrors(error));
       } finally {
         setLoading(false);
         setLoaded(true);

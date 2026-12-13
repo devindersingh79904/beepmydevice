@@ -2,10 +2,15 @@
 
 import {colors} from '@styles/theme';
 import type {
+  AlertDeliveryStatus,
+  AlertLog,
+  AlertOutcome,
+  DeliveryStatus,
   Device,
   DeviceStatus,
   DeviceStatusUpdate,
   DeviceType,
+  WsEventType,
 } from '@/types/device';
 
 import {
@@ -192,6 +197,56 @@ export function uniqueDevices(devices: Device[]): Device[] {
   return [...byId.values()];
 }
 
+const WS_EVENT_TYPES: readonly string[] = Object.values(WS_EVENTS);
+const DEVICE_STATUSES: readonly string[] = ['ONLINE', 'OFFLINE', 'UNKNOWN'];
+
+function isWsEventType(value: string): value is WsEventType {
+  return WS_EVENT_TYPES.includes(value);
+}
+
+function isDeviceStatus(value: unknown): value is DeviceStatus {
+  return typeof value === 'string' && DEVICE_STATUSES.includes(value);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function stringOrNull(value: unknown): string | null {
+  return typeof value === 'string' ? value : null;
+}
+
+/**
+ * A parsed /ws/status frame checked field by field, or null when it is not one
+ * (PLAY-027). An unknown `type`, or a `device_status` frame without a string
+ * `device_id`, is dropped; a field of the wrong type reads as "unchanged",
+ * which is what null means in a frame, so a bad `timestamp` keeps the last
+ * heartbeat instead of blanking it.
+ */
+export function parseStatusFrame(raw: unknown): DeviceStatusUpdate | null {
+  if (
+    !isRecord(raw) ||
+    typeof raw.type !== 'string' ||
+    !isWsEventType(raw.type)
+  ) {
+    return null;
+  }
+  const deviceId = stringOrNull(raw.device_id);
+  if (raw.type === WS_EVENTS.DEVICE_STATUS && deviceId === null) {
+    return null;
+  }
+  return {
+    type: raw.type,
+    device_id: deviceId,
+    status: isDeviceStatus(raw.status) ? raw.status : null,
+    battery:
+      typeof raw.battery === 'number' && Number.isFinite(raw.battery)
+        ? raw.battery
+        : null,
+    timestamp: stringOrNull(raw.timestamp),
+  };
+}
+
 /**
  * A status frame applied to the list in place, or null when only a refetch
  * can tell what changed: a registration, a removal, a move, a device the list
@@ -221,10 +276,66 @@ export function applyStatusUpdate(
           battery_level: update.battery ?? device.battery_level,
           // ONLINE comes from a heartbeat; OFFLINE from the server noticing silence.
           last_heartbeat:
-            update.status === 'ONLINE'
+            update.status === 'ONLINE' && update.timestamp !== null
               ? update.timestamp
               : device.last_heartbeat,
         }
       : device,
   );
+}
+
+const SEMVER_PATTERN = /^v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/;
+
+/** [major, minor, patch], or null for anything that is not x.y.z. */
+function parseVersion(version: string): [number, number, number] | null {
+  const match = SEMVER_PATTERN.exec(version.trim());
+  if (match === null) {
+    return null;
+  }
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+/**
+ * Whether `current` is older than `minimum` (PLAY-045). Pre-release and build
+ * suffixes are ignored. Either version unreadable means "not older": a
+ * malformed value from the server must never lock anybody out.
+ */
+export function isVersionBelow(current: string, minimum: string): boolean {
+  const have = parseVersion(current);
+  const need = parseVersion(minimum);
+  if (have === null || need === null) {
+    return false;
+  }
+  for (let index = 0; index < have.length; index += 1) {
+    if (have[index] !== need[index]) {
+      return have[index] < need[index];
+    }
+  }
+  return false;
+}
+
+/** Statuses that mean the push went out (or was acknowledged). */
+const REACHED: readonly DeliveryStatus[] = ['PENDING', 'SENT', 'RECEIVED'];
+
+/**
+ * What a send came to: any push out is `sent`; otherwise, if notifications
+ * were off on a target (ALERT_006), `suppressed` -- not a failure, and the
+ * toast says why; anything else is `failed`. A 200 can carry all three.
+ */
+export function alertOutcome(deliveries: AlertDeliveryStatus[]): AlertOutcome {
+  if (deliveries.some(item => REACHED.includes(item.status))) {
+    return 'sent';
+  }
+  return deliveries.some(item => item.status === 'SUPPRESSED')
+    ? 'suppressed'
+    : 'failed';
+}
+
+/**
+ * One device's outcome for an alert in its history: its own delivery when
+ * the API recorded one, else the alert's overall status (older alerts).
+ */
+export function deliveryFor(alert: AlertLog, deviceId: string): DeliveryStatus {
+  const own = alert.deliveries?.find(item => item.device_id === deviceId);
+  return own?.status ?? alert.status;
 }

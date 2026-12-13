@@ -12,13 +12,26 @@ import {
   Stat,
 } from '@/components/primitives';
 import {useDevices} from '@/contexts/DeviceContext';
+import {ACTIVITY_STRINGS} from '@/constants/strings';
 import {useAlerts} from '@/hooks/useAlerts';
-import {bucketByDay, deliveryRate, mostAlerted, targetNames} from '@/services/alert.service';
+import type {DeliveryStats} from '@/services/alert.service';
+import {bucketByDay, deliveryStats, mostAlerted, targetNames} from '@/services/alert.service';
 import {ACTIVITY_SAMPLE_SIZE, ACTIVITY_WINDOW_DAYS} from '@/utils/constants';
 import {count, timestamp} from '@/utils/format';
 
 const COLUMNS = 3;
 const RECENT_ROWS = 8;
+
+/** What the rate is over; suppressed targets are named apart, as they are not failures. */
+function deliveryNote(alertCount: number, delivery: DeliveryStats): string {
+  if (alertCount === 0) {
+    return ACTIVITY_STRINGS.NO_ALERTS;
+  }
+  const base = ACTIVITY_STRINGS.across(count(delivery.measured, 'push', 'pushes'), count(alertCount, 'alert'));
+  return delivery.suppressed === 0
+    ? base
+    : `${base}${ACTIVITY_STRINGS.suppressed(delivery.suppressed)}`;
+}
 
 export function ActivityPage(): ReactElement {
   const {devices} = useDevices();
@@ -26,7 +39,7 @@ export function ActivityPage(): ReactElement {
 
   const days = useMemo(() => bucketByDay(alerts, ACTIVITY_WINDOW_DAYS), [alerts]);
   const thisWeek = useMemo(() => days.reduce((total, day) => total + day.count, 0), [days]);
-  const rate = useMemo(() => deliveryRate(alerts), [alerts]);
+  const delivery = useMemo(() => deliveryStats(alerts), [alerts]);
   const top = useMemo(() => mostAlerted(alerts, devices), [alerts, devices]);
   const recent = useMemo(() => alerts.slice(0, RECENT_ROWS), [alerts]);
 
@@ -44,14 +57,10 @@ export function ActivityPage(): ReactElement {
         />
         <Stat
           label="Delivery rate"
-          value={rate === null ? '—' : `${rate}%`}
-          note={
-            alerts.length === 0
-              ? 'No alerts to measure'
-              : `Across the last ${count(alerts.length, 'alert')}`
-          }
+          value={delivery.rate === null ? '—' : `${delivery.rate}%`}
+          note={deliveryNote(alerts.length, delivery)}
           icon="activity"
-          muted={rate === null}
+          muted={delivery.rate === null}
         />
         <Stat
           label="Most alerted"

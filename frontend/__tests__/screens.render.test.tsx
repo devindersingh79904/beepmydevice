@@ -53,6 +53,9 @@ const authService = require('../src/services/auth') as jest.Mocked<
 const deviceService = require('../src/services/device') as jest.Mocked<
   typeof import('../src/services/device')
 >;
+const alertService = require('../src/services/alert') as jest.Mocked<
+  typeof import('../src/services/alert')
+>;
 const websocketService = require('../src/services/websocket') as jest.Mocked<
   typeof import('../src/services/websocket')
 >;
@@ -85,6 +88,7 @@ const registration = {
   joinWithCode: jest.fn(),
   claimThisWifi: jest.fn(),
   reregister: jest.fn(),
+  isNetworkAdmin: null,
 };
 
 function Providers({children}: {children: React.ReactNode}): React.JSX.Element {
@@ -101,6 +105,15 @@ function Providers({children}: {children: React.ReactNode}): React.JSX.Element {
       </ConsentProvider>
     </ErrorProvider>
   );
+}
+
+/** Lets the providers finish restoring inside act() (PLAY-044). */
+async function settle(): Promise<void> {
+  await act(async () => {
+    for (let tick = 0; tick < 20; tick += 1) {
+      await Promise.resolve();
+    }
+  });
 }
 
 function mockList(items: Device[]): void {
@@ -148,34 +161,37 @@ describe('SplashScreen', () => {
 });
 
 describe('RegisterScreen', () => {
-  it('renders the form', () => {
+  it('renders the form', async () => {
     render(
       <Providers>
         <RegisterScreen />
       </Providers>,
     );
+    await settle();
 
     // "Create account" is both heading and button; the subtitle is unique.
     expect(screen.getByText('One account, all your devices')).toBeTruthy();
     expect(screen.getByTestId('register-email')).toBeTruthy();
   });
 
-  it('disables submit until the form is valid', () => {
+  it('disables submit until the form is valid', async () => {
     render(
       <Providers>
         <RegisterScreen />
       </Providers>,
     );
+    await settle();
 
     expect(screen.getByRole('button', {name: 'Create account'})).toBeDisabled();
   });
 
-  it('keeps submit disabled until the policy is agreed to', () => {
+  it('keeps submit disabled until the policy is agreed to', async () => {
     render(
       <Providers>
         <RegisterScreen />
       </Providers>,
     );
+    await settle();
 
     fireEvent.changeText(screen.getByTestId('register-email'), 'a@b.com');
     fireEvent.changeText(
@@ -249,11 +265,8 @@ describe('RegisterScreen', () => {
 describe('LegalDocumentScreen', () => {
   function renderDocument(document: LegalDocumentId): void {
     mockRouteParams = {document};
-    render(
-      <Providers>
-        <LegalDocumentScreen />
-      </Providers>,
-    );
+    // Reads no context: no providers, so no async restore to wait out.
+    render(<LegalDocumentScreen />);
   }
 
   afterEach(() => {
@@ -314,6 +327,83 @@ describe('DeviceDetailScreen', () => {
     expect(await screen.findByText('Alert history')).toBeTruthy();
     expect(screen.getByText('No alerts sent yet')).toBeTruthy();
     expect(screen.getByText('72%')).toBeTruthy();
+  });
+
+  it("shows this device's own outcome in its history (FEAT-005)", async () => {
+    mockList([buildDevice()]);
+    alertService.getDeviceAlertLogs.mockResolvedValue({
+      items: [
+        {
+          alert_id: 'a1',
+          target_devices: ['device-1', 'device-2'],
+          status: 'SENT',
+          created_at: new Date().toISOString(),
+          deliveries: [
+            {
+              device_id: 'device-1',
+              status: 'RECEIVED',
+              error_code: null,
+              received_at: new Date().toISOString(),
+            },
+            {
+              device_id: 'device-2',
+              status: 'FAILED',
+              error_code: 'ALERT_004',
+              received_at: null,
+            },
+          ],
+        },
+      ],
+      pagination: {
+        current_page: 1,
+        total_pages: 1,
+        total_count: 1,
+        page_size: 20,
+        has_next: false,
+        has_prev: false,
+      },
+    });
+
+    render(
+      <Providers>
+        <DeviceDetailScreen />
+      </Providers>,
+    );
+
+    expect(await screen.findByText('✓ Received')).toBeTruthy();
+    expect(screen.queryByText('✗ Failed')).toBeNull();
+  });
+
+  it('says notifications are off when the alert was suppressed (ALERT_006)', async () => {
+    mockList([buildDevice()]);
+    alertService.sendAlert.mockResolvedValue({
+      alert_id: 'a2',
+      status: 'FAILED',
+      delivery_status: [
+        {
+          device_id: 'device-1',
+          device_name: 'Pixel 8',
+          status: 'SUPPRESSED',
+          error_code: 'ALERT_006',
+        },
+      ],
+    });
+    render(
+      <Providers>
+        <DeviceDetailScreen />
+      </Providers>,
+    );
+
+    fireEvent.press(await screen.findByText('Send alert'));
+    await act(async () => {
+      screen.getAllByText('Send alert').forEach(fireEvent.press);
+    });
+
+    expect(
+      await screen.findByText(
+        'Notifications are off on that device, so it was not beeped',
+      ),
+    ).toBeTruthy();
   });
 
   it('offers Remove guest, and still offers to alert the guest', async () => {

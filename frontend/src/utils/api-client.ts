@@ -7,8 +7,14 @@
  * and once more on an AUTH_002, through POST /auth/refresh; only when that is
  * refused does the session end. AUTH_003 ends it at once (D4).
  *
- * Mirrors `web/src/utils/api-client.ts`, differing only in token storage and
- * configuration source.
+ * A refresh that returns after the session it spent was signed out (or
+ * replaced by a new sign-in) writes nothing back and ends nothing: the stored
+ * session is no longer the one it renewed.
+ *
+ * Mirrors `web/src/utils/api-client.ts`, differing in token storage,
+ * configuration source, and the web-only cross-tab handling (refresh lock,
+ * per-request sessionUserId, requests superseded before they are sent), which
+ * an app with a single session does not need.
  */
 
 import axios from 'axios';
@@ -54,8 +60,12 @@ declare module 'axios' {
 
 const logger = getLogger('api-client');
 
-/** Outcome of one refresh: rejected means the session is over. */
-type RefreshOutcome = 'refreshed' | 'rejected' | 'unavailable';
+/**
+ * Outcome of one refresh: rejected means the session is over; superseded
+ * means the session it renewed was signed out or replaced while it was in
+ * flight, so it must neither write tokens back nor end the current session.
+ */
+type RefreshOutcome = 'refreshed' | 'rejected' | 'unavailable' | 'superseded';
 
 /** A slot, not an AuthContext import, to avoid an import cycle. */
 let unauthorizedHandler: (() => void) | null = null;
@@ -84,36 +94,59 @@ async function endSession(): Promise<void> {
   unauthorizedHandler?.();
 }
 
+/** True while the stored refresh token is still the one this refresh spent. */
+async function isStillSession(spent: string): Promise<boolean> {
+  return (await getRefreshToken()) === spent;
+}
+
 async function requestRefresh(
   instance: AxiosInstance,
+  refreshToken: string,
 ): Promise<RefreshOutcome> {
-  const refreshToken = await getRefreshToken();
-  if (refreshToken === null) {
-    return 'rejected';
-  }
   try {
     const response = await instance.post<ApiData<SessionTokens>>(
       API_ROUTES.REFRESH,
       {refresh_token: refreshToken},
       {skipSessionRefresh: true},
     );
+    // Signed out, or in again, meanwhile: never write the old session back.
+    if (!(await isStillSession(refreshToken))) {
+      logger.info('Session changed during refresh; discarding its tokens');
+      return 'superseded';
+    }
     await saveSessionTokens(response.data.content);
     return 'refreshed';
   } catch (errors) {
-    // Refused by the server, or never reached it: only the first ends the session.
+    // Refused by the server, or never reached it: only the first ends the
+    // session, and only if it is still the session that was refused.
     const refused = Array.isArray(errors) && errors.some(isAuthError);
-    return refused ? 'rejected' : 'unavailable';
+    if (!refused) {
+      return 'unavailable';
+    }
+    return (await isStillSession(refreshToken)) ? 'rejected' : 'superseded';
   }
 }
 
-/** One refresh at a time: concurrent callers share it, so a token is never spent twice. */
-let refreshInFlight: Promise<RefreshOutcome> | null = null;
+/**
+ * One refresh per refresh token: concurrent callers of one session share it,
+ * so a token is never spent twice, while a session signed in meanwhile starts
+ * its own instead of joining the old one's (whose outcome is not its own).
+ */
+const refreshesInFlight = new Map<string, Promise<RefreshOutcome>>();
 
-function refreshOnce(instance: AxiosInstance): Promise<RefreshOutcome> {
-  refreshInFlight ??= requestRefresh(instance).finally(() => {
-    refreshInFlight = null;
-  });
-  return refreshInFlight;
+async function refreshOnce(instance: AxiosInstance): Promise<RefreshOutcome> {
+  const refreshToken = await getRefreshToken();
+  if (refreshToken === null) {
+    return 'rejected';
+  }
+  let pending = refreshesInFlight.get(refreshToken);
+  if (pending === undefined) {
+    pending = requestRefresh(instance, refreshToken).finally(() => {
+      refreshesInFlight.delete(refreshToken);
+    });
+    refreshesInFlight.set(refreshToken, pending);
+  }
+  return pending;
 }
 
 /**
@@ -154,6 +187,34 @@ async function retryAfterRefresh(
 
 function networkError(message: string): ApiError[] {
   return [{code: 'SYS_001', message}];
+}
+
+/**
+ * What a request rejects with when the refresh it waited on was superseded:
+ * the session it was sent under was signed out or replaced meanwhile, so its
+ * failure belongs to nobody on screen. A session-ending code with no `field`,
+ * so ErrorContext drops it like any session-ending error; it is raised after
+ * the interceptor's teardown decision, so it ends nothing. Mirrors
+ * SUPERSEDED_ERROR in `web/src/utils/api-client.ts`.
+ */
+export const SUPERSEDED_ERROR: ApiError = {
+  code: 'AUTH_003',
+  message: 'The session changed while the request was out, so it was dropped.',
+};
+
+/**
+ * What a request rejects with when its refresh did not recover it. Unreachable
+ * is said as such (the AUTH_002 is hidden from the user); superseded is the
+ * neutral error above; a refusal keeps the server's errors.
+ */
+function unrecoveredErrors(
+  outcome: RefreshOutcome,
+  errors: ApiError[],
+): ApiError[] {
+  if (outcome === 'unavailable') {
+    return networkError(API_STRINGS.UNREACHABLE);
+  }
+  return outcome === 'superseded' ? [SUPERSEDED_ERROR] : errors;
 }
 
 /**
@@ -218,10 +279,12 @@ export function createApiClient(): AxiosInstance {
         if (typeof recovered !== 'string') {
           return recovered;
         }
-        // Unreachable is not refused: keep the session for the next try.
+        // Unreachable is not refused: keep the session for the next try; a
+        // superseded one belongs to someone else now.
         if (recovered === 'rejected') {
           await endSession();
         }
+        return Promise.reject(unrecoveredErrors(recovered, errors));
       }
 
       // ApiError[], not AxiosError, so no caller needs to import axios.

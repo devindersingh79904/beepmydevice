@@ -4,7 +4,9 @@ import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import DeviceInfo from 'react-native-device-info';
 
 import {TERMS_VERSION} from '@/constants/legal';
+import {useIsConnected} from '@context/ConnectivityContext';
 import {useAppActive} from '@hooks/useAppActive';
+import {useOnReconnect} from '@hooks/useOnReconnect';
 import {isApiErrorArray} from '@services/api';
 import * as deviceService from '@services/device';
 import {INVITE_ERROR_CODES} from '@/types/api';
@@ -44,6 +46,12 @@ export interface UseDeviceRegistrationResult {
   claimThisWifi: () => Promise<JoinResult>;
   /** Forget this phone's row and register afresh, e.g. after leaving a network. */
   reregister: () => Promise<void>;
+  /**
+   * From the last registration: true when this account administers the
+   * network the phone is on, so Scan is offered (FE-014). Null until known,
+   * or when the API does not say.
+   */
+  isNetworkAdmin: boolean | null;
 }
 
 /** Extra fields for a registration that moves the phone on purpose. */
@@ -103,6 +111,7 @@ export function useDeviceRegistration(
     null,
   );
   const [needsInvite, setNeedsInvite] = useState(false);
+  const [isNetworkAdmin, setNetworkAdmin] = useState<boolean | null>(null);
   const heartbeatTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const isLocationBlocked = useRef(false);
   // A beat can outlast the interval; a second one must not pile up behind it.
@@ -153,6 +162,7 @@ export function useDeviceRegistration(
         await buildPayload(wifiMac, latestPushToken.current),
       );
       setDeviceId(result.device_id);
+      setNetworkAdmin(result.is_network_admin ?? null);
       setNeedsInvite(false);
       registeredMac.current = wifiMac;
     } catch (error) {
@@ -162,6 +172,7 @@ export function useDeviceRegistration(
         logger.info('Joining a network needs an invite code');
         setNeedsInvite(true);
         setDeviceId(null);
+        setNetworkAdmin(null);
         registeredMac.current = null;
         await removeItem(STORAGE_KEYS.DEVICE_ID);
       } else {
@@ -193,6 +204,7 @@ export function useDeviceRegistration(
           ...move,
         });
         setDeviceId(result.device_id);
+        setNetworkAdmin(result.is_network_admin ?? null);
         setNeedsInvite(false);
         registeredMac.current = wifiMac;
         return {
@@ -217,6 +229,8 @@ export function useDeviceRegistration(
 
   const reregister = useCallback(async (): Promise<void> => {
     setDeviceId(null);
+    // The old row's admin flag says nothing about the network it joins next.
+    setNetworkAdmin(null);
     registeredMac.current = null;
     await removeItem(STORAGE_KEYS.DEVICE_ID);
     await register();
@@ -239,6 +253,7 @@ export function useDeviceRegistration(
 
       if (hasChanged) {
         setDeviceId(null);
+        setNetworkAdmin(null);
         registeredMac.current = null;
         await removeItem(STORAGE_KEYS.DEVICE_ID);
       } else if (stored !== null) {
@@ -267,10 +282,33 @@ export function useDeviceRegistration(
   // A permission granted in the settings counts as soon as the app returns.
   const retryIfStuck = useCallback((): void => {
     if (canCollect && locationIssue !== null) {
-      registerRef.current().catch(() => undefined);
+      registerRef
+        .current()
+        .catch(error => logger.error('Could not register on return', error));
     }
   }, [canCollect, locationIssue]);
   useAppActive(retryIfStuck);
+
+  // Back online, the phone registers again so a token rotated or a WiFi
+  // changed meanwhile reaches the server (FEAT-016).
+  const reRegisterIfKnown = useCallback((): void => {
+    if (canCollect && deviceId !== null) {
+      registerRef
+        .current()
+        .catch(error => logger.error('Could not register on reconnect', error));
+    }
+  }, [canCollect, deviceId]);
+  useOnReconnect(reRegisterIfKnown);
+
+  // With no network a beat can only fail, so it is skipped. Only that: an
+  // unreachable verdict is a guess (Android's VALIDATED can fail while the
+  // API answers), and a skipped beat lets the server mark the device OFFLINE.
+  const isConnected = useIsConnected();
+  // Assigned during render, deliberately: the interval below reads the
+  // latest value without being torn down and restarted on every change.
+  // Idempotent, so a render React discards leaves nothing wrong behind.
+  const isConnectedRef = useRef(isConnected);
+  isConnectedRef.current = isConnected;
 
   const fixLocation = useCallback(async (): Promise<void> => {
     if (locationIssue === 'blocked') {
@@ -290,6 +328,9 @@ export function useDeviceRegistration(
     }
 
     const beat = async (): Promise<void> => {
+      if (!isConnectedRef.current) {
+        return;
+      }
       const wifiMac = await readWifiMac();
       // The registration under way reads the WiFi itself and settles the MAC.
       if (wifiMac === null || isRegistering.current) {
@@ -317,7 +358,7 @@ export function useDeviceRegistration(
       }
       isBeating.current = true;
       beat()
-        .catch(() => undefined)
+        .catch(error => logger.error('Heartbeat failed unexpectedly', error))
         .finally(() => {
           isBeating.current = false;
         });
@@ -341,5 +382,6 @@ export function useDeviceRegistration(
     joinWithCode,
     claimThisWifi,
     reregister,
+    isNetworkAdmin,
   };
 }

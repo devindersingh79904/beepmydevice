@@ -178,6 +178,37 @@ async def _authorize_owning_user(token: str, device_id: uuid.UUID, db: Session) 
         raise _forbidden(ErrorCode.UNAUTHORIZED)
 
 
+@dataclass(frozen=True)
+class DeviceCaller:
+    """Who speaks for a device: a guest by its device token, or a signed-in user."""
+
+    user_id: uuid.UUID | None = None
+    token_device_id: uuid.UUID | None = None
+
+
+async def get_device_caller(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> DeviceCaller:
+    """Resolve a device token (guest) or a user token; whether it speaks for a
+    given device is the service's question.
+
+    Raises:
+        HTTPException: 401 with AUTH_002 when the token has expired, or
+            AUTH_003 when it is missing, malformed, or its session has ended.
+    """
+    token = _extract_bearer_token(request)
+    if token is None:
+        raise _unauthorized(ErrorCode.TOKEN_INVALID)
+    try:
+        return DeviceCaller(token_device_id=DeviceService.verify_device_token(token))
+    except TokenExpiredError as exc:
+        raise _unauthorized(ErrorCode.TOKEN_EXPIRED) from exc
+    except TokenInvalidError:
+        pass  # Not a device token; a user token, or nothing valid.
+    return DeviceCaller(user_id=await get_current_user_id(request, db))
+
+
 async def get_sending_user_id(
     request: Request,
     db: Session = Depends(get_db),

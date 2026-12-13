@@ -59,7 +59,7 @@ describe('DeleteAccountDialog', () => {
     expect(screen.getByRole('button', {name: 'Delete account'})).toBeDisabled();
   });
 
-  it('shows a wrong password on the field and stays signed in', async () => {
+  it('shows a wrong password in the banner, with its code, and stays signed in', async () => {
     serveApi(() => ({
       status: 401,
       errors: [{code: 'AUTH_001', field: 'password', message: 'Incorrect password'}],
@@ -68,7 +68,8 @@ describe('DeleteAccountDialog', () => {
 
     await confirmWith('wrong');
 
-    expect(screen.getByRole('alert')).toHaveTextContent('Incorrect password');
+    // FE-010: AUTH_001 is not VAL_*, so it is a banner even though it names a field.
+    expect(screen.getByRole('alert')).toHaveTextContent('Incorrect password (AUTH_001)');
     expect(screen.getByTestId('probe')).toHaveTextContent('signed in');
     expect(getItem(STORAGE_KEYS.AUTH_TOKEN)).toBe('jwt');
   });

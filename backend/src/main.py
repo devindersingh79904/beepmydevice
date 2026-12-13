@@ -194,7 +194,12 @@ async def unhandled_exception_handler(
     )
 
 
-@app.get("/health", tags=["Health"])
+@app.api_route("/health", methods=["GET", "HEAD"], tags=["Health"])
 async def health_check() -> dict[str, Any]:
-    """Liveness probe for the load balancer and uptime monitoring."""
-    return {"status": "ok", "environment": settings.ENVIRONMENT.value}
+    """Liveness probe for the load balancer and uptime monitoring.
+
+    The one route outside the response envelope (BE-022): probes match on this
+    fixed body. HEAD is answered too, for monitors that use it, and the body
+    names no environment (DEP-013).
+    """
+    return {"status": "ok"}

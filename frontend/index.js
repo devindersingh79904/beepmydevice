@@ -18,6 +18,11 @@ import {AppRegistry} from 'react-native';
 import App from './src/App';
 import {name as appName} from './app.json';
 import {registerBackgroundHandler} from './src/services/notification';
+import {installGlobalErrorHandler} from './src/utils/globalErrors';
+
+// First, so an error anywhere below is logged and shown rather than lost
+// (PLAY-022).
+installGlobalErrorHandler();
 
 // Before anything registers, as React Native Firebase requires: a killed app
 // is started headless for an alert, renders nothing, and only this file runs.

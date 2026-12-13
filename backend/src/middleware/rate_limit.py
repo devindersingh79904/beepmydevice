@@ -3,11 +3,12 @@
 Exceeding a limit answers 429 with ``RATE_001`` and a ``Retry-After`` header.
 """
 
+import ipaddress
 from collections.abc import Awaitable, Callable
 
 from fastapi import HTTPException, Request, status
 
-from src.utils.constants import RETRY_AFTER_HEADER, ErrorCode, RateLimit
+from src.utils.constants import IPV6_RATE_LIMIT_PREFIX, RETRY_AFTER_HEADER, ErrorCode, RateLimit
 from src.utils.logger import get_logger
 from src.utils.rate_limit import RateLimiter
 from src.utils.responses import single_error_response
@@ -21,8 +22,30 @@ UNKNOWN_CLIENT = "unknown"
 
 
 def client_ip(request: Request) -> str:
-    """The caller's address as uvicorn reports it (proxy headers from trusted proxies)."""
-    return request.client.host if request.client is not None else UNKNOWN_CLIENT
+    """The rate-limit key of the caller's address, as uvicorn reports it.
+
+    Uvicorn takes it from X-Forwarded-For only when the peer is listed in
+    FORWARDED_ALLOW_IPS (R-012, SEC-019). An IPv6 address is keyed on its /64
+    (SEC-020): one subscriber gets a whole /64, so per-address keys would hand
+    a single attacker unlimited fresh allowances.
+    """
+    if request.client is None:
+        return UNKNOWN_CLIENT
+    return rate_limit_key(request.client.host)
+
+
+def rate_limit_key(host: str) -> str:
+    """An IPv4 address as is, an IPv6 one as its /64 network; a non-address unchanged."""
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    if not isinstance(address, ipaddress.IPv6Address):
+        return str(address)
+    # ::ffff:203.0.113.7 is an IPv4 client on a dual-stack socket.
+    if address.ipv4_mapped is not None:
+        return str(address.ipv4_mapped)
+    return str(ipaddress.ip_network(f"{address}/{IPV6_RATE_LIMIT_PREFIX}", strict=False))
 
 
 def too_many_requests(retry_after: int) -> HTTPException:

@@ -83,8 +83,14 @@ export async function logout(): Promise<void> {
   }
 }
 
-/** Records acceptance of `version` and returns the updated stored user. */
+/**
+ * Records acceptance of `version` and returns the user it was accepted for,
+ * updated; null when no user was stored. Only that user's stored record is
+ * stamped: if another account signed in while the request was out, the one
+ * returned is the previous account, and the stored record is left alone.
+ */
 export async function acceptTerms(version: string): Promise<User | null> {
+  const before = await getStoredUser();
   const accepted = await post<{terms_version: string}, TermsAcceptance>(
     API_ROUTES.ACCEPT_TERMS,
     {terms_version: version},
@@ -92,6 +98,10 @@ export async function acceptTerms(version: string): Promise<User | null> {
   const user = await getStoredUser();
   if (user === null) {
     return null;
+  }
+  if (before !== null && before.user_id !== user.user_id) {
+    logger.info('Terms accepted for an account no longer signed in');
+    return {...before, terms_version: accepted.terms_version};
   }
   const updated: User = {...user, terms_version: accepted.terms_version};
   await setItem<User>(STORAGE_KEYS.USER, updated);

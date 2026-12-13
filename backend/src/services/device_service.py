@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import jwt
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -433,23 +433,33 @@ class DeviceService:
         what lets the transition be pushed to dashboards once (BE-012). The next
         heartbeat sets the device ONLINE again. UNKNOWN is left alone.
         """
-        quiet = list(
+        # One conditional UPDATE (BE-029): a heartbeat committed between a
+        # SELECT and a write would otherwise be overwritten with OFFLINE.
+        quiet_ids = list(
             self._db.execute(
-                select(Device).where(
+                update(Device)
+                .where(
                     Device.status == DeviceStatus.ONLINE.value,
                     or_(
                         Device.last_heartbeat.is_(None),
                         Device.last_heartbeat < heartbeat_cutoff(),
                     ),
                 )
+                .values(status=DeviceStatus.OFFLINE.value)
+                .returning(Device.device_id)
+                .execution_options(synchronize_session=False)
             ).scalars()
         )
-        for device in quiet:
-            device.status = DeviceStatus.OFFLINE.value
-        self._db.flush()
-        if quiet:
-            logger.info(f"Marked {len(quiet)} quiet device(s) offline")
-        return quiet
+        if not quiet_ids:
+            return []
+        logger.info(f"Marked {len(quiet_ids)} quiet device(s) offline")
+        return list(
+            self._db.execute(
+                select(Device)
+                .where(Device.device_id.in_(quiet_ids))
+                .execution_options(populate_existing=True)
+            ).scalars()
+        )
 
     def remove_device(self, device_id: uuid.UUID) -> int:
         """Delete a device; for an invited member, revoke their membership too.

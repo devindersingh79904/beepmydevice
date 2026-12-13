@@ -27,24 +27,7 @@ export const env = {
   apiBaseUrl: read('VITE_API_BASE_URL', DEFAULTS.apiBaseUrl),
   /** Path or absolute URL for the status WebSocket. */
   wsPath: read('VITE_WS_URL', DEFAULTS.wsPath),
-
-  /** Firebase web app registration. Public identifiers, inert in Phase 1. */
-  firebase: {
-    apiKey: read('VITE_FIREBASE_API_KEY', ''),
-    authDomain: read('VITE_FIREBASE_AUTH_DOMAIN', ''),
-    projectId: read('VITE_FIREBASE_PROJECT_ID', ''),
-    storageBucket: read('VITE_FIREBASE_STORAGE_BUCKET', ''),
-    messagingSenderId: read('VITE_FIREBASE_MESSAGING_SENDER_ID', ''),
-    appId: read('VITE_FIREBASE_APP_ID', ''),
-    /** Web Push key pair; without it `getToken()` cannot mint a browser token. */
-    vapidKey: read('VITE_FIREBASE_VAPID_KEY', ''),
-  },
 } as const;
-
-export const firebaseConfigured: boolean =
-  env.firebase.apiKey !== '' && env.firebase.projectId !== '' && env.firebase.appId !== '';
-
-export const webPushConfigured: boolean = firebaseConfigured && env.firebase.vapidKey !== '';
 
 /** Log what this build resolved to, flagging defaulted values. */
 export function logEnvironment(): void {
@@ -53,7 +36,5 @@ export function logEnvironment(): void {
     usingDefaultApi: env.apiBaseUrl === DEFAULTS.apiBaseUrl,
     wsPath: env.wsPath,
     usingDefaultWs: env.wsPath === DEFAULTS.wsPath,
-    firebase: firebaseConfigured ? env.firebase.projectId : 'not configured',
-    webPush: webPushConfigured ? 'configured' : 'not configured',
   });
 }

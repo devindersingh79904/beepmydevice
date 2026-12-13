@@ -20,6 +20,7 @@ export type RegistrationContextValue = Pick<
   | 'joinWithCode'
   | 'claimThisWifi'
   | 'reregister'
+  | 'isNetworkAdmin'
 > & {
   notificationStatus: UsePushNotificationsResult['status'];
 } & Pick<

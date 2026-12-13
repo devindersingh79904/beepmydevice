@@ -23,6 +23,7 @@ import {getLogger} from '@utils/logger';
 import {setItem} from '@utils/storage';
 
 import {get, getPaginated, post, put, remove} from './api';
+import {recordMinimumVersion} from './appVersion';
 
 const logger = getLogger('device-service');
 
@@ -49,6 +50,7 @@ export async function registerDevice(
     // replace the session token (FE-002).
     await saveDeviceToken(result.device_token);
   }
+  recordMinimumVersion(result.min_app_version);
   logger.info(`Registered as ${result.is_guest ? 'guest' : 'owned'} device`);
   return result;
 }

@@ -8,7 +8,16 @@ export type DeviceType = 'ios' | 'android' | 'windows' | 'macos';
 /** `UNKNOWN`: reported a different WiFi MAC, so it must not be alertable. */
 export type DeviceStatus = 'ONLINE' | 'OFFLINE' | 'UNKNOWN';
 
+/** An alert's overall status. RECEIVED once any target acknowledged it. */
 export type AlertStatus = 'SENT' | 'RECEIVED' | 'FAILED';
+
+/**
+ * One target's outcome (FEAT-004/005). PENDING: written before the push.
+ * SUPPRESSED: its owner turned notifications off (ALERT_006), so nothing was
+ * sent -- not a failure. Mirrors the backend's delivery status.
+ */
+export type DeliveryStatus =
+  'PENDING' | 'SENT' | 'RECEIVED' | 'FAILED' | 'SUPPRESSED';
 
 export interface Device {
   device_id: string;
@@ -51,6 +60,16 @@ export interface DeviceRegisterResponse {
   /** The network joined, so the app can say where it now rings. */
   network_name: string | null;
   status: DeviceStatus;
+  /**
+   * The oldest app version the API still serves (semver, PLAY-045). Absent
+   * from an API that predates it, which means "any version".
+   */
+  min_app_version?: string | null;
+  /**
+   * Whether the caller administers the network this phone is now on: the one
+   * case in which a scan is accepted (FE-014). Absent from an older API.
+   */
+  is_network_admin?: boolean;
 }
 
 export interface HeartbeatRequest {
@@ -63,16 +82,27 @@ export interface SendAlertRequest {
   device_ids: string[];
 }
 
+/** One target's outcome in the POST /alerts/send response. */
 export interface AlertDeliveryStatus {
   device_id: string;
   device_name: string | null;
-  status: AlertStatus;
+  status: DeliveryStatus;
   error_code: string | null;
 }
 
 export interface SendAlertResponse {
   alert_id: string;
+  /** SENT when any push was accepted, else FAILED. Absent from an older API. */
+  status?: AlertStatus;
   delivery_status: AlertDeliveryStatus[];
+}
+
+/** One target's record in alert history. */
+export interface AlertDelivery {
+  device_id: string;
+  status: DeliveryStatus;
+  error_code: string | null;
+  received_at: string | null;
 }
 
 export interface AlertLog {
@@ -80,7 +110,15 @@ export interface AlertLog {
   target_devices: string[];
   status: AlertStatus;
   created_at: string;
+  /**
+   * Per target; empty for alerts sent before these were recorded, absent from
+   * an older API. A device's own outcome is its entry here, not `status`.
+   */
+  deliveries?: AlertDelivery[];
 }
+
+/** What sending an alert came to, for the toast. */
+export type AlertOutcome = 'sent' | 'suppressed' | 'failed';
 
 export type WsEventType = (typeof WS_EVENTS)[keyof typeof WS_EVENTS];
 
@@ -90,7 +128,8 @@ export interface DeviceStatusUpdate {
   device_id: string | null;
   status: DeviceStatus | null;
   battery: number | null;
-  timestamp: string;
+  /** Null when the frame carried none: the last heartbeat is kept. */
+  timestamp: string | null;
 }
 
 /** Seen on the WiFi but not a `Device`: no app, never alertable. */

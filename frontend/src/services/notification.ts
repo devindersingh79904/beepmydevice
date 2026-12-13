@@ -19,7 +19,7 @@ import {
   setBackgroundMessageHandler,
 } from '@react-native-firebase/messaging';
 
-import {presentAlert} from '@services/alarm';
+import {handleAlertPush} from '@services/alertReceipt';
 import {
   ANDROID_APP_NOTIFICATION_SETTINGS,
   ANDROID_DND_ACCESS_SETTINGS,
@@ -213,13 +213,13 @@ export async function openDndAccessSettings(): Promise<void> {
  * index.js runs (REL-017).
  */
 export function registerBackgroundHandler(): void {
-  setBackgroundMessageHandler(getMessaging(), presentAlert);
+  setBackgroundMessageHandler(getMessaging(), handleAlertPush);
 }
 
-/** Foreground alerts ring exactly as background ones do. */
+/** Foreground alerts ring, and are acknowledged, exactly as background ones are. */
 export function startListening(): void {
   stopListening();
-  foregroundUnsubscribe = onMessage(getMessaging(), presentAlert);
+  foregroundUnsubscribe = onMessage(getMessaging(), handleAlertPush);
 }
 
 /** Called when the push token goes away or the app unmounts. */

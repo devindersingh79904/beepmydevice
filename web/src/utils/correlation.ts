@@ -15,7 +15,7 @@ const VARIANT_RFC4122 = 0x80;
 const UUID_GROUPING = /^(.{8})(.{4})(.{4})(.{4})(.{12})$/;
 
 /** UUID v4. `crypto.randomUUID` is missing on plain-http LAN origins, hence the fallbacks. */
-function uuid(): string {
+export function uuid(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
   }

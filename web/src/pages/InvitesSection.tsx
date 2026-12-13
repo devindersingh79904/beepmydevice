@@ -50,7 +50,7 @@ function CreateInvites(): ReactElement {
 
   return (
     <>
-      <ErrorBanner errors={errors.banner} onDismiss={errors.clear} />
+      <ErrorBanner errors={errors.banner} onDismiss={errors.dismissBanner} />
       <div className="setting-row">
         <span>
           <span className="setting-name">{T.INVITE_NAME}</span>
@@ -110,7 +110,8 @@ function ConfirmJoin({
 }
 
 function JoinNetwork(): ReactElement {
-  const errors = useApiErrors();
+  // `code` is the request field; INVITE_001 is not VAL_*, so it is a banner.
+  const errors = useApiErrors({fields: ['code']});
   const [code, setCode] = useState('');
   const [lengthError, setLengthError] = useState<string>();
   const [confirming, setConfirming] = useState(false);
@@ -141,14 +142,14 @@ function JoinNetwork(): ReactElement {
     }
   };
 
-  const fieldError = lengthError ?? errors.fields.invite_code ?? errors.fields.code;
+  const fieldError = lengthError ?? errors.fields.code;
 
   return (
     <>
       <form onSubmit={submit} noValidate>
         <h3>{T.JOIN_HEADING}</h3>
         <p className="setting-note">{T.JOIN_NOTE}</p>
-        <ErrorBanner errors={errors.banner} onDismiss={errors.clear} />
+        <ErrorBanner errors={errors.banner} onDismiss={errors.dismissBanner} />
         <Field label={T.CODE_LABEL} htmlFor="join-code" error={fieldError}>
           <input
             id="join-code"

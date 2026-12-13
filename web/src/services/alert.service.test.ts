@@ -4,14 +4,17 @@ import {describe, expect, it} from 'vitest';
 
 import {
   bucketByDay,
-  deliveryRate,
+  deliveryStats,
   exceedsTargetLimit,
+  matchesOutcome,
   mostAlerted,
   sendAlert,
+  summarizeSend,
+  targetDeliveries,
   targetNames,
 } from '@/services/alert.service';
 import {serveApi} from '@/test/api';
-import type {AlertLog, Device} from '@/types/models';
+import type {AlertDelivery, AlertLog, DeliveryStatus, Device} from '@/types/models';
 import {API_ROUTES, MAX_ALERT_TARGETS} from '@/utils/constants';
 
 /** `count` distinct device IDs. */
@@ -73,12 +76,12 @@ describe('bucketByDay', () => {
   });
 });
 
-describe('deliveryRate', () => {
-  it('is null for an empty sample, not zero', () => {
-    expect(deliveryRate([])).toBeNull();
+describe('deliveryStats', () => {
+  it('has no rate for an empty sample, not zero', () => {
+    expect(deliveryStats([])).toEqual({rate: null, measured: 0, suppressed: 0});
   });
 
-  it('counts everything that is not FAILED as delivered', () => {
+  it('counts an older alert without deliveries by its overall status', () => {
     const alerts = [
       alert({status: 'SENT'}),
       alert({status: 'RECEIVED'}),
@@ -86,7 +89,56 @@ describe('deliveryRate', () => {
       alert({status: 'SENT'}),
     ];
 
-    expect(deliveryRate(alerts)).toBe(75);
+    expect(deliveryStats(alerts)).toEqual({rate: 75, measured: 4, suppressed: 0});
+  });
+
+  it('counts per target, leaving suppressed and pending out of the rate', () => {
+    const delivery = (status: DeliveryStatus): AlertDelivery => ({
+      device_id: `d-${status}`,
+      status,
+      error_code: null,
+      received_at: null,
+    });
+    const alerts = [
+      alert({status: 'RECEIVED', deliveries: [delivery('RECEIVED'), delivery('FAILED')]}),
+      alert({status: 'SENT', deliveries: [delivery('SENT'), delivery('PENDING')]}),
+    ];
+
+    expect(deliveryStats(alerts)).toEqual({rate: 67, measured: 3, suppressed: 0});
+  });
+
+  it('does not count an alert whose every target had notifications off as a failure', () => {
+    const off: AlertDelivery = {device_id: 'd', status: 'SUPPRESSED', error_code: 'ALERT_006', received_at: null};
+    const alerts = [
+      alert({status: 'FAILED', deliveries: [off, {...off, device_id: 'e'}]}),
+      alert({status: 'SENT'}),
+    ];
+
+    expect(deliveryStats(alerts)).toEqual({rate: 100, measured: 1, suppressed: 2});
+  });
+});
+
+describe('matchesOutcome', () => {
+  const mixed = alert({
+    status: 'RECEIVED',
+    deliveries: [
+      {device_id: 'a', status: 'RECEIVED', error_code: null, received_at: '2026-09-01T15:00:05Z'},
+      {device_id: 'b', status: 'SUPPRESSED', error_code: 'ALERT_006', received_at: null},
+    ],
+  });
+
+  it('matches when any target had the outcome', () => {
+    expect(matchesOutcome(mixed, 'RECEIVED')).toBe(true);
+    expect(matchesOutcome(mixed, 'SUPPRESSED')).toBe(true);
+    expect(matchesOutcome(mixed, 'FAILED')).toBe(false);
+    expect(matchesOutcome(mixed, 'all')).toBe(true);
+  });
+
+  it('falls back to the overall status for an alert without deliveries', () => {
+    const legacy = alert({status: 'FAILED'});
+
+    expect(matchesOutcome(legacy, 'FAILED')).toBe(true);
+    expect(matchesOutcome(legacy, 'SUPPRESSED')).toBe(false);
   });
 });
 
@@ -147,5 +199,53 @@ describe('sendAlert target limit (shared with the backend MAX_ALERT_TARGETS)', (
     expect(requests).toHaveLength(1);
     expect(requests[0]?.url).toBe(API_ROUTES.ALERT_SEND);
     expect(requests[0]?.body).toEqual({device_ids: ids(MAX_ALERT_TARGETS)});
+  });
+});
+
+describe('targetDeliveries (FEAT-005)', () => {
+  it('joins each target with its own delivery, keeping send order', () => {
+    const logged = alert({
+      target_devices: ['device-a', 'device-b', 'device-c'],
+      deliveries: [
+        {device_id: 'device-c', status: 'SUPPRESSED', error_code: 'ALERT_006', received_at: null},
+        {device_id: 'device-a', status: 'RECEIVED', error_code: null, received_at: '2026-09-01T15:00:05Z'},
+        {device_id: 'device-b', status: 'FAILED', error_code: 'ALERT_004', received_at: null},
+      ],
+    });
+
+    const rows = targetDeliveries(logged, [device()]);
+
+    expect(rows.map(row => [row.deviceId, row.status, row.errorCode])).toEqual([
+      ['device-a', 'RECEIVED', null],
+      ['device-b', 'FAILED', 'ALERT_004'],
+      ['device-c', 'SUPPRESSED', 'ALERT_006'],
+    ]);
+    expect(rows[0]?.name).toBe('iPhone 15 Pro');
+    expect(rows[0]?.receivedAt).toBe('2026-09-01T15:00:05Z');
+    expect(rows[1]?.name).toMatch(/^Removed device/);
+  });
+
+  it('leaves the status unknown for an alert logged before deliveries existed', () => {
+    const withEmpty = targetDeliveries(alert({deliveries: []}), [device()]);
+    const fromOlderApi = targetDeliveries(alert(), [device()]);
+
+    expect(withEmpty[0]?.status).toBeNull();
+    expect(fromOlderApi[0]?.status).toBeNull();
+  });
+});
+
+describe('summarizeSend', () => {
+  it('counts reached, suppressed and failed targets apart', () => {
+    expect(
+      summarizeSend({
+        alert_id: 'alert-1',
+        status: 'SENT',
+        delivery_status: [
+          {device_id: 'a', device_name: 'A', status: 'SENT', error_code: null},
+          {device_id: 'b', device_name: 'B', status: 'SUPPRESSED', error_code: 'ALERT_006'},
+          {device_id: 'c', device_name: 'C', status: 'FAILED', error_code: 'ALERT_004'},
+        ],
+      }),
+    ).toEqual({total: 3, reached: 1, suppressed: 1, failed: 1});
   });
 });

@@ -6,6 +6,7 @@
 
 import React, {useEffect, useState} from 'react';
 import {useNavigation} from '@react-navigation/native';
+import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import {ScrollView, StyleSheet, Text, View} from 'react-native';
 
 import {
@@ -19,21 +20,30 @@ import {
   Toast,
 } from '@components/index';
 import {
+  HELP_STRINGS,
   NOTIFICATION_SETTINGS_STRINGS as N,
   SETUP_STRINGS,
 } from '@/constants/strings';
 import {useErrors} from '@hooks/useErrors';
+import {useRunSafely} from '@hooks/useRunSafely';
 import {usePreferences} from '@hooks/usePreferences';
 import type {DeliveryChecks} from '@services/notification';
 import {useRegistration} from '@hooks/useRegistration';
 import {useToast} from '@hooks/useToast';
+import type {AppStackParamList} from '@/navigation/AppNavigator';
 import {borderWidth, colors, spacing, typography} from '@styles/theme';
 
+type Navigation = NativeStackNavigationProp<
+  AppStackParamList,
+  'NotificationSettings'
+>;
+
 export function NotificationSettingsScreen(): React.JSX.Element {
-  const navigation = useNavigation();
+  const navigation = useNavigation<Navigation>();
   const {preferences, isLoading, setPreference} = usePreferences();
   const {errors, clearErrors} = useErrors();
   const {toast, showToast, dismissToast} = useToast();
+  const runSafely = useRunSafely();
   const {
     notificationStatus,
     fixNotifications,
@@ -61,12 +71,19 @@ export function NotificationSettingsScreen(): React.JSX.Element {
     setDirty(true);
   };
 
+  // "Saved" only for what the server saved; a refusal keeps the edit, so
+  // Save can be tried again (PLAY-024). A refusal whose errors are already in
+  // the banner gets no toast as well: one failure, said once.
   const onSave = async (): Promise<void> => {
     setSaving(true);
     try {
-      await setPreference('alert_on_silent', alertOnSilent);
-      setDirty(false);
-      showToast('success', N.SAVED);
+      const outcome = await setPreference('alert_on_silent', alertOnSilent);
+      if (outcome === 'saved') {
+        setDirty(false);
+        showToast('success', N.SAVED);
+      } else if (outcome === 'failed') {
+        showToast('error', N.SAVE_FAILED);
+      }
     } finally {
       setSaving(false);
     }
@@ -86,19 +103,18 @@ export function NotificationSettingsScreen(): React.JSX.Element {
             }
             icon="bell"
             onPress={
-              isSystemOn
-                ? undefined
-                : (): void => {
-                    fixNotifications().catch(() => undefined);
-                  }
+              isSystemOn ? undefined : (): void => runSafely(fixNotifications)
             }
           />
           {deliveryChecks !== null ? (
             <DeliveryRows
               checks={deliveryChecks}
               showDnd={alertOnSilent}
-              onFixPausing={fixPausing}
-              onAllowDnd={allowDnd}
+              onFixPausing={() => runSafely(fixPausing)}
+              onAllowDnd={() => runSafely(allowDnd)}
+              onOpenBatteryHelp={() =>
+                navigation.navigate('Help', {topic: 'battery'})
+              }
             />
           ) : null}
           <SettingsSectionHeader>{N.SECTION_BEHAVIOR}</SettingsSectionHeader>
@@ -125,7 +141,7 @@ export function NotificationSettingsScreen(): React.JSX.Element {
             <Button
               label={isSaving ? N.SAVING : N.SAVE}
               variant="primary"
-              onPress={() => void onSave()}
+              onPress={() => runSafely(onSave)}
               disabled={!isDirty || isSaving || isLoading}
             />
           </View>
@@ -136,18 +152,14 @@ export function NotificationSettingsScreen(): React.JSX.Element {
   );
 }
 
-function run(action: () => Promise<void>): () => void {
-  return (): void => {
-    action().catch(() => undefined);
-  };
-}
-
 interface DeliveryRowsProps {
   checks: DeliveryChecks;
   /** Do Not Disturb matters only to alerts that ring through silent mode. */
   showDnd: boolean;
-  onFixPausing: () => Promise<void>;
-  onAllowDnd: () => Promise<void>;
+  onFixPausing: () => void;
+  onAllowDnd: () => void;
+  /** The maker-specific battery advice (PLAY-039). */
+  onOpenBatteryHelp: () => void;
 }
 
 /**
@@ -160,6 +172,7 @@ function DeliveryRows({
   showDnd,
   onFixPausing,
   onAllowDnd,
+  onOpenBatteryHelp,
 }: DeliveryRowsProps): React.JSX.Element {
   const isPausable = checks.mayBePausedWhenUnused;
   return (
@@ -174,7 +187,7 @@ function DeliveryRows({
             : SETUP_STRINGS.HIBERNATION_ON
         }
         icon="shield"
-        onPress={isPausable ? run(onFixPausing) : undefined}
+        onPress={isPausable ? onFixPausing : undefined}
       />
       {showDnd ? (
         <SettingsRow
@@ -186,9 +199,15 @@ function DeliveryRows({
               : SETUP_STRINGS.DND_NOT_ALLOWED
           }
           icon="moon"
-          onPress={checks.hasDndAccess ? undefined : run(onAllowDnd)}
+          onPress={checks.hasDndAccess ? undefined : onAllowDnd}
         />
       ) : null}
+      <SettingsRow
+        label={HELP_STRINGS.BATTERY_ROW}
+        subLabel={HELP_STRINGS.BATTERY_ROW_SUB}
+        icon="battery"
+        onPress={onOpenBatteryHelp}
+      />
     </>
   );
 }

@@ -214,6 +214,26 @@ describe('Toggle', () => {
 
     expect(onValueChange).toHaveBeenCalledWith(true);
   });
+
+  it('slides only on a change, and stops the slide when unmounted', () => {
+    const {Animated} = require('react-native') as typeof import('react-native');
+    const stop = jest.fn();
+    const timing = jest
+      .spyOn(Animated, 'timing')
+      .mockReturnValue({start: jest.fn(), stop, reset: jest.fn()});
+    const props = {onValueChange: jest.fn(), accessibilityLabel: 'Sound'};
+    const view = render(<Toggle value={false} {...props} />);
+
+    // The knob is drawn in place: nothing to animate on mount.
+    expect(timing).not.toHaveBeenCalled();
+
+    view.rerender(<Toggle value {...props} />);
+    expect(timing).toHaveBeenCalledTimes(1);
+
+    view.unmount();
+    expect(stop).toHaveBeenCalled();
+    timing.mockRestore();
+  });
 });
 
 describe('TextField', () => {

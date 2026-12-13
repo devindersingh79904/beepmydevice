@@ -282,3 +282,74 @@ describe('notification service', () => {
     expect(typeof unsubscribe).toBe('function');
   });
 });
+
+describe('minimum app version (PLAY-045)', () => {
+  const appVersion =
+    require('../src/services/appVersion') as typeof import('../src/services/appVersion');
+  const register = (minAppVersion?: string | null): Promise<unknown> => {
+    api.post.mockResolvedValue({
+      device_id: 'device-1',
+      is_guest: false,
+      device_token: null,
+      network_name: null,
+      status: 'ONLINE',
+      ...(minAppVersion === undefined ? {} : {min_app_version: minAppVersion}),
+    });
+    return deviceService.registerDevice({
+      device_name: 'Pixel 8',
+      device_type: 'android',
+      push_token: 'push-token',
+      wifi_mac: '00:1A:2B:3C:4D:5E',
+    });
+  };
+
+  afterEach(() => appVersion.recordMinimumVersion('0.0.0'));
+
+  it('asks for an update when the server needs a newer app', async () => {
+    const heard: boolean[] = [];
+    const unsubscribe = appVersion.onUpdateRequiredChange(required =>
+      heard.push(required),
+    );
+
+    await register('99.0.0');
+
+    expect(appVersion.isUpdateRequired()).toBe(true);
+    expect(heard).toEqual([true]);
+    unsubscribe();
+  });
+
+  it('tolerates a server that sends no minimum, or an unreadable one', async () => {
+    await register();
+    expect(appVersion.isUpdateRequired()).toBe(false);
+    await register(null);
+    expect(appVersion.isUpdateRequired()).toBe(false);
+    await register('soon');
+    expect(appVersion.isUpdateRequired()).toBe(false);
+  });
+
+  it('stops asking once the minimum is met', async () => {
+    await register('99.0.0');
+    await register('1.0.0');
+    expect(appVersion.isUpdateRequired()).toBe(false);
+  });
+
+  it('opens the Play listing, falling back to the web page', async () => {
+    Platform.OS = 'android';
+    const openURL = jest
+      .spyOn(Linking, 'openURL')
+      .mockRejectedValueOnce(new Error('no Play Store'))
+      .mockResolvedValueOnce(true);
+
+    await appVersion.openStoreListing();
+
+    expect(openURL).toHaveBeenNthCalledWith(
+      1,
+      'market://details?id=com.beepmydevice',
+    );
+    expect(openURL).toHaveBeenNthCalledWith(
+      2,
+      'https://play.google.com/store/apps/details?id=com.beepmydevice',
+    );
+    Platform.OS = 'ios';
+  });
+});

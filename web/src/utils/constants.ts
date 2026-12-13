@@ -3,9 +3,9 @@
  * mobile app are marked, and change in every place at once.
  */
 
-import type {AlertStatus, DeviceStatus, DeviceType} from '@/types/models';
+import type {AlertStatus, DeliveryStatus, DeviceStatus, DeviceType} from '@/types/models';
 
-/** API paths. Unserved features (profile, avatar) are rendered disabled instead. */
+/** API paths. Canvas features with no endpoint (profile, network rename) are not drawn. */
 export const API_ROUTES = {
   REGISTER: '/auth/register',
   LOGIN: '/auth/login',
@@ -61,6 +61,10 @@ export const MIN_PASSWORD_LENGTH = 8;
 export const API_TIMEOUT_MS = 10_000;
 /** Renew the access token this long before it expires. Shared with the mobile app. */
 export const TOKEN_REFRESH_LEEWAY_MS = 60_000;
+/** The Web Lock every tab takes to refresh the session (R-007, `utils/refresh-lock.ts`). */
+export const REFRESH_LOCK_NAME = 'bmd.auth.refresh';
+/** Without Web Locks, how often a tab waiting on another's refresh looks again. */
+export const REFRESH_LEASE_POLL_MS = 250;
 export const CORRELATION_ID_HEADER = 'X-Correlation-ID';
 export const AUTHORIZATION_HEADER = 'Authorization';
 
@@ -115,6 +119,8 @@ export const STORAGE_KEYS = {
   AUTH_TOKEN_EXPIRES_AT: 'bmd.auth.token.expires',
   REFRESH_TOKEN: 'bmd.auth.refresh',
   SESSION: 'bmd.auth.session',
+  /** The cross-tab refresh lease, used only where Web Locks are missing. */
+  REFRESH_LEASE: 'bmd.auth.refresh.lease',
   CORRELATION_ID: 'bmd.correlation.id',
 } as const;
 
@@ -137,8 +143,14 @@ export const ALERT_STATUS_LABEL: Record<AlertStatus, string> = {
   FAILED: 'Failed',
 };
 
-/** Copy for canvas controls drawn disabled because the API cannot serve them yet. */
-export const NOT_YET_AVAILABLE = 'Not available yet — no endpoint for this in Phase 1.';
+/** One target's outcome. SUPPRESSED is worded as the reason: it is not a failure. */
+export const DELIVERY_STATUS_LABEL: Record<DeliveryStatus, string> = {
+  PENDING: 'Pending',
+  SENT: 'Sent',
+  RECEIVED: 'Received',
+  FAILED: 'Failed',
+  SUPPRESSED: 'Notifications off',
+};
 
 /* --- time ---------------------------------------------------------------- */
 

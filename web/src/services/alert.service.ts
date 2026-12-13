@@ -1,7 +1,7 @@
 /** Alerts. A browser can send because the server authorizes on the sender belonging to the network (D12). */
 
 import {ALERT_STRINGS} from '@/constants/strings';
-import type {AlertLog, Device, SendAlertResult} from '@/types/models';
+import type {AlertLog, DeliveryStatus, Device, SendAlertResult} from '@/types/models';
 import type {Paged} from '@/types/api';
 import {
   ACTIVITY_WINDOW_DAYS,
@@ -20,7 +20,8 @@ export function exceedsTargetLimit(deviceIds: readonly string[]): boolean {
 
 /**
  * Send an alert. An empty `deviceIds` targets every device on the network.
- * Sound and vibration are the recipient's preferences, not sent per alert.
+ * Nothing but the targets rides with it: each recipient's own preferences
+ * apply, and a recipient with notifications off comes back SUPPRESSED.
  *
  * @throws RangeError, before any request, when `deviceIds` names more than
  *   `MAX_ALERT_TARGETS` devices: the server would refuse it with a 422.
@@ -49,19 +50,67 @@ export async function listAlertsForDevice(
   return getPaged<AlertLog>(API_ROUTES.ALERT_LOGS_FOR_DEVICE(deviceId), {page, limit});
 }
 
+/** A target's name, or, for one no longer listed or unnamed, its short ID (QUAL-022). */
+function targetName(id: string, device: Device | undefined): string {
+  const name = device?.device_name?.trim();
+  return name !== undefined && name !== ''
+    ? name
+    : ALERT_STRINGS.removedDevice(id.slice(0, SHORT_ID_LENGTH));
+}
+
 /** Resolve an alert's target IDs to names; a removed target keeps its short ID. */
 export function targetNames(alert: AlertLog, devices: Device[]): string[] {
   const byId = new Map(devices.map(device => [device.device_id, device]));
+  return alert.target_devices.map(id => targetName(id, byId.get(id)));
+}
+
+/** One target of a logged alert, with its own outcome. */
+export interface TargetDelivery {
+  deviceId: string;
+  name: string;
+  /** Null for an alert logged before per-target records existed (FEAT-005). */
+  status: DeliveryStatus | null;
+  errorCode: string | null;
+  receivedAt: string | null;
+}
+
+/** Every target of `alert`, in send order, joined with its delivery record if it has one. */
+export function targetDeliveries(alert: AlertLog, devices: Device[]): TargetDelivery[] {
+  const byId = new Map(devices.map(device => [device.device_id, device]));
+  const deliveries = new Map((alert.deliveries ?? []).map(delivery => [delivery.device_id, delivery]));
   return alert.target_devices.map(id => {
-    const device = byId.get(id);
-    const name = device?.device_name?.trim();
-    return name !== undefined && name !== ''
-      ? name
-      : `Removed device (${id.slice(0, SHORT_ID_LENGTH)})`;
+    const delivery = deliveries.get(id);
+    return {
+      deviceId: id,
+      name: targetName(id, byId.get(id)),
+      status: delivery?.status ?? null,
+      errorCode: delivery?.error_code ?? null,
+      receivedAt: delivery?.received_at ?? null,
+    };
   });
 }
 
-export function targetKind(alert: AlertLog): 'Single' | 'Multiple' | 'All' {
+/** How one send went, per device: reached (SENT/RECEIVED), suppressed, failed. */
+export interface SendSummary {
+  total: number;
+  reached: number;
+  suppressed: number;
+  failed: number;
+}
+
+export function summarizeSend(result: SendAlertResult): SendSummary {
+  const tally = (match: (status: DeliveryStatus) => boolean): number =>
+    result.delivery_status.filter(entry => match(entry.status)).length;
+  return {
+    total: result.delivery_status.length,
+    reached: tally(status => status === 'SENT' || status === 'RECEIVED'),
+    suppressed: tally(status => status === 'SUPPRESSED'),
+    failed: tally(status => status === 'FAILED'),
+  };
+}
+
+/** The log stores the resolved targets, so a whole-network alert reads as Multiple. */
+export function targetKind(alert: AlertLog): 'Single' | 'Multiple' {
   return alert.target_devices.length === 1 ? 'Single' : 'Multiple';
 }
 
@@ -122,13 +171,60 @@ export function sentToday(alerts: AlertLog[], now: number = Date.now()): number 
   return alerts.filter(alert => Date.parse(alert.created_at) >= midnight.getTime()).length;
 }
 
-/** Percentage of fetched alerts not FAILED; null for an empty sample, where "0%" would mislead. */
-export function deliveryRate(alerts: AlertLog[]): number | null {
-  if (alerts.length === 0) {
-    return null;
+/** The Activity screen's delivery figure over a sample of alerts. */
+export interface DeliveryStats {
+  /** Percent of measured pushes that reached the provider or the phone; null when none was measured. */
+  rate: number | null;
+  /** Pushes the rate is over. */
+  measured: number;
+  /** Targets skipped because their owner turned notifications off: not failures, so not measured. */
+  suppressed: number;
+}
+
+/** Each outcome an alert contributes: its deliveries, or for an older alert its overall status. */
+function outcomesOf(alert: AlertLog): DeliveryStatus[] {
+  const deliveries = alert.deliveries ?? [];
+  if (deliveries.length > 0) {
+    return deliveries.map(delivery => delivery.status);
   }
-  const delivered = alerts.filter(alert => alert.status !== 'FAILED').length;
-  return Math.round((delivered / alerts.length) * 100);
+  // Before per-target records, FAILED could not tell suppression from failure; it counts as one push.
+  return [alert.status];
+}
+
+/**
+ * Delivery over the sample, counted per target where deliveries exist. A
+ * suppressed target is reported apart, since nothing was meant to reach it,
+ * and a pending one is not counted yet.
+ */
+export function deliveryStats(alerts: AlertLog[]): DeliveryStats {
+  const outcomes = alerts.flatMap(outcomesOf);
+  const suppressed = outcomes.filter(status => status === 'SUPPRESSED').length;
+  const measured = outcomes.filter(status => status !== 'SUPPRESSED' && status !== 'PENDING');
+  const reached = measured.filter(status => status === 'SENT' || status === 'RECEIVED').length;
+  return {
+    rate: measured.length === 0 ? null : Math.round((reached / measured.length) * 100),
+    measured: measured.length,
+    suppressed,
+  };
+}
+
+/** An outcome the Alerts filter can pick. */
+export type OutcomeFilter = 'all' | 'SENT' | 'RECEIVED' | 'FAILED' | 'SUPPRESSED';
+
+/**
+ * True when any target of `alert` had `outcome`, read from its deliveries; an
+ * older alert without them matches on its overall status, and never on
+ * SUPPRESSED, which it could not record.
+ */
+export function matchesOutcome(alert: AlertLog, outcome: OutcomeFilter): boolean {
+  if (outcome === 'all') {
+    return true;
+  }
+  const deliveries = alert.deliveries ?? [];
+  if (deliveries.length === 0) {
+    return alert.status === outcome;
+  }
+  return deliveries.some(delivery => delivery.status === outcome);
 }
 
 /** The device targeted most often in this sample, with its count. */
@@ -157,12 +253,8 @@ export function mostAlerted(
   }
 
   const device = devices.find(candidate => candidate.device_id === bestId);
-  const name = device?.device_name?.trim();
   return {
-    name:
-      name !== undefined && name !== ''
-        ? name
-        : `Removed device (${bestId.slice(0, SHORT_ID_LENGTH)})`,
+    name: targetName(bestId, device),
     count: bestCount,
   };
 }

@@ -1,6 +1,6 @@
 # API Reference
 
-Base URL: `http://localhost:8000` (dev) · `https://beepmydevice.com` (prod)
+Base URL: `http://localhost:8000` (dev) · `https://api.beepmydevice.com` (prod; the dashboard reaches it as `/api/v1/...` through its own nginx, which strips the prefix)
 Interactive docs: `/docs` (disabled in production)
 
 ---
@@ -134,6 +134,7 @@ the proxy's address.
 | Invite redemption (`/networks/join`, `invite_code` at registration) | 10 / 15 minutes | address |
 | `POST /devices/scan` | 30 / 15 minutes | address |
 | `PUT /devices/{id}/heartbeat` | 10 / minute, counted after authentication | device |
+| `POST /alerts/{alert_id}/received` | 60 / minute, counted before authentication | address |
 
 The numbers are named constants in `backend/src/utils/constants.py`.
 
@@ -338,15 +339,28 @@ guest's is ignored. `invite_code` wins if both are sent.
 
 ```json
 { "device_id": "uuid", "is_guest": false, "device_token": null,
-  "network_name": "Home-WiFi", "status": "ONLINE" }
+  "network_name": "Home-WiFi", "status": "ONLINE", "min_app_version": "1.0.0",
+  "is_network_admin": false }
 ```
+
+`is_network_admin` is true when the caller administers the network the device
+is now on, which is when `POST /devices/scan` from this phone is
+accepted; the app shows Scan only then (FE-014). Always false for a guest.
+Additive: an app that predates it ignores it, and an app that finds it missing
+(an older API) keeps showing Scan and lets the server answer.
 
 **Without a token — guest device**
 
 ```json
 { "device_id": "uuid", "is_guest": true, "device_token": "…",
-  "network_name": "Home-WiFi", "status": "ONLINE" }
+  "network_name": "Home-WiFi", "status": "ONLINE", "min_app_version": "1.0.0" }
 ```
+
+`min_app_version` (both cases) is the oldest app version this API still
+serves, as `MAJOR.MINOR.PATCH` (PLAY-045). An app whose own version is lower
+asks its user to update. It comes from the `MIN_APP_VERSION` setting (default
+`DEFAULT_MIN_APP_VERSION`, `1.0.0`; anything but `MAJOR.MINOR.PATCH` refuses to
+boot) and is raised together with a breaking API change.
 
 **A BSSID alone never admits anyone to another account's network** (decision
 D1 in `docs/AUDIT.md`). A network is identified by its admin plus its BSSID, so
@@ -547,14 +561,50 @@ Returns `200`:
 ```json
 {
   "alert_id": "uuid",
+  "status": "SENT",
   "delivery_status": [
     { "device_id": "uuid-1", "device_name": "Samsung S24", "status": "SENT", "error_code": null },
-    { "device_id": "uuid-2", "device_name": "iPad", "status": "FAILED", "error_code": "ALERT_004" }
+    { "device_id": "uuid-2", "device_name": "iPad", "status": "FAILED", "error_code": "ALERT_004" },
+    { "device_id": "uuid-3", "device_name": "Pixel", "status": "SUPPRESSED", "error_code": "ALERT_006" }
   ]
 }
 ```
 
 Status is reported per device, so one failed push does not fail the others.
+Each line is the stored delivery row, so it always matches the history. A
+device's `status` is `SENT` (the provider accepted the push), `RECEIVED` (the
+phone acknowledged before the provider answered), `FAILED` (`error_code` says
+why) or `SUPPRESSED` (its owner turned notifications off, `ALERT_006`; nothing
+was sent, and that is not a failure). The overall `status` is `RECEIVED` once
+any target acknowledged, else `SENT` when any push was accepted, else `FAILED`;
+a partial delivery is `SENT` with the failures listed per device. When every
+target was suppressed the message says notifications are off rather than
+"could not be delivered".
+
+A target deleted while its push was in flight takes its delivery row with it,
+so it is **left out** of `delivery_status`, which can therefore be shorter than
+the target list (or empty), and the overall `status` is settled from the rows
+that remain. It is still listed in the alert's `target_devices`.
+
+Likewise, an alert deleted while its pushes were in flight -- its sender's
+account deletion cascades to the alert and every delivery row -- leaves nothing
+to report: the send still answers `200` with overall `status` `FAILED` and an
+empty `delivery_status`, not a `500`.
+
+**Receipts (FEAT-004).** The alert, and one `PENDING` delivery per target, are
+written before any push, so every push carries `alert_id` and the target's
+`device_id` in its data (beside `type`, `title`, `body` and the style flags).
+The app acknowledges with `POST /alerts/{alert_id}/received`, below, which
+moves the delivery to `RECEIVED` and the alert's overall status to `RECEIVED`.
+Should the API die between writing those rows and recording the outcomes, its
+periodic pass fails any delivery still `PENDING` past its alert's stale cutoff
+with `PUSH_001`, and the alert with it unless another target was reached. The
+cutoff is twice that alert's own worst-case send time, `ceil(targets / 10)`
+waves of up to 36 s, so 72 s a wave (`ALERT_DELIVERY_STALE_SECONDS_PER_WAVE`);
+never less than `ALERT_DELIVERY_STALE_SECONDS` (twelve minutes): a whole-network
+send has no target cap, and one still in flight is never overtaken. The pass
+skips any row a send has locked to record its outcome, and both lock deliveries
+in key order, so they cannot deadlock.
 
 An empty `device_ids` targets every device `GET /devices/list` shows the
 caller, **guests included**.
@@ -594,9 +644,43 @@ of being put down, while FCM and APNs deliver to a phone that is asleep or
 locked. `UNKNOWN` is the bar, and it is a different claim: the device answered
 from a *different* WiFi MAC, so the proximity guarantee no longer covers it.
 
+### POST /alerts/{alert_id}/received
+
+Called by the app when an alert push arrives, in every app state (foreground,
+background, killed). The body is the `device_id` the push carried:
+
+```json
+{ "device_id": "uuid" }
+```
+
+Authorised by **that device's own device token** (a guest) or **its owner's
+user token**, and limited to 60 a minute per address (`RATE_001`, see Rate
+limits). Returns `200`:
+
+```json
+{ "alert_id": "uuid", "device_id": "uuid", "recorded": true }
+```
+
+Only a `PENDING` or `SENT` delivery becomes `RECEIVED` (a phone may answer
+before the provider does; the later provider answer does not undo it).
+Idempotent: a repeat answers `200` with `recorded: false` and changes nothing.
+
+Errors: `AUTH_002`/`AUTH_003` token expired, invalid or its session ended
+(401) · `ALERT_007` no such alert for this device, **or** the caller does not
+speak for the device (404; one answer for both, so IDs cannot be probed, and
+never an `AUTH_*` code, so a stray receipt never signs the app out) ·
+`ALERT_008` the push to this device failed or was suppressed, so it cannot
+have been received (409).
+
 ### GET /alerts/logs
 
-Query: `page`, `limit`. Returns the caller's alert history, newest first.
+Query: `page`, `limit`. Returns the caller's alert history, newest first. Each
+entry has `alert_id`, `target_devices`, `status` (`SENT`, `RECEIVED` or
+`FAILED`), `created_at` and `deliveries`: one
+`{device_id, status, error_code, received_at}` per target, `status` being
+`PENDING`, `SENT`, `RECEIVED`, `FAILED` or `SUPPRESSED` (FEAT-005). Alerts sent
+before per-target records existed have an empty `deliveries`; a removed
+device's delivery goes with it, while `target_devices` keeps its ID.
 
 Alert history is kept 90 days (`ALERT_LOG_RETENTION_DAYS`); older rows are
 deleted by the API's periodic pass, at most once an hour
@@ -608,6 +692,8 @@ Query: `page`, `limit`. Returns the alerts that targeted one device, newest
 first. Scoped by network membership (D12) rather than ownership, so anyone in
 the network can read a guest device's history — a guest has no owner — and to the device's
 current network, so alerts sent on a network it has since left are not shown.
+Entries carry `deliveries` as above, so the device's own outcome is the entry
+whose `device_id` is this device, not the alert's overall `status`.
 
 Errors: `DEVICE_001` not found · `AUTH_004` device on another network.
 
@@ -751,6 +837,9 @@ user.
 | `ALERT_003` | Permission denied | Banner |
 | `ALERT_004` | Push notification failed | Banner |
 | `ALERT_005` | Guest cannot send alerts | Banner |
+| `ALERT_006` | Notifications are off on the target device (per device in `POST /alerts/send`) | Show beside the device; not a failure |
+| `ALERT_007` | Alert not found for this device (receipt) | None; the app ignores it |
+| `ALERT_008` | Alert was not delivered to this device (receipt) | None; the app ignores it |
 | `INVITE_001` | Invite code invalid, expired, revoked or used | Show under the code field |
 | `INVITE_002` | Joining needs an invite code | Show under the code field |
 | `INVITE_003` | No network to invite to | Banner |
@@ -775,5 +864,8 @@ appended.
 
 ## Health
 
-`GET /health` returns `{"status": "ok", "environment": "…"}`. No auth required.
-Used by the load balancer and the Docker healthcheck.
+`GET /health` (and `HEAD /health`) returns `{"status": "ok"}`. No auth
+required. Used by the load balancer, the Docker healthcheck and uptime
+monitors. It is the one route outside the response envelope, so probes can
+match a fixed body, and it does not name the environment (DEP-013). It is
+liveness only: it does not touch the database.

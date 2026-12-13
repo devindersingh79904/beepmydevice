@@ -1,10 +1,13 @@
 import {
   getSubnetPrefix,
   identifyType,
+  scanMdns,
   scanNetwork,
   sweepSubnet,
 } from '../src/services/discovery';
 import {
+  MDNS_PER_TYPE_MS,
+  MDNS_SERVICE_TYPES,
   MDNS_TIMEOUT_MS,
   SWEEP_CONCURRENCY,
   SWEEP_LAST_HOST,
@@ -224,6 +227,23 @@ describe('scanNetwork', () => {
     expect(found[0].discovered_via).toBe('MDNS');
   });
 
+  it('sweeps while mDNS browses, not after it', async () => {
+    global.fetch = jest.fn(async () =>
+      Promise.reject(new Error('unreachable')),
+    ) as unknown as typeof fetch;
+
+    const scanning = scanNetwork();
+    // Well inside the first mDNS window.
+    await jest.advanceTimersByTimeAsync(MDNS_PER_TYPE_MS / 2);
+    expect(global.fetch).toHaveBeenCalled();
+
+    // Done once the longer of the two is, not the sum of both.
+    await jest.advanceTimersByTimeAsync(
+      Math.max(MDNS_TIMEOUT_MS, WHOLE_SWEEP_MS),
+    );
+    expect(await scanning).toEqual([]);
+  });
+
   it('still sweeps when mDNS finds nothing at all', async () => {
     global.fetch = jest.fn(async (url: string) =>
       url === 'http://192.168.1.9/'
@@ -236,5 +256,112 @@ describe('scanNetwork', () => {
     const found = await scanning;
 
     expect(found.map(item => item.ip_address)).toEqual(['192.168.1.9']);
+  });
+
+  it('keeps what mDNS found when the sweep rejects', async () => {
+    const Zeroconf = jest.requireMock('react-native-zeroconf').default;
+    Zeroconf.mockImplementationOnce(() => ({
+      on: (event: string, handler: (service: unknown) => void) => {
+        if (event === 'resolved') {
+          handler({name: 'Living Room TV', addresses: ['192.168.1.7']});
+        }
+      },
+      scan: jest.fn(),
+      stop: jest.fn(),
+      removeDeviceListeners: jest.fn(),
+    }));
+    // sweepSubnet rejects: the address lookup it starts with fails.
+    NetworkInfo.getIPV4Address.mockRejectedValueOnce(new Error('no wifi'));
+    global.fetch = jest.fn() as unknown as typeof fetch;
+
+    const scanning = scanNetwork();
+    await jest.advanceTimersByTimeAsync(MDNS_TIMEOUT_MS);
+    const found = await scanning;
+
+    expect(found.map(item => item.ip_address)).toEqual(['192.168.1.7']);
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it('keeps what the sweep found when mDNS rejects', async () => {
+    const Zeroconf = jest.requireMock('react-native-zeroconf').default;
+    Zeroconf.mockImplementationOnce(() => {
+      throw new Error('mDNS unavailable');
+    });
+    global.fetch = jest.fn(async (url: string) =>
+      url === 'http://192.168.1.9/'
+        ? ({ok: true} as Response)
+        : Promise.reject(new Error('unreachable')),
+    ) as unknown as typeof fetch;
+
+    const scanning = scanNetwork();
+    await jest.advanceTimersByTimeAsync(WHOLE_SWEEP_MS);
+    const found = await scanning;
+
+    expect(found.map(item => item.ip_address)).toEqual(['192.168.1.9']);
+  });
+
+  it('throws when both scans reject, rather than report nothing found', async () => {
+    const Zeroconf = jest.requireMock('react-native-zeroconf').default;
+    const mdnsFailure = new Error('mDNS unavailable');
+    Zeroconf.mockImplementationOnce(() => {
+      throw mdnsFailure;
+    });
+    NetworkInfo.getIPV4Address.mockRejectedValueOnce(new Error('no wifi'));
+    global.fetch = jest.fn() as unknown as typeof fetch;
+
+    await expect(scanNetwork()).rejects.toBe(mdnsFailure);
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe('scanMdns (R-006)', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  it('browses one service type at a time, stopping each before the next', async () => {
+    const calls: string[] = [];
+    const Zeroconf = jest.requireMock('react-native-zeroconf').default;
+    Zeroconf.mockImplementationOnce(() => ({
+      on: jest.fn(),
+      scan: (type: string) => calls.push(`scan ${type}`),
+      stop: () => calls.push('stop'),
+      removeDeviceListeners: jest.fn(),
+    }));
+
+    const scanning = scanMdns();
+    await jest.advanceTimersByTimeAsync(MDNS_PER_TYPE_MS / 2);
+    // Halfway through the first window, only the first type is out.
+    expect(calls).toEqual([`scan ${MDNS_SERVICE_TYPES[0]}`]);
+    await jest.advanceTimersByTimeAsync(MDNS_TIMEOUT_MS);
+    await scanning;
+
+    expect(calls).toEqual(
+      MDNS_SERVICE_TYPES.flatMap(type => [`scan ${type}`, 'stop']),
+    );
+  });
+
+  it('keeps the services resolved during any window, by IPv4 address', async () => {
+    let resolved: (service: unknown) => void = () => undefined;
+    const Zeroconf = jest.requireMock('react-native-zeroconf').default;
+    Zeroconf.mockImplementationOnce(() => ({
+      on: (event: string, handler: (service: unknown) => void) => {
+        if (event === 'resolved') {
+          resolved = handler;
+        }
+      },
+      scan: jest.fn(),
+      stop: jest.fn(),
+      removeDeviceListeners: jest.fn(),
+    }));
+
+    const scanning = scanMdns();
+    resolved({name: 'Printer', addresses: ['fe80::1', '192.168.1.20']});
+    resolved({name: 'No v4', addresses: ['fe80::2']});
+    resolved('garbage');
+    await jest.advanceTimersByTimeAsync(MDNS_TIMEOUT_MS);
+
+    expect((await scanning).map(found => found.ip_address)).toEqual([
+      '192.168.1.20',
+    ]);
   });
 });

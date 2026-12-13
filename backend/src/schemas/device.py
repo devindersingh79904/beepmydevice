@@ -80,3 +80,10 @@ class DeviceRegisterResponse(BaseModel):
     # The network joined, so the app can say where it now rings.
     network_name: str | None = None
     status: DeviceStatus
+    # The oldest app version the API still serves, MAJOR.MINOR.PATCH (PLAY-045);
+    # an app older than this asks its user to update.
+    min_app_version: str
+    # Whether the caller administers the network this device is now on, so the
+    # app offers Scan only where POST /devices/scan would accept it (FE-014).
+    # Always false for a guest.
+    is_network_admin: bool = False

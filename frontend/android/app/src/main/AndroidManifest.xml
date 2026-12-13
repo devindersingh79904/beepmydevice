@@ -22,6 +22,19 @@
          ring through Do Not Disturb. Never requested silently. -->
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
 
+    <!-- Merged in by libraries and never used, so removed from the shipped
+         manifest: every permission is something the Play listing and Data
+         safety form have to account for.
+         - USE_BIOMETRIC / USE_FINGERPRINT come from react-native-keychain; the
+           app stores its session without any biometric prompt (R-014).
+         - BIND_GET_INSTALL_REFERRER_SERVICE comes from react-native-device-info,
+           whose install-referrer call the app never makes (PLAY-030). -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" tools:node="remove" />
+    <uses-permission android:name="android.permission.USE_FINGERPRINT" tools:node="remove" />
+    <uses-permission
+        android:name="com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE"
+        tools:node="remove" />
+
     <application
       android:name=".MainApplication"
       android:label="@string/app_name"
@@ -59,6 +72,16 @@
         android:name="com.google.firebase.messaging.default_notification_color"
         android:resource="@color/notification_color"
         tools:replace="android:resource" />
+      <!-- Google Sign-In, merged in from play-services-auth through
+           @react-native-firebase/app. The app has no Google sign-in, and the
+           revocation service is exported, so both go (PLAY-031). FCM does not
+           use either. -->
+      <activity
+        android:name="com.google.android.gms.auth.api.signin.internal.SignInHubActivity"
+        tools:node="remove" />
+      <service
+        android:name="com.google.android.gms.auth.api.signin.RevocationBoundService"
+        tools:node="remove" />
       <!-- The alert's Stop action. Not exported: only the app's own
            PendingIntent reaches it. -->
       <receiver

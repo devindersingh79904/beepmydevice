@@ -57,6 +57,23 @@ export const INVITE_ERROR_CODES = {
   NOT_FOUND: 'INVITE_005',
 } as const;
 
+/**
+ * Alert failures. Must match the ALERT_* codes in
+ * `backend/src/utils/constants.py` (docs/API.md). NOTIFICATIONS_OFF arrives per
+ * device in a send result and is not a failure; NOT_FOUND and NOT_DELIVERED
+ * answer a receipt, and the app ignores them.
+ */
+export const ALERT_ERROR_CODES = {
+  DIFFERENT_NETWORKS: 'ALERT_001',
+  NO_TARGETS: 'ALERT_002',
+  PERMISSION_DENIED: 'ALERT_003',
+  PUSH_FAILED: 'ALERT_004',
+  GUEST_CANNOT_SEND: 'ALERT_005',
+  NOTIFICATIONS_OFF: 'ALERT_006',
+  NOT_FOUND: 'ALERT_007',
+  NOT_DELIVERED: 'ALERT_008',
+} as const;
+
 /** Membership failures. Must match the NETWORK_* codes in `backend/src/utils/constants.py`. */
 export const NETWORK_ERROR_CODES = {
   MEMBER_NOT_FOUND: 'NETWORK_001',

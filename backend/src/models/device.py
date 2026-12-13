@@ -4,12 +4,20 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, func, text
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String, func, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.database import Base
-from src.utils.constants import PUSH_TOKEN_MAX_LENGTH, TERMS_VERSION_MAX_LENGTH, DeviceStatus
+from src.models.checks import one_of
+from src.utils.constants import (
+    MAX_BATTERY_LEVEL,
+    MIN_BATTERY_LEVEL,
+    PUSH_TOKEN_MAX_LENGTH,
+    TERMS_VERSION_MAX_LENGTH,
+    DeviceStatus,
+    DeviceType,
+)
 
 if TYPE_CHECKING:
     from src.models.user import User
@@ -39,6 +47,13 @@ class Device(Base):
             "push_token",
             unique=True,
             postgresql_where=text("push_token IS NOT NULL"),
+        ),
+        # DB-011: UNKNOWN is the alert gate, so a stray value must not get in.
+        one_of("status", DeviceStatus, "ck_devices_status"),
+        one_of("device_type", DeviceType, "ck_devices_device_type"),
+        CheckConstraint(
+            f"battery_level BETWEEN {MIN_BATTERY_LEVEL} AND {MAX_BATTERY_LEVEL}",
+            name="ck_devices_battery_level",
         ),
     )
 

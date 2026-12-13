@@ -1,8 +1,3 @@
-# check=skip=SecretsUsedInArgOrEnv
-#
-# The VITE_FIREBASE_* args trip that check by name but are public: Vite inlines
-# them into the bundle. Real secrets live in backend/.env.
-
 # BeepMyDevice web dashboard: Node builds the bundle, nginx serves it.
 #
 #   docker build -t beepmydevice-web ./web
@@ -28,30 +23,39 @@ COPY . .
 # /ws/status on the same origin, which nginx proxies.
 ARG VITE_API_BASE_URL
 ARG VITE_WS_URL
-ARG VITE_FIREBASE_API_KEY
-ARG VITE_FIREBASE_AUTH_DOMAIN
-ARG VITE_FIREBASE_PROJECT_ID
-ARG VITE_FIREBASE_STORAGE_BUCKET
-ARG VITE_FIREBASE_MESSAGING_SENDER_ID
-ARG VITE_FIREBASE_APP_ID
-ARG VITE_FIREBASE_VAPID_KEY
 ENV VITE_API_BASE_URL=$VITE_API_BASE_URL \
-    VITE_WS_URL=$VITE_WS_URL \
-    VITE_FIREBASE_API_KEY=$VITE_FIREBASE_API_KEY \
-    VITE_FIREBASE_AUTH_DOMAIN=$VITE_FIREBASE_AUTH_DOMAIN \
-    VITE_FIREBASE_PROJECT_ID=$VITE_FIREBASE_PROJECT_ID \
-    VITE_FIREBASE_STORAGE_BUCKET=$VITE_FIREBASE_STORAGE_BUCKET \
-    VITE_FIREBASE_MESSAGING_SENDER_ID=$VITE_FIREBASE_MESSAGING_SENDER_ID \
-    VITE_FIREBASE_APP_ID=$VITE_FIREBASE_APP_ID \
-    VITE_FIREBASE_VAPID_KEY=$VITE_FIREBASE_VAPID_KEY
+    VITE_WS_URL=$VITE_WS_URL
 
-RUN npm run build
+# A release build refuses legal/documents.json while it still holds a
+# [PLACEHOLDER] (R-003): the image is what gets deployed. For a local image
+# before the owner has filled them, and only then:
+#   docker build --build-arg ALLOW_LEGAL_PLACEHOLDERS=true -t beepmydevice-web ./web
+# Exactly true or false, anything else fails the build, so the label below
+# always says which build ran ("yes" would otherwise build a release image
+# labelled "yes").
+ARG ALLOW_LEGAL_PLACEHOLDERS=false
+RUN case "$ALLOW_LEGAL_PLACEHOLDERS" in \
+      true) \
+        echo "WARNING: ALLOW_LEGAL_PLACEHOLDERS=true; this image must not be deployed." && npm run build ;; \
+      false) \
+        npm run build:release ;; \
+      *) \
+        echo "ALLOW_LEGAL_PLACEHOLDERS must be true or false, not '$ALLOW_LEGAL_PLACEHOLDERS'." >&2; exit 1 ;; \
+    esac
 
 # --- serve ------------------------------------------------------------------
 # nginx 1.30, the stable branch.
 FROM nginx:1.30-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3 AS serve
 
 COPY --from=build /app/dist /usr/share/nginx/html
+
+# Marks the image so a deploy can refuse one built with placeholder legal
+# documents:  docker image inspect --format \
+#   '{{ index .Config.Labels "org.beepmydevice.legal-placeholders" }}' beepmydevice-web
+# An ARG is scoped to its stage, so it is declared again here; the build stage
+# has already refused any value but true or false.
+ARG ALLOW_LEGAL_PLACEHOLDERS=false
+LABEL org.beepmydevice.legal-placeholders=$ALLOW_LEGAL_PLACEHOLDERS
 
 # templates/, not conf.d/: envsubst runs on start, so the API address is a
 # deployment setting.

@@ -1,4 +1,13 @@
-/** Login. VAL_* errors highlight their field; the rest go to the banner. */
+/**
+ * Login. VAL_* errors highlight their field; the rest go to the banner.
+ *
+ * Setup notices appear here only for a guest: a phone with a device ID while
+ * signed out, which still receives alerts and has no other screen to be told
+ * on that a revoked permission stopped them. Signing out clears the device ID
+ * on the phone, so anyone else sees the canvas's Login unchanged. They sit
+ * below the form, so one appearing while somebody types moves nothing above
+ * it.
+ */
 
 import React, {useState} from 'react';
 import {useNavigation} from '@react-navigation/native';
@@ -18,6 +27,7 @@ import {INVITE_STRINGS} from '@/constants/strings';
 import {useAuth} from '@hooks/useAuth';
 import {useErrors} from '@hooks/useErrors';
 import {useRegistration} from '@hooks/useRegistration';
+import {useRunSafely} from '@hooks/useRunSafely';
 import {useSetupNotices} from '@hooks/useSetupNotices';
 import type {AuthStackParamList} from '@/navigation/AuthNavigator';
 import {colors, spacing, typography} from '@styles/theme';
@@ -30,9 +40,10 @@ export function LoginScreen(): React.JSX.Element {
   const navigation = useNavigation<Navigation>();
   const {login} = useAuth();
   const {errors, fieldErrors, clearErrors} = useErrors();
-  // Only a phone that joined as a guest has anything to ring.
+  const runSafely = useRunSafely();
   const {deviceId} = useRegistration();
   const notices = useSetupNotices();
+  const showNotices = deviceId !== null && notices.length > 0;
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -63,7 +74,6 @@ export function LoginScreen(): React.JSX.Element {
   return (
     <Screen>
       <ErrorAlert errors={errors} onDismiss={clearErrors} />
-      {deviceId !== null ? <PermissionNotices notices={notices} /> : null}
       <FormScrollView contentContainerStyle={styles.content}>
         <View style={styles.logo}>
           <Logo variant="auth" />
@@ -105,7 +115,11 @@ export function LoginScreen(): React.JSX.Element {
           <Text style={styles.link}>Forgot password?</Text>
         </Pressable>
 
-        <Button label="Sign in" onPress={onSubmit} isLoading={isSubmitting} />
+        <Button
+          label="Sign in"
+          onPress={() => runSafely(onSubmit)}
+          isLoading={isSubmitting}
+        />
 
         <View style={styles.footer}>
           <Text style={styles.footerText}>Don't have an account? </Text>
@@ -124,6 +138,12 @@ export function LoginScreen(): React.JSX.Element {
             <Text style={styles.link}>{INVITE_STRINGS.LOGIN_LINK}</Text>
           </Pressable>
         </View>
+
+        {showNotices ? (
+          <View style={styles.notices} testID="login-guest-notices">
+            <PermissionNotices notices={notices} />
+          </View>
+        ) : null}
       </FormScrollView>
     </Screen>
   );
@@ -160,4 +180,5 @@ const styles = StyleSheet.create({
     marginTop: spacing.s16,
   },
   footerText: {...typography.body, color: colors.textSecondary},
+  notices: {marginTop: spacing.s24},
 });

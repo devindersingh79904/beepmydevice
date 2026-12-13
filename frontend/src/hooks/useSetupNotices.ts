@@ -1,11 +1,12 @@
 /** What stops this phone being found or beeped, as notices with one fix each. */
 
-import {useMemo} from 'react';
+import {useCallback, useMemo} from 'react';
 
 import type {PermissionNoticeProps} from '@components/PermissionNotice';
 import {SETUP_STRINGS as T} from '@/constants/strings';
 import type {LocationIssue} from '@hooks/useDeviceRegistration';
 import {useRegistration} from '@hooks/useRegistration';
+import {useRunSafely} from '@hooks/useRunSafely';
 
 export type SetupNotice = PermissionNoticeProps & {key: string};
 
@@ -35,12 +36,6 @@ const LOCATION_COPY: Record<
   },
 };
 
-function run(action: () => Promise<void>): () => void {
-  return (): void => {
-    action().catch(() => undefined);
-  };
-}
-
 export function useSetupNotices(): SetupNotice[] {
   const {
     locationIssue,
@@ -51,6 +46,11 @@ export function useSetupNotices(): SetupNotice[] {
     fixPausing,
   } = useRegistration();
   const mayBePaused = deliveryChecks?.mayBePausedWhenUnused === true;
+  const runSafely = useRunSafely();
+  const run = useCallback(
+    (action: () => Promise<void>) => (): void => runSafely(action),
+    [runSafely],
+  );
 
   return useMemo((): SetupNotice[] => {
     const notices: SetupNotice[] = [];
@@ -91,5 +91,6 @@ export function useSetupNotices(): SetupNotice[] {
     locationIssue,
     mayBePaused,
     notificationStatus,
+    run,
   ]);
 }
