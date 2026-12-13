@@ -11,7 +11,12 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from src.database import Base
 from src.models.checks import one_of
 from src.utils.constants import (
+    DEVICE_NAME_MAX_LENGTH,
+    ENUM_COLUMN_LENGTH,
+    INSTALL_ID_MAX_LENGTH,
+    MAC_COLUMN_LENGTH,
     MAX_BATTERY_LEVEL,
+    OS_VERSION_MAX_LENGTH,
     MIN_BATTERY_LEVEL,
     PUSH_TOKEN_MAX_LENGTH,
     TERMS_VERSION_MAX_LENGTH,
@@ -73,17 +78,20 @@ class Device(Base):
         nullable=False,
         index=True,
     )
-    device_name: Mapped[str | None] = mapped_column(String(255))
-    device_type: Mapped[str] = mapped_column(String(50), nullable=False)
-    device_os_version: Mapped[str | None] = mapped_column(String(50))
+    # Required by POST /devices/register, so NOT NULL here too (DB-014, migration 0016).
+    device_name: Mapped[str] = mapped_column(String(DEVICE_NAME_MAX_LENGTH), nullable=False)
+    device_type: Mapped[str] = mapped_column(String(ENUM_COLUMN_LENGTH), nullable=False)
+    device_os_version: Mapped[str | None] = mapped_column(String(OS_VERSION_MAX_LENGTH))
     push_token: Mapped[str | None] = mapped_column(String(PUSH_TOKEN_MAX_LENGTH))
-    install_id: Mapped[str | None] = mapped_column(String(255))
+    install_id: Mapped[str | None] = mapped_column(String(INSTALL_ID_MAX_LENGTH))
     battery_level: Mapped[int | None] = mapped_column(Integer)
-    status: Mapped[str] = mapped_column(String(50), default=DeviceStatus.OFFLINE.value)
+    status: Mapped[str] = mapped_column(
+        String(ENUM_COLUMN_LENGTH), default=DeviceStatus.OFFLINE.value
+    )
     last_heartbeat: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # The BSSID of the last registration or heartbeat, so a move between networks
     # can tell at once whether the phone is at its new home.
-    last_bssid: Mapped[str | None] = mapped_column(String(255))
+    last_bssid: Mapped[str | None] = mapped_column(String(MAC_COLUMN_LENGTH))
     # Set for guests only, who accept the terms with no account to record it on (D11).
     terms_version: Mapped[str | None] = mapped_column(String(TERMS_VERSION_MAX_LENGTH))
     terms_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

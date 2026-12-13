@@ -55,6 +55,9 @@ python_files = ["test_*.py"]
 addopts = "-v --strict-markers"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+# pytest-timeout (BE-028): no test takes near this, so reaching it means a hang.
+# WebSocket frames have their own, shorter deadline (tests/conftest.py).
+timeout = 120
 
 [tool.coverage.run]
 source = ["src"]

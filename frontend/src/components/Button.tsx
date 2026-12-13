@@ -32,6 +32,8 @@ interface ButtonProps {
   alignStart?: boolean;
   style?: StyleProp<ViewStyle>;
   accessibilityHint?: string;
+  /** Defaults to `label`; set when the label alone is ambiguous in a list. */
+  accessibilityLabel?: string;
 }
 
 const DISABLED_OPACITY = 0.45;
@@ -52,6 +54,7 @@ export function Button({
   alignStart = false,
   style,
   accessibilityHint,
+  accessibilityLabel,
 }: ButtonProps): React.JSX.Element {
   const isInert = disabled || isLoading;
 
@@ -60,6 +63,7 @@ export function Button({
       accessibilityRole="button"
       accessibilityState={{disabled: isInert, busy: isLoading}}
       accessibilityHint={accessibilityHint}
+      accessibilityLabel={accessibilityLabel}
       disabled={isInert}
       onPress={onPress}
       style={({pressed}) => [

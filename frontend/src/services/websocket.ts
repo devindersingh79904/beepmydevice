@@ -3,7 +3,9 @@
  *
  * The access token is read, and renewed if about to expire, each time a socket
  * opens: a reconnect hours later must not present a dead token. The server
- * closes the socket when its session ends (SEC-015).
+ * closes the socket when its session ends (SEC-015), and with WS_SUPERSEDED
+ * when the session opened too many (BE-030): that one is not retried on its
+ * own, only by reconnectNow.
  */
 
 import Config from 'react-native-config';
@@ -14,6 +16,7 @@ import {
   WS_MAX_RECONNECT_ATTEMPTS,
   WS_RECONNECT_BASE_DELAY_MS,
   WS_RECONNECT_MAX_DELAY_MS,
+  WS_SUPERSEDED,
 } from '@utils/constants';
 import {getFreshAccessToken} from '@utils/api-client';
 import {parseStatusFrame} from '@utils/helpers';
@@ -113,9 +116,14 @@ function openSocket(): void {
     logger.debug('Status socket error');
   };
 
-  socket.onclose = (): void => {
+  socket.onclose = (event: WebSocketCloseEvent): void => {
     notifyConnection(false);
     socket = null;
+    if (event.code === WS_SUPERSEDED) {
+      // A reconnect would evict the newest socket in turn (BE-030).
+      logger.warn('Status socket superseded by a newer one; not reconnecting');
+      return;
+    }
     scheduleReconnect();
   };
 }

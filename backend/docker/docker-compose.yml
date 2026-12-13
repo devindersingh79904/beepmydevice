@@ -5,6 +5,24 @@
 # Every port is published on 127.0.0.1 only. Nothing here speaks TLS, so
 # nothing here should face the network; the TLS proxy in docs/DEPLOYMENT.md
 # does, and reaches these over loopback.
+#
+# Images are tagged IMAGE_TAG (DEP-002): build with the git SHA,
+#   IMAGE_TAG=$(git rev-parse --short HEAD) docker compose up -d --build
+# and roll back by starting the previous tag without building:
+#   IMAGE_TAG=<previous sha> docker compose up -d --no-build api web
+# "latest" is only the default for a local run.
+#
+# Runtime limits (DEP-018): every container's json-file log rotates at
+# LOG_MAX_SIZE and keeps LOG_MAX_FILE files, so logs cannot fill the disk;
+# memory is capped per service (override with *_MEMORY_LIMIT); and each gets a
+# stop grace period long enough to finish in-flight work before SIGKILL.
+
+x-logging: &rotated-logs
+  driver: json-file
+  options:
+    max-size: ${LOG_MAX_SIZE:-10m}
+    max-file: "${LOG_MAX_FILE:-5}"
+
 services:
   db:
     # 17 to match the deployed database. The suite was run against
@@ -27,8 +45,16 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+    logging: *rotated-logs
+    deploy:
+      resources:
+        limits:
+          memory: ${DB_MEMORY_LIMIT:-1g}
+    # A clean shutdown checkpoints; SIGKILL mid-write means crash recovery on start.
+    stop_grace_period: 60s
 
   api:
+    image: ${API_IMAGE:-beepmydevice-api}:${IMAGE_TAG:-latest}
     build:
       context: ..
       # backend/Dockerfile, the conventional location. Platforms that build
@@ -64,8 +90,17 @@ services:
       db:
         condition: service_healthy
     restart: unless-stopped
+    logging: *rotated-logs
+    deploy:
+      resources:
+        limits:
+          memory: ${API_MEMORY_LIMIT:-512m}
+    # Uvicorn closes the dashboards' sockets and the lifespan waits up to
+    # DETACHED_WORK_DRAIN_SECONDS (10 s) for reset emails still being sent.
+    stop_grace_period: 30s
 
   web:
+    image: ${WEB_IMAGE:-beepmydevice-web}:${IMAGE_TAG:-latest}
     # The admin dashboard. Its own Dockerfile lives beside its source in
     # web/ -- it is a separate deployable with a separate toolchain, and
     # keeping the build file with the thing it builds is what lets it be
@@ -96,6 +131,12 @@ services:
     depends_on:
       - api
     restart: unless-stopped
+    logging: *rotated-logs
+    deploy:
+      resources:
+        limits:
+          memory: ${WEB_MEMORY_LIMIT:-128m}
+    stop_grace_period: 10s
 
 # A fixed subnet, so FORWARDED_ALLOW_IPS above can name it. Change both
 # together if it collides with a network on the host.

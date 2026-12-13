@@ -1,42 +1,40 @@
-/** Notification preferences, read once per screen that needs them. */
+/** Notification preferences: read once per screen that needs them, saved field by field. */
 
-import {useCallback, useEffect, useState} from 'react';
+import {useCallback} from 'react';
 
+import {useResource} from '@/hooks/useResource';
 import * as authService from '@/services/auth.service';
-import type {NotificationPreferences} from '@/types/models';
+import type {NotificationPreferences, NotificationPreferencesUpdate} from '@/types/models';
+import {getLogger} from '@/utils/logger';
 
-interface PreferencesState {
+const logger = getLogger('preferences');
+
+export interface PreferencesState {
+  /** Null until loaded, and after a failed load: bound controls stay disabled. */
   preferences: NotificationPreferences | null;
-  /** Replace the local copy with what the server echoed back. */
-  setPreferences: (next: NotificationPreferences) => void;
+  /** Saves `patch` and keeps what the server echoed back. Throws the API's errors. */
+  save: (patch: NotificationPreferencesUpdate) => Promise<void>;
 }
 
-export function usePreferences(enabled: boolean = true): PreferencesState {
-  const [preferences, setPreferences] = useState<NotificationPreferences | null>(null);
+function reportLoadFailure(error: unknown): void {
+  logger.warn('Notification preferences did not load; their controls stay disabled', {
+    error: String(error),
+  });
+}
 
-  useEffect(() => {
-    if (!enabled) {
-      return;
-    }
+export function usePreferences(): PreferencesState {
+  const {data: preferences, setData} = useResource<NotificationPreferences | null>(
+    authService.getPreferences,
+    null,
+    reportLoadFailure,
+  );
 
-    let cancelled = false;
-    void (async () => {
-      try {
-        const value = await authService.getPreferences();
-        if (!cancelled) {
-          setPreferences(value);
-        }
-      } catch {
-        // Left null, so bound controls stay disabled.
-      }
-    })();
+  const save = useCallback(
+    async (patch: NotificationPreferencesUpdate): Promise<void> => {
+      setData(await authService.updatePreferences(patch));
+    },
+    [setData],
+  );
 
-    return () => {
-      cancelled = true;
-    };
-  }, [enabled]);
-
-  const replace = useCallback((next: NotificationPreferences) => setPreferences(next), []);
-
-  return {preferences, setPreferences: replace};
+  return {preferences, save};
 }

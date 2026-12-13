@@ -12,6 +12,24 @@ MIN_PAGE_NUMBER: Final[int] = 1
 DESCENDING_SORT_PREFIX: Final[str] = "-"
 
 # ---------------------------------------------------------------------------
+# Column widths (QUAL-013): each used by the model and by the schema that
+# bounds the same field, so the two cannot drift. Changing one needs a migration.
+# ---------------------------------------------------------------------------
+DEVICE_NAME_MAX_LENGTH: Final[int] = 255
+OS_VERSION_MAX_LENGTH: Final[int] = 50
+INSTALL_ID_MAX_LENGTH: Final[int] = 255
+# Stored enum values (device type and status, alert status).
+ENUM_COLUMN_LENGTH: Final[int] = 50
+# BSSID columns; wider than "AA:BB:CC:DD:EE:FF" for historical reasons.
+MAC_COLUMN_LENGTH: Final[int] = 255
+SSID_MAX_LENGTH: Final[int] = 255
+EMAIL_MAX_LENGTH: Final[int] = 255
+PASSWORD_HASH_MAX_LENGTH: Final[int] = 255
+# The longest textual IPv6 address.
+IP_ADDRESS_MAX_LENGTH: Final[int] = 45
+DISCOVERY_SOURCE_LENGTH: Final[int] = 20
+
+# ---------------------------------------------------------------------------
 # Authentication
 # ---------------------------------------------------------------------------
 BCRYPT_ROUNDS: Final[int] = 12
@@ -31,22 +49,44 @@ MSG_RESET_LINK_SENT: Final[str] = "If that address has an account, a reset link 
 MSG_RESET_LINK_INVALID: Final[str] = "This reset link is not valid"
 MSG_RESET_LINK_EXPIRED: Final[str] = "This reset link has expired"
 MSG_EMAIL_TAKEN: Final[str] = "That email address is already registered"
+MSG_PREFERENCES_RETRIEVED: Final[str] = "Preferences retrieved"
+MSG_PREFERENCES_UPDATED: Final[str] = "Preferences updated"
+# Longest shutdown waits for reset emails still being sent (SEC-007); within
+# the container's stop grace period (backend/docker/docker-compose.yml).
+DETACHED_WORK_DRAIN_SECONDS: Final[int] = 10
+# Longest /health/ready waits for the database before answering not ready, so
+# a hung connection cannot hold the probe -- or a pile of probes -- open.
+READINESS_TIMEOUT_SECONDS: Final[float] = 3.0
 
 # ---------------------------------------------------------------------------
 # Sessions (SEC-004, FEAT-003, D5). A sign-in opens one row in auth_sessions.
 # The access token is a short-lived JWT naming that row; every request checks
 # the row still exists, so deleting it revokes at once and survives restarts.
 # The refresh token "<session_id>.<secret>" rotates on every use; presenting a
-# superseded secret ends the session (reuse detection).
+# superseded secret ends the session (reuse detection), except the one just
+# superseded, within REFRESH_REUSE_GRACE_SECONDS.
 # ---------------------------------------------------------------------------
 ACCESS_TOKEN_EXPIRE_MINUTES: Final[int] = 15
 # Idle lifetime of a session: each refresh pushes it out again. D5 cut 30 to 7.
 REFRESH_TOKEN_EXPIRE_DAYS: Final[int] = 7
+# A refresh token presented again this soon after its rotation is a retry whose
+# response was lost (a timeout on a flaky mobile network): it is answered with
+# the pair that rotation issued, not treated as theft (FEAT-003). Longer than a
+# client timeout plus a retry, short against an access token's lifetime.
+REFRESH_REUSE_GRACE_SECONDS: Final[int] = 60
+# Label of the subkey derived once from SECRET_KEY for the refresh-secret
+# derivations below, so SECRET_KEY itself keys only JWT signatures.
+REFRESH_KDF_LABEL: Final[bytes] = b"bmd-refresh-kdf"
+# Domain separation for the values derived from a refresh secret.
+REFRESH_SECRET_PURPOSE: Final[bytes] = b"bmd-refresh-rotation:"
+ACCESS_TOKEN_ID_PURPOSE: Final[bytes] = b"bmd-access-jti:"
 REFRESH_TOKEN_BYTES: Final[int] = 32
 REFRESH_TOKEN_SEPARATOR: Final[str] = "."
 # A UUID, the separator and a 43-character secret, with room to spare.
 REFRESH_TOKEN_MAX_LENGTH: Final[int] = 128
 USER_TOKEN_TYPE: Final[str] = "user"
+# The type claim of a guest's device token, which only its heartbeat accepts.
+DEVICE_TOKEN_TYPE: Final[str] = "device"
 # SHA-256 hex, the stored form of reset and refresh secrets.
 TOKEN_HASH_LENGTH: Final[int] = 64
 
@@ -69,6 +109,21 @@ PASSWORD_RESET_TOKEN_BYTES: Final[int] = 32
 # The 43-character secret with room to spare; anything longer is not a token.
 PASSWORD_RESET_TOKEN_MAX_LENGTH: Final[int] = 128
 GUEST_DEVICE_NAME_FALLBACK: Final[str] = "Unknown device"
+
+# Success messages of the /devices endpoints (QUAL-003).
+MSG_DEVICE_REGISTERED: Final[str] = "Device registered"
+MSG_DEVICES_RETRIEVED: Final[str] = "Devices retrieved"
+MSG_NO_DEVICES: Final[str] = "No devices found"
+MSG_DEVICE_RETRIEVED: Final[str] = "Device retrieved"
+MSG_DEVICE_REMOVED: Final[str] = "Device removed"
+MSG_HEARTBEAT_RECORDED: Final[str] = "Heartbeat recorded"
+MSG_SCAN_RECORDED: Final[str] = "Scan recorded"
+MSG_DISCOVERED_RETRIEVED: Final[str] = "Discovered devices retrieved"
+MSG_NO_DISCOVERED: Final[str] = "No devices discovered"
+MSG_DISCOVERED_IGNORED: Final[str] = "Discovered device ignored"
+# Refusals the device and discovery services raise, which reach the client.
+MSG_NOT_SCAN_NETWORK_ADMIN: Final[str] = "You do not administer this WiFi network"
+MSG_NO_SUCH_DISCOVERED: Final[str] = "No such discovered device"
 
 # ---------------------------------------------------------------------------
 # Device heartbeat: offline after roughly three missed heartbeats.
@@ -131,6 +186,13 @@ MSG_NETWORK_LEFT: Final[str] = "Left network"
 # Service-side refusals (D12): membership, not ownership, is the alert boundary.
 MSG_NOT_NETWORK_MEMBER: Final[str] = "You are not a member of this WiFi network"
 MSG_NO_NETWORK: Final[str] = "You do not belong to a WiFi network yet"
+MSG_NOT_NETWORK_ADMIN_DEVICE: Final[str] = "Only the network admin may manage this device"
+# The network record (FEAT-009): GET and PATCH /networks/current.
+MSG_NETWORK_RETRIEVED: Final[str] = "Network retrieved"
+MSG_NETWORK_RENAMED: Final[str] = "Network renamed"
+# The name the admin gives the network, after trimming. Shared with both apps.
+NETWORK_NAME_MIN_LENGTH: Final[int] = 1
+NETWORK_NAME_MAX_LENGTH: Final[int] = 64
 
 
 # ---------------------------------------------------------------------------
@@ -171,8 +233,13 @@ HEARTBEAT_DEVICE_LIMIT: Final[RateLimit] = RateLimit("heartbeat", 10, SECONDS_PE
 # Per address, before authentication: a phone sends one receipt per alert it
 # rings for, and a household shares one address.
 ALERT_RECEIPT_IP_LIMIT: Final[RateLimit] = RateLimit("receipt-ip", 60, SECONDS_PER_MINUTE)
-# Past this many tracked keys, a request first drops the keys whose window ended.
-RATE_LIMIT_PRUNE_THRESHOLD: Final[int] = 10_000
+# Per address, unauthenticated: /health/ready queries the database, so it is
+# bounded, but generously -- a load balancer or monitor probes every few seconds.
+READINESS_IP_LIMIT: Final[RateLimit] = RateLimit("ready-ip", 120, SECONDS_PER_MINUTE)
+# Most keys one limit tracks at once (SEC-020). Expired keys leave in order as
+# they fall silent; past this, the least recently counted live key is evicted.
+# Twelve limits at this cap hold a few tens of MB at worst.
+RATE_LIMIT_MAX_KEYS_PER_LIMIT: Final[int] = 50_000
 RETRY_AFTER_HEADER: Final[str] = "Retry-After"
 # Per-address limits key an IPv6 client on its network of this prefix (SEC-020):
 # a home or a server is handed a whole /64, so one attacker holds 2^64 addresses.
@@ -239,6 +306,13 @@ ALERT_DATA_DEVICE_ID: Final[str] = "device_id"
 MSG_ALERT_RECEIVED: Final[str] = "Alert receipt recorded"
 MSG_ALERT_SENT: Final[str] = "Alert sent"
 MSG_ALERT_NOT_DELIVERED: Final[str] = "Alert could not be delivered"
+MSG_ALERT_HISTORY_RETRIEVED: Final[str] = "Alert history retrieved"
+MSG_DEVICE_ALERT_HISTORY_RETRIEVED: Final[str] = "Device alert history retrieved"
+# Refusals AlertService raises, which reach the client as the error message.
+MSG_ALERT_ACROSS_NETWORKS: Final[str] = "All target devices must be on the same WiFi network"
+MSG_NOTHING_REACHABLE: Final[str] = "No devices on this network are currently reachable"
+MSG_UNKNOWN_TARGETS: Final[str] = "Unknown device(s): {devices}"
+MSG_UNALERTABLE_TARGETS: Final[str] = "Device(s) cannot be alerted: {devices}"
 
 # alert_logs rows older than this are deleted by the periodic pass (R-011).
 # The privacy policy states this number ("Alert history: 90 days",
@@ -265,6 +339,16 @@ SEMVER_CORE_PATTERN: Final[str] = r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
 WS_AUTH_TIMEOUT_SECONDS: Final[int] = 5
 # Sockets accepted but not yet authenticated, process-wide; past it a handshake is refused.
 WS_MAX_PENDING_CONNECTIONS: Final[int] = 100
+# Authenticated sockets one session may hold (BE-030): a dashboard tab or an
+# app each holds one, so this is generous; past it the session's oldest closes.
+WS_MAX_SOCKETS_PER_SESSION: Final[int] = 10
+# Application close code (4000-4999 is reserved for applications, RFC 6455
+# 7.4.2) for a socket evicted because its own session opened a newer one past
+# WS_MAX_SOCKETS_PER_SESSION (BE-030). A client must not reconnect on it: the
+# reconnect would evict the newest socket in turn, and two tabs of one session
+# would take turns closing each other forever. Mirrored in
+# web/src/utils/constants.ts and frontend/src/utils/constants.ts.
+WS_SUPERSEDED: Final[int] = 4001
 # Bound on one frame to one socket. Sends to a network's dashboards run together
 # inside the request that announced the change (a heartbeat, a registration),
 # so a client that has not read for this long is closed, not waited for (M9).
@@ -409,8 +493,10 @@ class ErrorCode(str, Enum):
     TOO_MANY_INVITES = "INVITE_004"
     INVITE_NOT_FOUND = "INVITE_005"
 
-    # Network membership
+    # Network membership and record
     MEMBER_NOT_FOUND = "NETWORK_001"
+    NO_NETWORK = "NETWORK_002"
+    NOT_NETWORK_ADMIN = "NETWORK_003"
 
     # Alert
     DIFFERENT_WIFI_NETWORKS = "ALERT_001"
@@ -455,6 +541,8 @@ ERROR_MESSAGES: Final[dict[ErrorCode, str]] = {
     ErrorCode.TOO_MANY_INVITES: "Too many open invites. Revoke one or wait for it to expire.",
     ErrorCode.INVITE_NOT_FOUND: "Invite not found",
     ErrorCode.MEMBER_NOT_FOUND: "Not a member of this network",
+    ErrorCode.NO_NETWORK: MSG_NO_NETWORK,
+    ErrorCode.NOT_NETWORK_ADMIN: "Only the network's admin can change it",
     ErrorCode.DIFFERENT_WIFI_NETWORKS: "All devices must be on the same WiFi network",
     ErrorCode.NO_TARGET_DEVICES: "No devices available to alert",
     ErrorCode.PERMISSION_DENIED: "You do not have permission to alert this device",

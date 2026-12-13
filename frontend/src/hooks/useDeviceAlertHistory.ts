@@ -6,7 +6,14 @@ import * as alertService from '@services/alert';
 import type {AlertLog} from '@/types/device';
 import {getLogger} from '@utils/logger';
 
+import {useAsyncAction} from './useAsyncAction';
+
 const logger = getLogger('use-device-alert-history');
+
+/** Supporting detail: a failure shows an empty list, not a banner. */
+function logOnly(error: unknown): void {
+  logger.error('Could not load alert history', error);
+}
 
 export interface UseDeviceAlertHistoryResult {
   alerts: AlertLog[];
@@ -21,23 +28,17 @@ export function useDeviceAlertHistory(
   deviceId: string | null,
 ): UseDeviceAlertHistoryResult {
   const [alerts, setAlerts] = useState<AlertLog[]>([]);
-  const [isLoading, setLoading] = useState(false);
+  const {run, isBusy} = useAsyncAction(logOnly);
 
   const refresh = useCallback(async (): Promise<void> => {
     if (deviceId === null) {
       return;
     }
-    setLoading(true);
-    try {
+    await run(async () => {
       const {items} = await alertService.getDeviceAlertLogs(deviceId);
       setAlerts(items);
-    } catch (error) {
-      // Supporting detail: show an empty list, not a banner.
-      logger.error('Could not load alert history', error);
-    } finally {
-      setLoading(false);
-    }
-  }, [deviceId]);
+    });
+  }, [deviceId, run]);
 
   useEffect(() => {
     refresh().catch(error =>
@@ -45,5 +46,5 @@ export function useDeviceAlertHistory(
     );
   }, [refresh]);
 
-  return {alerts, isLoading, refresh};
+  return {alerts, isLoading: isBusy, refresh};
 }

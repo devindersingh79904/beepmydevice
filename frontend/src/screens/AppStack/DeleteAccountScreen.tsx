@@ -23,6 +23,23 @@ import {useErrors} from '@hooks/useErrors';
 import {useRunSafely} from '@hooks/useRunSafely';
 import {colors, sizes, spacing, typography} from '@styles/theme';
 
+/** What deleting removes, and where else it can be done. */
+function DeletionSummary(): React.JSX.Element {
+  return (
+    <>
+      <Text style={styles.heading}>{T.DELETE_HEADING}</Text>
+      <Text style={styles.prose}>{T.DELETE_INTRO}</Text>
+      {T.DELETE_POINTS.map(point => (
+        <View key={point} style={styles.point}>
+          <Icon name="x" size={sizes.iconXs} color={colors.primaryDarker} />
+          <Text style={styles.prose}>{point}</Text>
+        </View>
+      ))}
+      <Text style={styles.note}>{T.WEB_NOTE}</Text>
+    </>
+  );
+}
+
 export function DeleteAccountScreen(): React.JSX.Element {
   const navigation = useNavigation();
   const {deleteAccount} = useAuth();
@@ -51,15 +68,7 @@ export function DeleteAccountScreen(): React.JSX.Element {
       <View style={styles.body}>
         <ErrorAlert errors={errors} onDismiss={clearErrors} />
         <FormScrollView contentContainerStyle={styles.content}>
-          <Text style={styles.heading}>{T.DELETE_HEADING}</Text>
-          <Text style={styles.prose}>{T.DELETE_INTRO}</Text>
-          {T.DELETE_POINTS.map(point => (
-            <View key={point} style={styles.point}>
-              <Icon name="x" size={sizes.iconXs} color={colors.primaryDarker} />
-              <Text style={styles.prose}>{point}</Text>
-            </View>
-          ))}
-          <Text style={styles.note}>{T.WEB_NOTE}</Text>
+          <DeletionSummary />
           <TextField
             label={T.PASSWORD_LABEL}
             testID="delete-password"

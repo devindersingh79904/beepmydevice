@@ -6,6 +6,7 @@
 import packageJson from '../../package.json';
 
 // --- Pagination (must match backend) ----------------------------------------
+/** Mirrored: DEFAULT_PAGE_SIZE in backend/src/utils/constants.py; the app always asks for MAX_PAGE_SIZE. */
 export const DEFAULT_PAGE_SIZE = 20;
 export const MAX_PAGE_SIZE = 100;
 export const FIRST_PAGE = 1;
@@ -50,6 +51,15 @@ export const REACHABILITY_TIMEOUT_MS = API_TIMEOUT_MS;
 export const WS_RECONNECT_BASE_DELAY_MS = 1_000;
 export const WS_RECONNECT_MAX_DELAY_MS = 30_000;
 export const WS_MAX_RECONNECT_ATTEMPTS = 10;
+/**
+ * Application close code for a socket the server evicted because the same
+ * session opened too many (BE-030, the per-session cap): the session is live
+ * elsewhere. Not reconnected automatically, or two clients of one session
+ * would evict each other forever; reconnectNow (foreground, pull-to-refresh)
+ * may still open one deliberately. Mirrored in `backend/src/utils/constants.py`
+ * and `web/src/utils/constants.ts`; change all three together.
+ */
+export const WS_SUPERSEDED = 4001;
 
 /**
  * The `type` of a /ws/status frame. Must match WsEvent on the backend.
@@ -65,10 +75,13 @@ export const WS_EVENTS = {
 // --- Validation (must match backend) ----------------------------------------
 export const MIN_PASSWORD_LENGTH = 8;
 export const MAX_PASSWORD_LENGTH = 128;
+/** `devices.device_name` is String(255); the register request is cut to fit (DB-014). */
+export const DEVICE_NAME_MAX_LENGTH = 255;
+/** PATCH /networks/current accepts a name of 1..64 characters (FEAT-009). */
+export const NETWORK_NAME_MAX_LENGTH = 64;
 
 // --- Battery thresholds for the indicator colour ----------------------------
 export const BATTERY_LOW_THRESHOLD = 20;
-export const BATTERY_MEDIUM_THRESHOLD = 50;
 export const BATTERY_FULL = 100;
 
 // --- HTTP headers -----------------------------------------------------------
@@ -138,9 +151,10 @@ export const API_ROUTES = {
   DEVICE_DISCOVERED: '/devices/discovered',
   DEVICE_DISCOVERED_DETAIL: (id: string): string => `/devices/discovered/${id}`,
   ALERT_SEND: '/alerts/send',
-  ALERT_LOGS: '/alerts/logs',
   ALERT_LOGS_FOR_DEVICE: (id: string): string => `/alerts/logs/device/${id}`,
   ALERT_RECEIVED: (alertId: string): string => `/alerts/${alertId}/received`,
+  /** The caller's network record (FEAT-009); PATCH renames it, admin only. */
+  NETWORK_CURRENT: '/networks/current',
   NETWORK_INVITES: '/networks/invites',
   NETWORK_INVITE_DETAIL: (id: string): string => `/networks/invites/${id}`,
   NETWORK_MEMBERS: '/networks/members',
@@ -162,7 +176,6 @@ export const INVITE_CODE_INPUT_MAX_LENGTH = 32;
 
 // --- UI timings (presentation only) -----------------------------------------
 export const TOAST_DURATION_MS = 3_000;
-export const MODAL_ANIMATION_MS = 300;
 export const BANNER_ANIMATION_MS = 200;
 export const TOGGLE_ANIMATION_MS = 150;
 /** One frame at 60 Hz: how often a form reports its scroll position. */

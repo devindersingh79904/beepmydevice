@@ -5,6 +5,7 @@ import {useCallback, useEffect, useState} from 'react';
 import * as networkService from '@services/network';
 import type {Invite, InviteCreated} from '@/types/network';
 
+import {useAsyncAction} from './useAsyncAction';
 import {useReportApiErrors} from './useErrors';
 import {getLogger} from '@utils/logger';
 
@@ -25,36 +26,28 @@ export function useInvites(): UseInvitesResult {
   const report = useReportApiErrors();
   const [invites, setInvites] = useState<Invite[]>([]);
   const [latest, setLatest] = useState<InviteCreated | null>(null);
-  const [isLoading, setLoading] = useState(false);
-  const [isCreating, setCreating] = useState(false);
+  const loading = useAsyncAction(report);
+  const creating = useAsyncAction(report);
+  const revoking = useAsyncAction(report);
+  const {run: runLoad} = loading;
+  const {run: runCreate} = creating;
+  const {run: runRevoke} = revoking;
 
   const refresh = useCallback(async (): Promise<void> => {
-    setLoading(true);
-    try {
-      setInvites(await networkService.listInvites());
-    } catch (error) {
-      report(error);
-    } finally {
-      setLoading(false);
-    }
-  }, [report]);
+    await runLoad(async () => setInvites(await networkService.listInvites()));
+  }, [runLoad]);
 
   const create = useCallback(async (): Promise<void> => {
-    setCreating(true);
-    try {
+    await runCreate(async () => {
       const created = await networkService.createInvite();
       setLatest(created);
       setInvites(current => [created, ...current]);
-    } catch (error) {
-      report(error);
-    } finally {
-      setCreating(false);
-    }
-  }, [report]);
+    });
+  }, [runCreate]);
 
   const revoke = useCallback(
     async (inviteId: string): Promise<void> => {
-      try {
+      await runRevoke(async () => {
         await networkService.revokeInvite(inviteId);
         setInvites(current =>
           current.filter(invite => invite.invite_id !== inviteId),
@@ -62,16 +55,22 @@ export function useInvites(): UseInvitesResult {
         setLatest(current =>
           current?.invite_id === inviteId ? null : current,
         );
-      } catch (error) {
-        report(error);
-      }
+      });
     },
-    [report],
+    [runRevoke],
   );
 
   useEffect(() => {
     refresh().catch(error => logger.error('Could not load invites', error));
   }, [refresh]);
 
-  return {invites, latest, isLoading, isCreating, refresh, create, revoke};
+  return {
+    invites,
+    latest,
+    isLoading: loading.isBusy,
+    isCreating: creating.isBusy,
+    refresh,
+    create,
+    revoke,
+  };
 }

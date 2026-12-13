@@ -4,6 +4,7 @@ import {useMemo, useState} from 'react';
 import type {ReactElement} from 'react';
 import {Link} from 'react-router-dom';
 
+import {DeviceDetailDrawer} from '@/components/DeviceDetailDrawer';
 import {SendAlertDialog} from '@/components/SendAlertDialog';
 import {
   Battery,
@@ -15,66 +16,38 @@ import {
   Stat,
   StatusTag,
 } from '@/components/primitives';
-import {DASHBOARD_STRINGS as T} from '@/constants/strings';
+import {DASHBOARD_STRINGS as T, DEVICES_STRINGS} from '@/constants/strings';
 import {useDevices} from '@/contexts/DeviceContext';
+import {useNetwork} from '@/contexts/NetworkContext';
 import {useAlerts} from '@/hooks/useAlerts';
 import {useDiscovered} from '@/hooks/useDiscovered';
-import {usePreferences} from '@/hooks/usePreferences';
-import {isAlertable} from '@/services/device.service';
-import {sentToday} from '@/services/alert.service';
+import type {Device} from '@/types/models';
+import {sentToday} from '@/utils/alerts';
 import {ACTIVITY_SAMPLE_SIZE, ROUTES} from '@/utils/constants';
-import {deviceTypeLabel, relativeTime} from '@/utils/format';
+import {isAlertable} from '@/utils/devices';
+import {deviceLabel, deviceTypeLabel, relativeTime} from '@/utils/format';
+import {networkLabel} from '@/utils/network';
 
 const COLUMNS = 6;
 const WIFI_COLUMNS = 5;
 
-export function DashboardPage(): ReactElement {
-  const {devices, loading, loaded, errors, live} = useDevices();
-  const {alerts} = useAlerts(ACTIVITY_SAMPLE_SIZE);
-  const {preferences, setPreferences} = usePreferences();
-  const [alertTargets, setAlertTargets] = useState<string[] | null>(null);
+type Opened = {kind: 'alert'; targets: string[]} | {kind: 'details'; deviceId: string};
 
+export function DashboardPage(): ReactElement {
+  const {devices, loading, loaded, errors} = useDevices();
+  const [opened, setOpened] = useState<Opened | null>(null);
   const alertable = useMemo(() => devices.filter(isAlertable).length, [devices]);
-  const today = useMemo(() => sentToday(alerts), [alerts]);
+  const close = (): void => setOpened(null);
 
   return (
     <>
       <ErrorBanner errors={errors} />
-
-      <section className="stat-grid">
-        {/* Counts alertable, not online: offline phones can still be beeped. */}
-        <Stat
-          label={T.ALERTABLE_LABEL}
-          value={String(alertable)}
-          note={
-            devices.length === alertable
-              ? T.ALERTABLE_ALL
-              : T.alertableOthers(devices.length - alertable)
-          }
-          icon="smartphone"
-        />
-        <Stat
-          label={T.ALERTS_TODAY_LABEL}
-          value={String(today)}
-          note={T.ALERTS_TODAY_NOTE}
-          icon="bell"
-          muted={today === 0}
-        />
-        {/* The API exposes no network name or signal, so this shows the feed state. */}
-        <Stat
-          label={T.FEED_LABEL}
-          value={live ? T.FEED_LIVE : T.FEED_RECONNECTING}
-          note={live ? T.FEED_LIVE_NOTE : T.FEED_RECONNECTING_NOTE}
-          icon="wifi"
-          muted={!live}
-          small
-        />
-      </section>
+      <StatTiles alertable={alertable} total={devices.length} />
 
       <section className="panel">
         <div className="panel-head">
           <h2 className="panel-title">{T.DEVICES_TITLE}</h2>
-          <div style={{display: 'flex', gap: 'var(--space-2)'}}>
+          <div className="button-row">
             <Link className="btn btn-ghost btn-sm" to={ROUTES.DEVICES}>
               {T.VIEW_ALL}
             </Link>
@@ -83,61 +56,13 @@ export function DashboardPage(): ReactElement {
               small
               icon="bell"
               disabled={alertable === 0}
-              onClick={() => setAlertTargets([])}
+              onClick={() => setOpened({kind: 'alert', targets: []})}
             >
               {T.SEND_ALERT}
             </Button>
           </div>
         </div>
-
-        <div className="table-scroll">
-          <table className="table">
-            <thead>
-              <tr>
-                <th>{T.COLUMN_DEVICE}</th>
-                <th>{T.COLUMN_TYPE}</th>
-                <th>{T.COLUMN_STATUS}</th>
-                <th>{T.COLUMN_BATTERY}</th>
-                <th>{T.COLUMN_LAST_SEEN}</th>
-                <th>{T.COLUMN_ACTIONS}</th>
-              </tr>
-            </thead>
-
-            {loading && !loaded ? (
-              <SkeletonRows columns={COLUMNS} />
-            ) : (
-              <tbody>
-                {devices.map(device => (
-                  <tr key={device.device_id}>
-                    <td>
-                      <DeviceCell device={device} />
-                    </td>
-                    <td>{deviceTypeLabel(device.device_type)}</td>
-                    <td>
-                      <StatusTag status={device.status} />
-                    </td>
-                    <td>
-                      <Battery level={device.battery_level} />
-                    </td>
-                    <td>{relativeTime(device.last_heartbeat)}</td>
-                    <td>
-                      <Button
-                        variant="primary"
-                        small
-                        disabled={!isAlertable(device)}
-                        onClick={() => setAlertTargets([device.device_id])}
-                        title={isAlertable(device) ? undefined : T.NOT_ALERTABLE_HINT}
-                      >
-                        {T.SEND_ALERT}
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            )}
-          </table>
-        </div>
-
+        <DeviceTable devices={devices} loading={loading && !loaded} onOpen={setOpened} />
         {loaded && devices.length === 0 && (
           <EmptyState title={T.NO_DEVICES_TITLE} body={T.NO_DEVICES_BODY} />
         )}
@@ -145,16 +70,128 @@ export function DashboardPage(): ReactElement {
 
       <WifiPanel />
 
-      {alertTargets !== null && (
-        <SendAlertDialog
-          devices={devices}
-          initialSelection={alertTargets}
-          preferences={preferences}
-          onPreferencesChange={setPreferences}
-          onClose={() => setAlertTargets(null)}
-        />
+      {opened?.kind === 'alert' && (
+        <SendAlertDialog devices={devices} initialSelection={opened.targets} onClose={close} />
       )}
+      {opened?.kind === 'details' && <DeviceDetailDrawer deviceId={opened.deviceId} onClose={close} />}
     </>
+  );
+}
+
+function feedNote(live: boolean, superseded: boolean): string {
+  if (superseded) {
+    return T.FEED_PAUSED_NOTE;
+  }
+  return live ? T.FEED_LIVE_NOTE : T.FEED_RECONNECTING_NOTE;
+}
+
+/** Alertable, not online: offline phones can still be beeped. The third is the canvas's WiFi tile. */
+function StatTiles({alertable, total}: {alertable: number; total: number}): ReactElement {
+  const {live, superseded} = useDevices();
+  const {network} = useNetwork();
+  const {alerts} = useAlerts(ACTIVITY_SAMPLE_SIZE);
+  const today = useMemo(() => sentToday(alerts), [alerts]);
+
+  return (
+    <section className="stat-grid">
+      <Stat
+        label={T.ALERTABLE_LABEL}
+        value={String(alertable)}
+        note={total === alertable ? T.ALERTABLE_ALL : T.alertableOthers(total - alertable)}
+        icon="smartphone"
+      />
+      <Stat
+        label={T.ALERTS_TODAY_LABEL}
+        value={String(today)}
+        note={T.ALERTS_TODAY_NOTE}
+        icon="bell"
+        muted={today === 0}
+      />
+      <Stat
+        label={T.NETWORK_LABEL}
+        value={networkLabel(network)}
+        note={feedNote(live, superseded)}
+        icon="wifi"
+        muted={!live}
+        small
+      />
+    </section>
+  );
+}
+
+function DeviceTable({
+  devices,
+  loading,
+  onOpen,
+}: {
+  devices: Device[];
+  loading: boolean;
+  onOpen: (opened: Opened) => void;
+}): ReactElement {
+  return (
+    <div className="table-scroll">
+      <table className="table">
+        <thead>
+          <tr>
+            <th>{T.COLUMN_DEVICE}</th>
+            <th>{T.COLUMN_TYPE}</th>
+            <th>{T.COLUMN_STATUS}</th>
+            <th>{T.COLUMN_BATTERY}</th>
+            <th>{T.COLUMN_LAST_SEEN}</th>
+            <th>{T.COLUMN_ACTIONS}</th>
+          </tr>
+        </thead>
+        {loading ? (
+          <SkeletonRows columns={COLUMNS} />
+        ) : (
+          <tbody>
+            {devices.map(device => (
+              <DeviceRow key={device.device_id} device={device} onOpen={onOpen} />
+            ))}
+          </tbody>
+        )}
+      </table>
+    </div>
+  );
+}
+
+function DeviceRow({device, onOpen}: {device: Device; onOpen: (opened: Opened) => void}): ReactElement {
+  const alertable = isAlertable(device);
+  return (
+    <tr>
+      <td>
+        <DeviceCell device={device} />
+      </td>
+      <td>{deviceTypeLabel(device.device_type)}</td>
+      <td>
+        <StatusTag status={device.status} />
+      </td>
+      <td>
+        <Battery level={device.battery_level} />
+      </td>
+      <td>{relativeTime(device.last_heartbeat)}</td>
+      <td>
+        <div className="button-row">
+          <Button
+            variant="primary"
+            small
+            disabled={!alertable}
+            onClick={() => onOpen({kind: 'alert', targets: [device.device_id]})}
+            title={alertable ? undefined : T.NOT_ALERTABLE_HINT}
+          >
+            {T.SEND_ALERT}
+          </Button>
+          <Button
+            variant="ghost"
+            small
+            onClick={() => onOpen({kind: 'details', deviceId: device.device_id})}
+            aria-label={DEVICES_STRINGS.detailsLabel(deviceLabel(device))}
+          >
+            {DEVICES_STRINGS.DETAILS}
+          </Button>
+        </div>
+      </td>
+    </tr>
   );
 }
 
@@ -174,9 +211,7 @@ function WifiPanel(): ReactElement {
         <h2 className="panel-title">{T.WIFI_TITLE}</h2>
       </div>
       <p className="panel-note">{T.WIFI_INTRO}</p>
-
       <ErrorBanner errors={errors} />
-
       <div className="table-scroll">
         <table className="table">
           <thead>
@@ -188,7 +223,6 @@ function WifiPanel(): ReactElement {
               <th>{T.COLUMN_ACTIONS}</th>
             </tr>
           </thead>
-
           {loading && !loaded ? (
             <SkeletonRows columns={WIFI_COLUMNS} />
           ) : (
@@ -210,11 +244,9 @@ function WifiPanel(): ReactElement {
           )}
         </table>
       </div>
-
       {loaded && discovered.length === 0 && (
         <EmptyState title={T.NOTHING_SCANNED_TITLE} body={T.NOTHING_SCANNED_BODY} />
       )}
-
       <p className="panel-note">{T.DISCOVERY_NOTE}</p>
     </section>
   );

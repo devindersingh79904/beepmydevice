@@ -3,9 +3,30 @@
  * an invite; a WiFi BSSID alone never does.
  */
 
-import type {Invite, InviteCreated, JoinedNetwork, Member, Membership} from '@/types/models';
+import type {
+  Invite,
+  InviteCreated,
+  JoinedNetwork,
+  Member,
+  Membership,
+  NetworkRecord,
+} from '@/types/models';
 import {API_ROUTES} from '@/utils/constants';
-import {del, get, post} from '@/utils/api-client';
+import {del, get, patch, post} from '@/utils/api-client';
+
+/** The caller's current network (FEAT-009). */
+export async function getCurrentNetwork(): Promise<NetworkRecord> {
+  return get<NetworkRecord>(API_ROUTES.NETWORK_CURRENT);
+}
+
+/**
+ * Rename the caller's network. Admin only: a member gets a 403 `NETWORK_*`,
+ * and a name outside 1..`NETWORK_NAME_MAX_LENGTH` characters a `VAL_*` on
+ * `name`. The caller refetches the record rather than trusting the reply's shape.
+ */
+export async function renameNetwork(name: string): Promise<void> {
+  await patch<unknown>(API_ROUTES.NETWORK_CURRENT, {name: name.trim()});
+}
 
 /** Issue a single-use code for the caller's network. It is shown only in this response. */
 export async function createInvite(): Promise<InviteCreated> {
@@ -48,9 +69,4 @@ export async function listMemberships(): Promise<Membership[]> {
 /** Leave a network; the caller's devices there are removed with them. */
 export async function leaveNetwork(wifiId: string): Promise<void> {
   await del<Record<string, unknown>>(API_ROUTES.NETWORK_MEMBERSHIP_DETAIL(wifiId));
-}
-
-/** Letters and digits only, uppercased, as the server compares codes. */
-export function normalizeInviteCode(code: string): string {
-  return code.toUpperCase().replace(/[^A-Z0-9]/g, '');
 }

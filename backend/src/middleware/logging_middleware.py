@@ -36,15 +36,18 @@ class LoggingMiddleware(BaseHTTPMiddleware):
             )
             raise
 
-        duration_ms = (time.perf_counter() - started) * MILLISECONDS_PER_SECOND
-        message = (
-            f"<-- {request.method} {request.url.path} "
-            f"{response.status_code} in {duration_ms:.1f}ms"
-        )
-        if duration_ms > SLOW_REQUEST_THRESHOLD_MS:
-            logger.warning(f"{message} (slow)")
-        else:
-            logger.info(message)
-
+        _log_response(request, response, started)
         response.headers[CORRELATION_ID_HEADER] = correlation_id
         return response
+
+
+def _log_response(request: Request, response: Response, started: float) -> None:
+    """One line per response, at WARNING when slower than SLOW_REQUEST_THRESHOLD_MS."""
+    duration_ms = (time.perf_counter() - started) * MILLISECONDS_PER_SECOND
+    message = (
+        f"<-- {request.method} {request.url.path} {response.status_code} in {duration_ms:.1f}ms"
+    )
+    if duration_ms > SLOW_REQUEST_THRESHOLD_MS:
+        logger.warning(f"{message} (slow)")
+    else:
+        logger.info(message)

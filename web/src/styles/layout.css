@@ -542,3 +542,89 @@
   font-size: 32px;
   letter-spacing: 0.08em;
 }
+
+/* --- layout helpers (QUAL-026: was inline style) ------------------------- */
+
+.button-row { display: flex; align-items: center; gap: var(--space-2); }
+.hr-tight { margin: var(--space-3) 0; }
+.hr-spaced { margin: var(--space-4) 0 var(--space-3); }
+.hr-section { margin: var(--space-4) 0 var(--space-2); }
+.skeleton-cell { height: 14px; width: 40%; }
+.skeleton-cell.is-wide { width: 60%; }
+.error-boundary-body { margin: var(--space-3) 0 var(--space-6); }
+
+/* --- dialog head and the side panel (the canvas's slide-out) ------------- */
+
+.dialog-head { display: flex; align-items: center; gap: var(--space-3); }
+.dialog-head .dialog-title { flex: 1; }
+.dialog-lead { margin-bottom: var(--space-3); }
+.dialog-note { margin-top: var(--space-2); }
+.dialog-backdrop-side { place-items: stretch end; padding: 0; }
+.dialog-side {
+  width: min(380px, 100%);
+  height: 100%;
+  max-height: none;
+  border-top: 0;
+  border-left: var(--rule-section) solid var(--color-divider);
+  animation: dc-slidein 250ms ease-out;
+}
+@keyframes dc-slidein {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
+}
+
+/* --- device and alert details (FEAT-013) --------------------------------- */
+
+.detail-facts { display: flex; flex-direction: column; }
+.detail-name { margin-bottom: var(--space-2); }
+.detail-value { text-align: right; }
+.detail-actions { margin: var(--space-3) 0; }
+.detail-kicker { margin-top: var(--space-3); }
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+}
+.pager-foot .pager {
+  padding: var(--space-3) var(--space-4);
+  border-top: var(--rule-section) solid var(--color-divider);
+}
+
+/* --- send-alert targets --------------------------------------------------- */
+
+.target-all { display: flex; align-items: center; gap: var(--space-2); padding-bottom: var(--space-2); }
+.target-list { display: flex; flex-direction: column; }
+.target-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-top: var(--rule-row) solid var(--color-divider);
+  cursor: pointer;
+}
+.target-name { flex: 1; }
+
+/* --- signed-out cards ----------------------------------------------------- */
+
+.auth-brand { display: flex; align-items: center; gap: 10px; }
+.auth-mark { display: flex; color: var(--color-text); }
+.auth-brand-name { font-size: 18px; }
+.auth-title { margin-top: var(--space-6); }
+.auth-subtitle { margin-top: var(--space-1); font-size: 14px; }
+.auth-version { margin-top: var(--space-1); font-size: 12px; }
+.auth-notice { margin-top: var(--space-4); }
+.auth-message { margin: var(--space-6) 0; }
+.auth-secondary { margin-top: var(--space-3); }
+.auth-links {
+  display: flex;
+  justify-content: space-between;
+  margin-top: var(--space-4);
+  font-size: 13px;
+}
+
+/* --- Settings › WiFi networks (FEAT-009) ---------------------------------- */
+
+.network-row { justify-content: flex-start; }
+.network-text { flex: 1; display: flex; flex-direction: column; }

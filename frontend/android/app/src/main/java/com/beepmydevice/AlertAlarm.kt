@@ -121,9 +121,10 @@ class AlertStopReceiver : BroadcastReceiver() {
 }
 
 /**
- * JS: `NativeModules.AlertAlarm.show({title, body, stopLabel, timeoutMs, sound, vibration})`, where
- * `sound` is an [AlertChannels.Sound] key ('notification' | 'alarm' | 'silent'), resolves true once
- * ringing and false when notifications are off; `NativeModules.AlertAlarm.stop()` silences it.
+ * JS: `NativeModules.AlertAlarm.show({title, body, stopLabel, timeoutMs, sound, vibration, alertKey})`,
+ * where `sound` is an [AlertChannels.Sound] key ('notification' | 'alarm' | 'silent') and the
+ * optional `alertKey` dedupes against the native fallback ([AlertRingLedger]), resolves true once
+ * ringing (or already rung by the fallback) and false when notifications are off; `NativeModules.AlertAlarm.stop()` silences it.
  */
 class AlertAlarmModule(context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
 
@@ -131,6 +132,13 @@ class AlertAlarmModule(context: ReactApplicationContext) : ReactContextBaseJavaM
 
   @ReactMethod
   fun show(options: ReadableMap, promise: Promise) {
+    // Claimed first, so the native fallback in AlertMessagingService stands down (REL-027). Already
+    // claimed means the fallback rang it before JS got here: it is ringing, so do not ring again.
+    val alertKey = if (options.hasKey("alertKey")) options.getString("alertKey") else null
+    if (!alertKey.isNullOrEmpty() && !AlertRingLedger.shared.claim(alertKey)) {
+      promise.resolve(true)
+      return
+    }
     val key = options.getString("sound")
     val sound =
         AlertChannels.Sound.entries.firstOrNull { it.key == key } ?: AlertChannels.Sound.NOTIFICATION

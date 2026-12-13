@@ -270,3 +270,46 @@ def test_the_b2_migration_round_trips(scratch: tuple[Engine, Config]) -> None:
     command.upgrade(config, "head")
     command.downgrade(config, "-1")
     command.upgrade(config, "head")
+
+
+def test_0016_names_unnamed_devices_then_requires_a_name(empty: tuple[Engine, Config]) -> None:
+    """DB-014: rows written with no name read "Unknown device"; named rows keep theirs."""
+    engine, config = empty
+    command.upgrade(config, "0015")
+    user, network, unnamed, named = (uuid.uuid4() for _ in range(4))
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO users (user_id, email, password_hash) VALUES (:u, 'n@example.com', 'x')"
+            ),
+            {"u": user},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO wifi_networks (wifi_id, user_id, mac_address)"
+                " VALUES (:w, :u, 'AA:00:00:00:00:09')"
+            ),
+            {"w": network, "u": user},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO devices (device_id, user_id, wifi_id, device_name, device_type, status)"
+                " VALUES (:a, :u, :w, NULL, 'android', 'ONLINE'),"
+                " (:b, :u, :w, 'Pixel', 'android', 'ONLINE')"
+            ),
+            {"a": unnamed, "b": named, "u": user, "w": network},
+        )
+
+    command.upgrade(config, "0016")
+
+    with engine.connect() as connection:
+        names = dict(connection.execute(text("SELECT device_id, device_name FROM devices")).all())
+        nullable = connection.execute(
+            text(
+                "SELECT is_nullable FROM information_schema.columns"
+                " WHERE table_name = 'devices' AND column_name = 'device_name'"
+            )
+        ).scalar_one()
+    assert names == {unnamed: "Unknown device", named: "Pixel"}
+    assert nullable == "NO"
+    command.downgrade(config, "0015")

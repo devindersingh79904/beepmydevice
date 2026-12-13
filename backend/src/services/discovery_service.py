@@ -7,16 +7,21 @@ display-only and never alertable.
 
 import uuid
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 from sqlalchemy import delete, func, select
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.dialects.postgresql import Insert, insert
 from sqlalchemy.orm import Session
 
 from src.models.discovered_device import DiscoveredDevice
 from src.models.wifi_network import WiFiNetwork
 from src.schemas.discovery import DiscoveredDeviceInput
 from src.services.network_service import admin_network_for_bssid
-from src.utils.constants import DISCOVERY_RETENTION_HOURS
+from src.utils.constants import (
+    DISCOVERY_RETENTION_HOURS,
+    MSG_NO_SUCH_DISCOVERED,
+    MSG_NOT_SCAN_NETWORK_ADMIN,
+)
 from src.utils.logger import get_logger
 from src.utils.validators import normalize_mac_address
 
@@ -85,7 +90,7 @@ class DiscoveryService:
             )
         ).scalar_one_or_none()
         if owns is None:
-            raise UnknownScanNetworkError("You do not administer this WiFi network")
+            raise UnknownScanNetworkError(MSG_NOT_SCAN_NETWORK_ADMIN)
 
         self._drop_stale(wifi_id)
         return list(
@@ -112,7 +117,7 @@ class DiscoveryService:
         ).scalar_one_or_none()
         if row is None:
             # Not-found and not-yours share one answer so IDs cannot be probed.
-            raise UnknownScanNetworkError("No such discovered device")
+            raise UnknownScanNetworkError(MSG_NO_SUCH_DISCOVERED)
 
         self._db.delete(row)
         self._db.flush()
@@ -127,7 +132,7 @@ class DiscoveryService:
                 f"User {user_id} submitted a scan for unowned network "
                 f"{normalize_mac_address(wifi_mac)}"
             )
-            raise UnknownScanNetworkError("You do not administer this WiFi network")
+            raise UnknownScanNetworkError(MSG_NOT_SCAN_NETWORK_ADMIN)
         return network.wifi_id
 
     def _drop_stale(self, wifi_id: uuid.UUID) -> None:
@@ -157,16 +162,16 @@ class DiscoveryService:
         )
         self._db.execute(
             statement.on_conflict_do_update(
-                index_elements=["wifi_id", "ip_address"],
-                set_={
-                    "last_seen": func.now(),
-                    "discovered_via": statement.excluded.discovered_via,
-                    "device_name": func.coalesce(
-                        statement.excluded.device_name, DiscoveredDevice.device_name
-                    ),
-                    "device_type": func.coalesce(
-                        statement.excluded.device_type, DiscoveredDevice.device_type
-                    ),
-                },
+                index_elements=["wifi_id", "ip_address"], set_=_refreshed(statement)
             )
         )
+
+
+def _refreshed(statement: Insert) -> dict[str, Any]:
+    """What a repeated observation updates: last seen and source; a null keeps what was known."""
+    return {
+        "last_seen": func.now(),
+        "discovered_via": statement.excluded.discovered_via,
+        "device_name": func.coalesce(statement.excluded.device_name, DiscoveredDevice.device_name),
+        "device_type": func.coalesce(statement.excluded.device_type, DiscoveredDevice.device_type),
+    }

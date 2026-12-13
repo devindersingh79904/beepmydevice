@@ -19,6 +19,7 @@ from src.models.user import User
 from src.models.wifi_network import WiFiNetwork
 from src.services.invite_service import normalize_invite_code
 from src.services.membership_service import MemberNotFoundError, MembershipService
+from src.services.network_record import InvalidNetworkNameError, NetworkRecordService
 from src.services.network_service import NetworkService
 from src.utils.constants import (
     INVITE_CODE_LENGTH,
@@ -759,3 +760,231 @@ class TestMembers:
 
         assert response.status_code == 404
         assert _codes(response) == [ErrorCode.MEMBER_NOT_FOUND.value]
+
+
+class TestNetworkRecord:
+    """FEAT-009: GET and PATCH /networks/current."""
+
+    def test_the_admin_reads_the_network_record(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        _admin_with_member(client, auth_headers)
+        # A second band of the same SSID joins the network as another BSSID.
+        register_device(client, auth_headers, wifi_mac=OTHER_MAC, install_id="band-2")
+
+        response = client.get("/networks/current", headers=auth_headers)
+
+        assert response.status_code == 200, response.text
+        record = _content(response)
+        assert set(record) == {  # type: ignore[arg-type]
+            "wifi_id",
+            "name",
+            "ssid",
+            "bssids",
+            "is_admin",
+            "member_count",
+            "created_at",
+        }
+        assert record["name"] is None  # type: ignore[index]
+        assert record["ssid"] == "Home-WiFi"  # type: ignore[index]
+        assert record["bssids"] == sorted([VALID_MAC, OTHER_MAC])  # type: ignore[index]
+        assert record["is_admin"] is True  # type: ignore[index]
+        assert record["member_count"] == 1  # type: ignore[index]
+        uuid.UUID(record["wifi_id"])  # type: ignore[index]
+        datetime.fromisoformat(record["created_at"])  # type: ignore[index]
+
+    def test_a_member_reads_the_network_they_joined(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        member = _admin_with_member(client, auth_headers)
+        admin_view = _content(client.get("/networks/current", headers=auth_headers))
+
+        response = client.get("/networks/current", headers=member)
+
+        assert response.status_code == 200, response.text
+        record = _content(response)
+        assert record["wifi_id"] == admin_view["wifi_id"]  # type: ignore[index]
+        assert record["is_admin"] is False  # type: ignore[index]
+
+    def test_no_network_is_a_404_with_network_002(self, client: TestClient) -> None:
+        loner = register_user(client)
+
+        response = client.get("/networks/current", headers=loner)
+
+        assert response.status_code == 404
+        assert _codes(response) == [ErrorCode.NO_NETWORK.value]
+
+    def test_the_admin_renames_it_trimmed_and_the_ssid_stays(
+        self, client: TestClient, auth_headers: dict[str, str], db: Session
+    ) -> None:
+        register_device(client, auth_headers)
+
+        response = client.patch(
+            "/networks/current", json={"name": "  Upstairs  "}, headers=auth_headers
+        )
+
+        assert response.status_code == 200, response.text
+        record = _content(response)
+        assert record["name"] == "Upstairs"  # type: ignore[index]
+        assert record["ssid"] == "Home-WiFi"  # type: ignore[index]
+        network = db.get(WiFiNetwork, uuid.UUID(record["wifi_id"]))  # type: ignore[index]
+        assert network is not None and network.network_name == "Home-WiFi"
+        reread = _content(client.get("/networks/current", headers=auth_headers))
+        assert reread == record
+
+    def test_a_renamed_network_still_adopts_its_other_band(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        """Adoption matches on the SSID, which a rename must not touch."""
+        register_device(client, auth_headers)
+        client.patch("/networks/current", json={"name": "Upstairs"}, headers=auth_headers)
+
+        register_device(client, auth_headers, wifi_mac=OTHER_MAC, install_id="band-2")
+
+        record = _content(client.get("/networks/current", headers=auth_headers))
+        assert OTHER_MAC in record["bssids"]  # type: ignore[index]
+
+    def test_a_member_may_not_rename_it(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        member = _admin_with_member(client, auth_headers)
+
+        response = client.patch("/networks/current", json={"name": "Mine"}, headers=member)
+
+        assert response.status_code == 403
+        assert _codes(response) == [ErrorCode.NOT_NETWORK_ADMIN.value]
+        admin_view = _content(client.get("/networks/current", headers=auth_headers))
+        assert admin_view["name"] is None  # type: ignore[index]
+
+    def test_renaming_without_a_network_is_a_404(self, client: TestClient) -> None:
+        loner = register_user(client)
+
+        response = client.patch("/networks/current", json={"name": "Home"}, headers=loner)
+
+        assert response.status_code == 404
+        assert _codes(response) == [ErrorCode.NO_NETWORK.value]
+
+    @pytest.mark.parametrize(
+        ("body", "code"),
+        [
+            ({"name": "   "}, ErrorCode.INVALID_FIELD_FORMAT),
+            ({"name": ""}, ErrorCode.INVALID_FIELD_FORMAT),
+            ({"name": "x" * 65}, ErrorCode.INVALID_FIELD_FORMAT),
+            ({}, ErrorCode.MISSING_REQUIRED_FIELD),
+        ],
+    )
+    def test_a_bad_name_is_a_validation_error(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        body: dict[str, str],
+        code: ErrorCode,
+    ) -> None:
+        register_device(client, auth_headers)
+
+        response = client.patch("/networks/current", json=body, headers=auth_headers)
+
+        assert response.status_code == 422
+        assert _codes(response) == [code.value]
+        assert response.json()["errors"][0]["field"] == "name"
+
+    def test_sixty_four_characters_are_accepted(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        register_device(client, auth_headers)
+
+        response = client.patch("/networks/current", json={"name": "x" * 64}, headers=auth_headers)
+
+        assert response.status_code == 200, response.text
+
+    def test_the_service_refuses_a_bad_name_too(self, db: Session) -> None:
+        """The domain rule holds without the HTTP schema in front of it."""
+        with pytest.raises(InvalidNetworkNameError):
+            NetworkRecordService(db).rename(uuid.uuid4(), " ")
+
+    def test_both_need_a_signed_in_user(self, client: TestClient) -> None:
+        assert client.get("/networks/current").status_code == 401
+        assert client.patch("/networks/current", json={"name": "x"}).status_code == 401
+
+
+def _rename(client: TestClient, headers: dict[str, str], name: str = "Upstairs") -> None:
+    """Have the admin name their network."""
+    response = client.patch("/networks/current", json={"name": name}, headers=headers)
+    assert response.status_code == 200, response.text
+
+
+class TestNetworkLabel:
+    """The admin's name for the network shows wherever a network is named to a person."""
+
+    def test_the_label_is_the_display_name_else_the_ssid(self) -> None:
+        network = WiFiNetwork(network_name="Home-WiFi", display_name=None)
+        assert network.label == "Home-WiFi"
+        network.display_name = "Upstairs"
+        assert network.label == "Upstairs"
+        assert WiFiNetwork(network_name=None, display_name=None).label is None
+
+    def test_the_label_in_sql_falls_back_to_the_ssid(
+        self, client: TestClient, auth_headers: dict[str, str], db: Session
+    ) -> None:
+        register_device(client, auth_headers)
+
+        assert db.execute(select(WiFiNetwork.label)).scalar_one() == "Home-WiFi"
+        _rename(client, auth_headers)
+        db.expire_all()
+        assert db.execute(select(WiFiNetwork.label)).scalar_one() == "Upstairs"
+
+    def test_an_invite_names_the_renamed_network(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        register_device(client, auth_headers)
+        _rename(client, auth_headers)
+
+        response = client.post("/networks/invites", headers=auth_headers)
+
+        assert _content(response)["network_name"] == "Upstairs"  # type: ignore[index]
+
+    def test_registering_names_the_renamed_network(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        register_device(client, auth_headers)
+        _rename(client, auth_headers)
+
+        owned = register_device(client, auth_headers, install_id="second")
+        guest = register_guest(client, auth_headers)
+
+        assert owned["network_name"] == "Upstairs"
+        assert guest["network_name"] == "Upstairs"
+
+    def test_joining_names_the_renamed_network(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        register_device(client, auth_headers)
+        _rename(client, auth_headers)
+        member = register_user(client)
+
+        response = client.post(
+            "/networks/join", json={"code": create_invite(client, auth_headers)}, headers=member
+        )
+
+        assert _content(response)["network_name"] == "Upstairs"  # type: ignore[index]
+
+    def test_memberships_name_the_renamed_network(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        member = _admin_with_member(client, auth_headers)
+        _rename(client, auth_headers)
+
+        content = _content(client.get("/networks/memberships", headers=member))
+
+        assert [m["network_name"] for m in content] == ["Upstairs"]  # type: ignore[union-attr]
+
+    def test_the_record_keeps_the_ssid_apart(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        """``ssid`` is documented as the SSID, so a rename never reaches it."""
+        register_device(client, auth_headers)
+        _rename(client, auth_headers)
+
+        record = _content(client.get("/networks/current", headers=auth_headers))
+
+        assert (record["name"], record["ssid"]) == ("Upstairs", "Home-WiFi")  # type: ignore[index]

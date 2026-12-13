@@ -16,6 +16,7 @@ import {
   type LegalDocumentId,
 } from '../src/constants/legal';
 import {AuthProvider} from '../src/context/AuthContext';
+import {ConnectivityContext} from '../src/context/ConnectivityContext';
 import {ConsentProvider} from '../src/context/ConsentContext';
 import {DeviceProvider} from '../src/context/DeviceContext';
 import {ErrorProvider} from '../src/context/ErrorContext';
@@ -25,16 +26,46 @@ import {DeviceDetailScreen} from '../src/screens/AppStack/DeviceDetailScreen';
 import {LegalDocumentScreen} from '../src/screens/AppStack/LegalDocumentScreen';
 import {ProfileScreen} from '../src/screens/AppStack/ProfileScreen';
 import {SettingsScreen} from '../src/screens/AppStack/SettingsScreen';
-import {RegisterScreen} from '../src/screens/AuthStack/RegisterScreen';
+import {
+  RegisterScreen,
+  scorePassword,
+} from '../src/screens/AuthStack/RegisterScreen';
 import {SplashScreen} from '../src/screens/AuthStack/SplashScreen';
+import {
+  DASHBOARD_STRINGS,
+  DEVICE_DETAIL_STRINGS,
+  NETWORK_STRINGS,
+  OFFLINE_STRINGS,
+  SPLASH_STRINGS,
+} from '../src/constants/strings';
 import type {Device} from '../src/types/device';
-import {STORAGE_KEYS} from '../src/utils/constants';
+import type {NetworkRecord} from '../src/types/network';
+import {
+  MAX_PASSWORD_LENGTH,
+  MIN_PASSWORD_LENGTH,
+  STORAGE_KEYS,
+  STRONG_PASSWORD_LENGTH,
+} from '../src/utils/constants';
 
 jest.mock('../src/services/auth');
 jest.mock('../src/services/device');
 jest.mock('../src/services/alert');
 jest.mock('../src/services/websocket');
 jest.mock('../src/services/notification');
+jest.mock('../src/services/network', () => ({
+  ...jest.requireActual('../src/services/network'),
+  // Settings loads the network record (FEAT-009) on mount.
+  getCurrentNetwork: jest.fn(async () => ({
+    wifi_id: 'wifi-1',
+    name: 'Home',
+    ssid: 'HomeWiFi',
+    bssids: ['AA:BB:CC:DD:EE:FF'],
+    is_admin: true,
+    member_count: 2,
+    created_at: '2026-01-01T00:00:00Z',
+  })),
+  renameNetwork: jest.fn(),
+}));
 
 const mockNavigate = jest.fn();
 let mockRouteParams: Record<string, unknown> = {deviceId: 'device-1'};
@@ -56,9 +87,30 @@ const deviceService = require('../src/services/device') as jest.Mocked<
 const alertService = require('../src/services/alert') as jest.Mocked<
   typeof import('../src/services/alert')
 >;
+const networkService = require('../src/services/network') as jest.Mocked<
+  typeof import('../src/services/network')
+>;
 const websocketService = require('../src/services/websocket') as jest.Mocked<
   typeof import('../src/services/websocket')
 >;
+
+/** GET /networks/current for an admin; `is_admin: false` for a member. */
+const ADMIN_NETWORK: NetworkRecord = {
+  wifi_id: 'wifi-1',
+  name: 'Home',
+  ssid: 'HomeWiFi',
+  bssids: ['AA:BB:CC:DD:EE:FF'],
+  is_admin: true,
+  member_count: 2,
+  created_at: '2026-01-01T00:00:00Z',
+};
+
+function mockMember(): void {
+  networkService.getCurrentNetwork.mockResolvedValue({
+    ...ADMIN_NETWORK,
+    is_admin: false,
+  });
+}
 
 function buildDevice(overrides: Partial<Device> = {}): Device {
   return {
@@ -147,6 +199,7 @@ beforeEach(() => {
     alert_on_silent: false,
   });
   mockList([]);
+  networkService.getCurrentNetwork.mockResolvedValue(ADMIN_NETWORK);
   websocketService.onStatusUpdate.mockReturnValue(jest.fn());
   websocketService.onConnectionChange.mockReturnValue(jest.fn());
 });
@@ -155,8 +208,19 @@ describe('SplashScreen', () => {
   it('shows the wordmark and tagline', () => {
     render(<SplashScreen />);
 
-    expect(screen.getByText('BeepMyDevice')).toBeTruthy();
-    expect(screen.getByText('Find any device on your WiFi')).toBeTruthy();
+    expect(screen.getByText(SPLASH_STRINGS.TITLE)).toBeTruthy();
+    expect(screen.getByText(SPLASH_STRINGS.TAGLINE)).toBeTruthy();
+  });
+});
+
+describe('scorePassword', () => {
+  it('scores validity before length, so an over-long password is weak', () => {
+    expect(scorePassword('')).toBe(0);
+    expect(scorePassword('x'.repeat(MIN_PASSWORD_LENGTH - 1))).toBe(1);
+    expect(scorePassword('x'.repeat(MIN_PASSWORD_LENGTH))).toBe(2);
+    expect(scorePassword('x'.repeat(STRONG_PASSWORD_LENGTH))).toBe(3);
+    expect(scorePassword('x'.repeat(MAX_PASSWORD_LENGTH))).toBe(3);
+    expect(scorePassword('x'.repeat(MAX_PASSWORD_LENGTH + 1))).toBe(1);
   });
 });
 
@@ -212,6 +276,39 @@ describe('RegisterScreen', () => {
       }),
     );
     expect(submit).not.toBeDisabled();
+  });
+
+  it('cannot submit a password longer than the API accepts', async () => {
+    render(
+      <Providers>
+        <RegisterScreen />
+      </Providers>,
+    );
+    await settle();
+    const tooLong = 'x'.repeat(MAX_PASSWORD_LENGTH + 1);
+
+    fireEvent.changeText(screen.getByTestId('register-email'), 'a@b.com');
+    fireEvent.changeText(screen.getByTestId('register-password'), tooLong);
+    fireEvent.changeText(screen.getByTestId('register-confirmation'), tooLong);
+    fireEvent.press(
+      screen.getByRole('checkbox', {
+        name: 'I have read and accept the Terms of Service and Privacy Policy',
+      }),
+    );
+
+    expect(screen.getByText('Weak')).toBeTruthy();
+    expect(screen.queryByText('Strong')).toBeNull();
+    const submit = screen.getByRole('button', {name: 'Create account'});
+    expect(submit).toBeDisabled();
+    fireEvent.press(submit);
+    expect(authService.register).not.toHaveBeenCalled();
+    // The fields also stop the typing at the cap.
+    expect(screen.getByTestId('register-password').props.maxLength).toBe(
+      MAX_PASSWORD_LENGTH,
+    );
+    expect(screen.getByTestId('register-confirmation').props.maxLength).toBe(
+      MAX_PASSWORD_LENGTH,
+    );
   });
 
   it('does not ask a guest that accepted on Join network to tick the box again', async () => {
@@ -311,6 +408,37 @@ describe('DashboardScreen', () => {
     );
 
     expect(await screen.findByText('No devices found')).toBeTruthy();
+  });
+
+  it('names the WiFi in the header while online', async () => {
+    render(
+      <Providers>
+        <DashboardScreen />
+      </Providers>,
+    );
+
+    expect(await screen.findByText('Home-WiFi')).toBeTruthy();
+  });
+
+  it('says No connection in the header offline, not the last SSID', async () => {
+    render(
+      <ConnectivityContext.Provider value={{isConnected: false, isOnline: false}}>
+        <Providers>
+          <DashboardScreen />
+        </Providers>
+      </ConnectivityContext.Provider>,
+    );
+
+    expect(await screen.findByText('No devices found')).toBeTruthy();
+    await waitFor(() =>
+      expect(deviceService.getWifiNetworkName).toHaveBeenCalled(),
+    );
+    expect(screen.queryByText('Home-WiFi')).toBeNull();
+    expect(screen.queryByText(DASHBOARD_STRINGS.FINDING_NETWORK)).toBeNull();
+    // The header and the offline banner both say it.
+    expect(
+      screen.getAllByText(OFFLINE_STRINGS.TITLE).length,
+    ).toBeGreaterThanOrEqual(2);
   });
 });
 
@@ -420,6 +548,106 @@ describe('DeviceDetailScreen', () => {
     expect(screen.queryByText('Remove device')).toBeNull();
   });
 
+  it('warns that a removed guest needs a new invite to rejoin (D1)', async () => {
+    mockList([buildDevice({is_guest: true})]);
+    render(
+      <Providers>
+        <DeviceDetailScreen />
+      </Providers>,
+    );
+
+    fireEvent.press(await screen.findByText('Remove guest'));
+
+    expect(
+      screen.getAllByText(DEVICE_DETAIL_STRINGS.REMOVE_GUEST_MESSAGE).length,
+    ).toBeGreaterThan(0);
+    expect(DEVICE_DETAIL_STRINGS.REMOVE_GUEST_MESSAGE).toMatch(
+      /new invite code/,
+    );
+  });
+
+  it("warns that removing a member's device expels the member", async () => {
+    mockList([buildDevice()]);
+    render(
+      <Providers>
+        <DeviceDetailScreen />
+      </Providers>,
+    );
+
+    fireEvent.press(await screen.findByText('Remove device'));
+
+    expect(
+      screen.getAllByText(DEVICE_DETAIL_STRINGS.REMOVE_DEVICE_MESSAGE).length,
+    ).toBeGreaterThan(0);
+    // What device_service.remove_device does to an invited member's device.
+    expect(DEVICE_DETAIL_STRINGS.REMOVE_DEVICE_MESSAGE).toMatch(
+      /that member and all of their devices leave the network/,
+    );
+    expect(DEVICE_DETAIL_STRINGS.REMOVE_DEVICE_MESSAGE).toMatch(
+      /new invite code/,
+    );
+  });
+
+  it('loads the network record once, for the admin gate', async () => {
+    mockList([buildDevice()]);
+    render(
+      <Providers>
+        <DeviceDetailScreen />
+      </Providers>,
+    );
+
+    expect(await screen.findByText('Remove device')).toBeTruthy();
+    expect(networkService.getCurrentNetwork).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers a member no Remove device (admin-only in the API)', async () => {
+    mockMember();
+    mockList([buildDevice()]);
+    render(
+      <Providers>
+        <DeviceDetailScreen />
+      </Providers>,
+    );
+
+    await waitFor(() =>
+      expect(networkService.getCurrentNetwork).toHaveBeenCalled(),
+    );
+    await settle();
+    expect(screen.getByText('Send alert')).toBeTruthy();
+    expect(screen.queryByText('Remove device')).toBeNull();
+  });
+
+  it('offers a member no Remove guest, but still the alert', async () => {
+    mockMember();
+    mockList([buildDevice({is_guest: true})]);
+    render(
+      <Providers>
+        <DeviceDetailScreen />
+      </Providers>,
+    );
+
+    await waitFor(() =>
+      expect(networkService.getCurrentNetwork).toHaveBeenCalled(),
+    );
+    await settle();
+    expect(screen.getByText('Send alert')).toBeTruthy();
+    expect(screen.queryByText('Remove guest')).toBeNull();
+  });
+
+  it('hides Remove while the network record is still loading', async () => {
+    networkService.getCurrentNetwork.mockReturnValue(new Promise(() => {}));
+    mockList([buildDevice()]);
+    render(
+      <Providers>
+        <DeviceDetailScreen />
+      </Providers>,
+    );
+
+    expect(await screen.findByText('Send alert')).toBeTruthy();
+    await settle();
+    expect(screen.queryByText('Remove device')).toBeNull();
+  });
+
   it('reports a device that has left the network', async () => {
     mockList([]);
 
@@ -472,7 +700,53 @@ describe('SettingsScreen', () => {
     );
 
     expect(await screen.findByText('Visitor')).toBeTruthy();
-    expect(screen.getByRole('button', {name: 'Remove'})).toBeTruthy();
+    expect(await screen.findByRole('button', {name: 'Remove'})).toBeTruthy();
+    // One record serves the NETWORK rows, rename and guest removal.
+    expect(networkService.getCurrentNetwork).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers a member no Remove on a guest (admin-only in the API)', async () => {
+    mockMember();
+    mockList([buildDevice({is_guest: true, device_name: 'Visitor'})]);
+
+    render(
+      <Providers>
+        <SettingsScreen />
+      </Providers>,
+    );
+
+    expect(await screen.findByText('Visitor')).toBeTruthy();
+    // The record has loaded: the role row says Member.
+    expect(await screen.findByText(NETWORK_STRINGS.ROLE_MEMBER)).toBeTruthy();
+    expect(screen.queryByRole('button', {name: 'Remove'})).toBeNull();
+  });
+
+  it('offers its admin Invite and Manage guests', async () => {
+    render(
+      <Providers>
+        <SettingsScreen />
+      </Providers>,
+    );
+
+    expect(await screen.findByText('Invite to this network')).toBeTruthy();
+    expect(screen.getByText('Manage guests')).toBeTruthy();
+  });
+
+  it('offers a member no Invite or Manage guests (admin-only in the API)', async () => {
+    mockMember();
+
+    render(
+      <Providers>
+        <SettingsScreen />
+      </Providers>,
+    );
+
+    // The record has loaded: the role row says Member.
+    expect(await screen.findByText(NETWORK_STRINGS.ROLE_MEMBER)).toBeTruthy();
+    expect(screen.queryByText('Invite to this network')).toBeNull();
+    expect(screen.queryByText('Manage guests')).toBeNull();
+    // Joining another network and the members screen stay a member's too.
+    expect(screen.getByText('Network members')).toBeTruthy();
   });
 
   it('claims this WiFi as a new network only after confirming', async () => {
@@ -490,10 +764,26 @@ describe('SettingsScreen', () => {
     fireEvent.press(await screen.findByText('Use this WiFi as my network'));
     expect(registration.claimThisWifi).not.toHaveBeenCalled();
     expect(screen.getByText('Use this WiFi as your network?')).toBeTruthy();
+    await waitFor(() =>
+      expect(networkService.getCurrentNetwork).toHaveBeenCalledTimes(1),
+    );
+    networkService.getCurrentNetwork.mockResolvedValueOnce({
+      wifi_id: 'wifi-2',
+      name: 'Cabin',
+      ssid: 'CabinWiFi',
+      bssids: ['AA:BB:CC:DD:EE:02'],
+      is_admin: true,
+      member_count: 0,
+      created_at: '2026-01-02T00:00:00Z',
+    });
     fireEvent.press(screen.getByText('Use this WiFi'));
 
     expect(await screen.findByText('This phone is now on Cabin')).toBeTruthy();
     expect(registration.claimThisWifi).toHaveBeenCalledTimes(1);
+    // The NETWORK rows now describe the claimed network, not the old one.
+    expect(await screen.findByText('CabinWiFi')).toBeTruthy();
+    expect(screen.getByText('No invited members')).toBeTruthy();
+    expect(networkService.getCurrentNetwork).toHaveBeenCalledTimes(2);
   });
 
   it('asks for WiFi when claiming without one', async () => {

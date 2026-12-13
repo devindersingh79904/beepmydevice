@@ -61,10 +61,6 @@ export async function listDevices(
   return getPaginated<Device>(API_ROUTES.DEVICE_LIST, params);
 }
 
-export async function getDevice(deviceId: string): Promise<Device> {
-  return get<Device>(API_ROUTES.DEVICE_DETAIL(deviceId));
-}
-
 export async function sendHeartbeat(
   deviceId: string,
   payload: HeartbeatRequest,

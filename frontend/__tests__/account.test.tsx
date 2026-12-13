@@ -10,6 +10,7 @@ import {
 } from '@testing-library/react-native';
 
 import {AuthProvider} from '../src/context/AuthContext';
+import {ConnectivityContext} from '../src/context/ConnectivityContext';
 import {DeviceProvider} from '../src/context/DeviceContext';
 import {ErrorProvider} from '../src/context/ErrorContext';
 import {
@@ -29,7 +30,11 @@ import {useAlerts} from '../src/hooks/useAlerts';
 import {useDeviceAlertHistory} from '../src/hooks/useDeviceAlertHistory';
 import {useDevices} from '../src/hooks/useDevices';
 import {usePreferences} from '../src/hooks/usePreferences';
-import {ERROR_BOUNDARY_STRINGS} from '../src/constants/strings';
+import {
+  ERROR_BOUNDARY_STRINGS,
+  FORGOT_PASSWORD_STRINGS,
+  PROFILE_STRINGS,
+} from '../src/constants/strings';
 import {ForgotPasswordScreen} from '../src/screens/AuthStack/ForgotPasswordScreen';
 import {NotificationSettingsScreen} from '../src/screens/AppStack/NotificationSettingsScreen';
 import {ProfileScreen} from '../src/screens/AppStack/ProfileScreen';
@@ -40,6 +45,20 @@ jest.mock('../src/services/device');
 jest.mock('../src/services/alert');
 jest.mock('../src/services/websocket');
 jest.mock('../src/services/notification');
+jest.mock('../src/services/network', () => ({
+  ...jest.requireActual('../src/services/network'),
+  // Settings loads the network record (FEAT-009) on mount.
+  getCurrentNetwork: jest.fn(async () => ({
+    wifi_id: 'wifi-1',
+    name: 'Home',
+    ssid: 'HomeWiFi',
+    bssids: ['AA:BB:CC:DD:EE:FF'],
+    is_admin: true,
+    member_count: 2,
+    created_at: '2026-01-01T00:00:00Z',
+  })),
+  renameNetwork: jest.fn(),
+}));
 
 const mockNavigate = jest.fn();
 let mockRouteParams: Record<string, string> = {deviceId: 'device-1'};
@@ -525,16 +544,16 @@ describe('ProfileScreen change password', () => {
     );
 
     fireEvent.changeText(
-      screen.getByLabelText('Current password'),
+      screen.getByLabelText(PROFILE_STRINGS.CURRENT_LABEL),
       'OldPass123',
     );
-    fireEvent.changeText(screen.getByLabelText('New password'), 'NewPass1234');
+    fireEvent.changeText(screen.getByLabelText(PROFILE_STRINGS.NEW_LABEL), 'NewPass1234');
     fireEvent.changeText(
-      screen.getByLabelText('Confirm new password'),
+      screen.getByLabelText(PROFILE_STRINGS.CONFIRM_LABEL),
       'NewPass1234',
     );
     await act(async () => {
-      fireEvent.press(screen.getByRole('button', {name: 'Update password'}));
+      fireEvent.press(screen.getByRole('button', {name: PROFILE_STRINGS.SUBMIT}));
     });
 
     expect(authService.changePassword).toHaveBeenCalledWith({
@@ -545,16 +564,16 @@ describe('ProfileScreen change password', () => {
 
   async function submitPasswordChange(): Promise<void> {
     fireEvent.changeText(
-      screen.getByLabelText('Current password'),
+      screen.getByLabelText(PROFILE_STRINGS.CURRENT_LABEL),
       'OldPass123',
     );
-    fireEvent.changeText(screen.getByLabelText('New password'), 'NewPass1234');
+    fireEvent.changeText(screen.getByLabelText(PROFILE_STRINGS.NEW_LABEL), 'NewPass1234');
     fireEvent.changeText(
-      screen.getByLabelText('Confirm new password'),
+      screen.getByLabelText(PROFILE_STRINGS.CONFIRM_LABEL),
       'NewPass1234',
     );
     await act(async () => {
-      fireEvent.press(screen.getByRole('button', {name: 'Update password'}));
+      fireEvent.press(screen.getByRole('button', {name: PROFILE_STRINGS.SUBMIT}));
     });
   }
 
@@ -568,8 +587,8 @@ describe('ProfileScreen change password', () => {
 
     await submitPasswordChange();
 
-    expect(screen.getByText('Password changed')).toBeTruthy();
-    expect(screen.getByLabelText('Current password').props.value).toBe('');
+    expect(screen.getByText(PROFILE_STRINGS.CHANGED)).toBeTruthy();
+    expect(screen.getByLabelText(PROFILE_STRINGS.CURRENT_LABEL).props.value).toBe('');
   });
 
   it('shows the server refusal and keeps what was typed', async () => {
@@ -585,8 +604,8 @@ describe('ProfileScreen change password', () => {
     await submitPasswordChange();
 
     expect(screen.getByText('Server unreachable')).toBeTruthy();
-    expect(screen.queryByText('Password changed')).toBeNull();
-    expect(screen.getByLabelText('Current password').props.value).toBe(
+    expect(screen.queryByText(PROFILE_STRINGS.CHANGED)).toBeNull();
+    expect(screen.getByLabelText(PROFILE_STRINGS.CURRENT_LABEL).props.value).toBe(
       'OldPass123',
     );
   });
@@ -601,7 +620,7 @@ describe('ProfileScreen change password', () => {
 
     await submitPasswordChange();
 
-    expect(screen.getByText('Could not change your password')).toBeTruthy();
+    expect(screen.getByText(PROFILE_STRINGS.CHANGE_FAILED)).toBeTruthy();
   });
 
   it('keeps submit disabled while the confirmation does not match', async () => {
@@ -613,17 +632,17 @@ describe('ProfileScreen change password', () => {
     await settleProviders();
 
     fireEvent.changeText(
-      screen.getByLabelText('Current password'),
+      screen.getByLabelText(PROFILE_STRINGS.CURRENT_LABEL),
       'OldPass123',
     );
-    fireEvent.changeText(screen.getByLabelText('New password'), 'NewPass1234');
+    fireEvent.changeText(screen.getByLabelText(PROFILE_STRINGS.NEW_LABEL), 'NewPass1234');
     fireEvent.changeText(
-      screen.getByLabelText('Confirm new password'),
+      screen.getByLabelText(PROFILE_STRINGS.CONFIRM_LABEL),
       'Different999',
     );
 
     expect(
-      screen.getByRole('button', {name: 'Update password'}),
+      screen.getByRole('button', {name: PROFILE_STRINGS.SUBMIT}),
     ).toBeDisabled();
   });
 });
@@ -639,11 +658,11 @@ describe('ForgotPasswordScreen', () => {
 
     fireEvent.changeText(screen.getByTestId('forgot-email'), 'dev@example.com');
     await act(async () => {
-      fireEvent.press(screen.getByRole('button', {name: 'Send reset link'}));
+      fireEvent.press(screen.getByRole('button', {name: FORGOT_PASSWORD_STRINGS.SUBMIT}));
     });
 
     expect(authService.forgotPassword).toHaveBeenCalledWith('dev@example.com');
-    expect(screen.getByText('Check your email')).toBeTruthy();
+    expect(screen.getByText(FORGOT_PASSWORD_STRINGS.SENT_TITLE)).toBeTruthy();
   });
 
   it('shows the same confirmation whether or not the address has an account', async () => {
@@ -660,10 +679,10 @@ describe('ForgotPasswordScreen', () => {
       'ghost@example.com',
     );
     await act(async () => {
-      fireEvent.press(screen.getByRole('button', {name: 'Send reset link'}));
+      fireEvent.press(screen.getByRole('button', {name: FORGOT_PASSWORD_STRINGS.SUBMIT}));
     });
 
-    expect(screen.getByText('Check your email')).toBeTruthy();
+    expect(screen.getByText(FORGOT_PASSWORD_STRINGS.SENT_TITLE)).toBeTruthy();
     expect(
       screen.getByText(
         'If ghost@example.com has an account, a reset link is on its way. The link works once and expires in an hour.',
@@ -680,7 +699,7 @@ describe('ForgotPasswordScreen', () => {
 
     fireEvent.changeText(screen.getByTestId('forgot-email'), 'not-an-email');
     await act(async () => {
-      fireEvent.press(screen.getByRole('button', {name: 'Send reset link'}));
+      fireEvent.press(screen.getByRole('button', {name: FORGOT_PASSWORD_STRINGS.SUBMIT}));
     });
 
     expect(screen.getByText('✗ Enter a valid email address')).toBeTruthy();
@@ -697,7 +716,7 @@ async function requestResetFor(email: string): Promise<void> {
   );
   fireEvent.changeText(screen.getByTestId('forgot-email'), email);
   await act(async () => {
-    fireEvent.press(screen.getByRole('button', {name: 'Send reset link'}));
+    fireEvent.press(screen.getByRole('button', {name: FORGOT_PASSWORD_STRINGS.SUBMIT}));
   });
 }
 
@@ -711,10 +730,10 @@ describe('ForgotPasswordScreen when the request does not go through', () => {
       authService.forgotPassword.mockRejectedValue([{code, message}]);
       await requestResetFor('dev@example.com');
 
-      expect(screen.queryByText('Check your email')).toBeNull();
+      expect(screen.queryByText(FORGOT_PASSWORD_STRINGS.SENT_TITLE)).toBeNull();
       expect(screen.getByText(message)).toBeTruthy();
       expect(
-        screen.getByRole('button', {name: 'Send reset link'}),
+        screen.getByRole('button', {name: FORGOT_PASSWORD_STRINGS.SUBMIT}),
       ).not.toBeDisabled();
     },
   );
@@ -725,7 +744,7 @@ describe('ForgotPasswordScreen when the request does not go through', () => {
     ]);
     await requestResetFor('dev@example.com');
 
-    expect(screen.queryByText('Check your email')).toBeNull();
+    expect(screen.queryByText(FORGOT_PASSWORD_STRINGS.SENT_TITLE)).toBeNull();
     expect(screen.getByText('✗ Invalid email')).toBeTruthy();
   });
 
@@ -733,7 +752,7 @@ describe('ForgotPasswordScreen when the request does not go through', () => {
     authService.forgotPassword.mockRejectedValue(new Error('bug'));
     await requestResetFor('dev@example.com');
 
-    expect(screen.queryByText('Check your email')).toBeNull();
+    expect(screen.queryByText(FORGOT_PASSWORD_STRINGS.SENT_TITLE)).toBeNull();
     expect(screen.getByText(ERROR_BOUNDARY_STRINGS.UNEXPECTED)).toBeTruthy();
   });
 });
@@ -867,6 +886,36 @@ describe('network name (FE-019)', () => {
     await act(async () => onChange('active'));
 
     await waitFor(() => expect(result.current.networkName).toBe('Home-WiFi'));
+  });
+});
+
+describe('network name while offline', () => {
+  it('is forgotten offline and read again on reconnecting', async () => {
+    let isOnline = true;
+    function Online({children}: {children: React.ReactNode}): React.JSX.Element {
+      return (
+        <ConnectivityContext.Provider
+          value={{isConnected: isOnline, isOnline}}>
+          <Providers>{children}</Providers>
+        </ConnectivityContext.Provider>
+      );
+    }
+    const {result, rerender} = renderHook(() => useDevices(), {
+      wrapper: Online,
+    });
+    await waitFor(() => expect(result.current.networkName).toBe('Home-WiFi'));
+
+    isOnline = false;
+    rerender({});
+    // The SSID read before may name a network this phone has left.
+    expect(result.current.networkName).toBeNull();
+
+    deviceService.getWifiNetworkName.mockResolvedValue('Cabin-WiFi');
+    isOnline = true;
+    rerender({});
+    await waitFor(() =>
+      expect(result.current.networkName).toBe('Cabin-WiFi'),
+    );
   });
 });
 

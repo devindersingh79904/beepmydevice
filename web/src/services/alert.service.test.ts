@@ -1,18 +1,18 @@
-/** The Activity screen's arithmetic. */
+/** The Activity screen's arithmetic (`utils/alerts.ts`) and the send request's target limit. */
 
 import {describe, expect, it} from 'vitest';
 
+import {sendAlert} from '@/services/alert.service';
 import {
   bucketByDay,
   deliveryStats,
   exceedsTargetLimit,
   matchesOutcome,
   mostAlerted,
-  sendAlert,
   summarizeSend,
   targetDeliveries,
   targetNames,
-} from '@/services/alert.service';
+} from '@/utils/alerts';
 import {serveApi} from '@/test/api';
 import type {AlertDelivery, AlertLog, DeliveryStatus, Device} from '@/types/models';
 import {API_ROUTES, MAX_ALERT_TARGETS} from '@/utils/constants';

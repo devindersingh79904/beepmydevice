@@ -38,7 +38,7 @@ origin also works -- see **Dashboard** below.
 - A server with Docker and Docker Compose
 - DNS A records for `api.beepmydevice.com` and `app.beepmydevice.com` pointing at it
 - PostgreSQL 12+, either containerised or managed. **17 is what the suite
-  is run against** (530 tests on 2026-12-13, every migration through `0013`) and what compose and CI
+  is run against** (all tests on 2026-12-13, every migration through `0017`) and what compose and CI
   pin; anything from 12 up should work, but 17 is the verified one
 - Firebase service-account credentials
 - An APNs `.p8` key, its key ID and your team ID (iOS only, which has not shipped;
@@ -84,16 +84,18 @@ are rejected by the production APNs endpoint, so alerts simply never arrive.
 
 Never reuse the development `SECRET_KEY`. Rotating it invalidates every issued
 token and forces all users to log in again, so generate the production key once
-and store it in your secret manager.
+and store it in your secret manager. Rotating it also changes the subkey the
+refresh grace window derives from it (`HMAC(SECRET_KEY, "bmd-refresh-kdf")`,
+FEAT-003), so a client whose refresh retry spans the rotation is treated as
+reusing a refresh token and that session is ended.
 
 ### Build and run
 
 ```bash
 cd backend/docker
 export POSTGRES_PASSWORD='<a generated password>'   # or put it in backend/docker/.env
-export IMAGE_TAG=$(git rev-parse --short HEAD)
-docker compose build
-docker tag docker-api docker-api:$IMAGE_TAG          # keep a tag to roll back to
+export IMAGE_TAG=$(git rev-parse --short HEAD)     # compose tags both images with it
+docker compose build                                # beepmydevice-api:$IMAGE_TAG, beepmydevice-web:$IMAGE_TAG
 docker compose up -d db
 docker compose exec db pg_dump -U beepmydevice -Fc beepmydevice > pre-$IMAGE_TAG.dump
 docker compose run --rm api python -m alembic upgrade head   # new code, old containers still serving
@@ -103,9 +105,24 @@ docker compose up -d
 Migrate **before** the new API starts (DEP-004): `up -d` first would serve the
 new code against the old schema until the migration ran, and every request
 touching a new table would 500. `docker compose run --rm` migrates from the new
-image in a one-off container. Take the dump every time (DEP-002); the image
-name `docker-api` is compose's default for the `api` service in this
-directory, check it with `docker compose images`.
+image in a one-off container. Take the dump every time (DEP-002). Compose names
+the images itself (DEP-002): `${API_IMAGE:-beepmydevice-api}:${IMAGE_TAG:-latest}`
+and `${WEB_IMAGE:-beepmydevice-web}:${IMAGE_TAG:-latest}`, so every release keeps
+its own tag to roll back to and no manual `docker tag` is needed; `latest` is
+only the default for a local run.
+
+Compose also sets the runtime limits (DEP-018): every container's `json-file`
+log rotates at `LOG_MAX_SIZE` (10m) keeping `LOG_MAX_FILE` (5) files; memory is
+capped at `DB_MEMORY_LIMIT` (1g), `API_MEMORY_LIMIT` (512m) and
+`WEB_MEMORY_LIMIT` (128m); and the stop grace periods are 60 s (db), 30 s (api:
+sockets close and reset emails still being sent get up to 10 s) and 10 s (web).
+A reset email leaves after its token is committed, and that one transaction
+runs with `synchronous_commit` off (SEC-007: the same statements for a known
+and an unknown address, and the commit does not wait on a WAL flush for
+either). A database crash within a fraction of a second of the request can
+therefore lose a token whose email still goes out; that link reads as invalid
+and the person requests another.
+Each value can be overridden from the environment or `backend/docker/.env`.
 
 Compose refuses to start without `POSTGRES_PASSWORD`; there is no default
 password (SEC-010). Every port it publishes (5432, 8000, 8080) is bound to
@@ -169,7 +186,7 @@ rejected input, so no secret reaches the deploy log (DEP-020).
 
 Both paths run `python -m alembic upgrade head` through `migrations/env.py`, so
 both translate an old revision id. Migration ids were renumbered to `0001` …
-`0010` (new ones continue the sequence; head is `0013`); a database still recording one of the old hash ids (production, until
+`0010` (new ones continue the sequence; head is `0017`); a database still recording one of the old hash ids (production, until
 its next migration) has that row rewritten to the matching number before
 Alembic reads it, in the same transaction. **No `alembic stamp` or other manual
 step is needed** — `alembic current` simply reports the number afterwards.
@@ -195,6 +212,17 @@ show "Not recorded" per device. From this release the API also returns
 `POST /devices/register`; raise it only once the matching app build is live on
 Play, or every installed phone is told to update to a build it cannot get.
 
+Migrations `0014`-`0017` (this release): `0014` adds
+`wifi_networks.display_name`, the admin's name for the network
+(`PATCH /networks/current`, FEAT-009); `0015` adds
+`auth_sessions.previous_token_hash` and `rotated_at` for the refresh grace
+window (FEAT-003); `0016` names every device with no name `Unknown device` and
+makes `devices.device_name` NOT NULL (DB-014); `0017` replaces the single
+`alert_logs.sender_user_id` index with one on `(sender_user_id, created_at
+DESC)`, which serves the history page directly (DB-010). All four are
+reversible with `downgrade`; `0016`'s downgrade keeps the backfilled names. Sessions opened
+before `0015` work as before and gain the grace window at their next refresh.
+
 Two container settings worth knowing:
 
 - **`LOG_FILE_PATH` should be empty in a container**, which is now the default
@@ -215,11 +243,16 @@ Two container settings worth knowing:
 ```bash
 curl https://api.beepmydevice.com/health          # {"status": "ok"}
 curl -I https://api.beepmydevice.com/health       # HEAD answers 200 too
+curl -f https://api.beepmydevice.com/health/ready # {"status": "ready"}, else 503
 docker compose logs -f api
 ```
 
 `/health` (GET or HEAD) is liveness only: it touches neither the database nor
-the schema revision, so it reports 200 with the database down (DEP-013). The
+the schema revision, so it reports 200 with the database down. `/health/ready`
+is the readiness check (DEP-013): `SELECT 1` plus the schema at this build's
+Alembic head, `503` with `{"status": "not_ready", "checks": {...}}` otherwise.
+Use it as the smoke test after every deploy and for monitoring; the container
+healthcheck stays on `/health`, so a database outage does not restart the API. The
 app's offline banner probes it with HEAD, so an API that answers 405 to HEAD
 (any build before this one) makes every phone think it is offline.
 
@@ -511,7 +544,8 @@ WS_BASE_URL=wss://api.beepmydevice.com
 - [ ] `CORS_ORIGINS` restricted to the production origin
 - [ ] Migrations applied
 - [ ] TLS certificate valid, renewal tested
-- [ ] `/health` returns 200 through Nginx
+- [ ] `/health` returns 200 through Nginx, and `/health/ready` returns 200
+      (database reachable, schema at the release's head)
 - [ ] WebSocket upgrade verified through Nginx, not just against Uvicorn
 - [ ] Push tested end-to-end on a real Android device, and the alert shows
       "Received" in the dashboard history (iOS once it is built, PENDING §4)
@@ -537,8 +571,7 @@ revision file; the previous image does not have it, and Alembic fails with
 cd backend/docker
 docker compose stop api
 docker compose run --rm api python -m alembic downgrade <previous head>   # only if the release migrated, and the migration is reversible
-docker tag docker-api:<previous tag> docker-api
-docker compose up -d --no-build api
+IMAGE_TAG=<previous tag> docker compose up -d --no-build api web
 ```
 
 Roll the schema back only when the release actually applied a migration, and

@@ -17,13 +17,14 @@ from sqlalchemy.orm import Session
 
 from src.models.alert_log import AlertDelivery, AlertLog
 from src.models.device import Device
-from src.services.alert_service import (
+from src.services.alert_ledger import DeliveryLedger, SettledAlert, StoredDelivery
+from src.services.alert_receipts import (
     AlertNotDeliveredError,
     AlertNotFoundError,
-    AlertService,
-    SettledAlert,
-    StoredDelivery,
+    AlertReceiptService,
 )
+from src.services.alert_service import AlertService
+from src.services.factories import alert_service
 from src.services.notification_service import PushOutcome
 from src.routes.websocket import PERIODIC_TASKS, fail_stale_deliveries
 from src.utils.constants import (
@@ -298,11 +299,14 @@ class TestOnlySentBecomesReceived:
         phone = register_device(client, auth_headers)
         device_id = uuid.UUID(phone["device_id"])
         device_owner = _owner_of(db, device_id)
-        service = AlertService(db)
+        service = alert_service(db)
         wifi_id = _wifi_of(db, device_id)
         alert_id = service.open_alert(device_owner, wifi_id, [device_id])
 
-        assert service.acknowledge(alert_id, device_id, token_device_id=device_id) is True
+        assert (
+            AlertReceiptService(db).acknowledge(alert_id, device_id, token_device_id=device_id)
+            is True
+        )
         settled = service.record_outcomes(alert_id, {device_id: PushOutcome.TRANSIENT_FAILURE})
 
         assert settled.status is AlertStatus.RECEIVED
@@ -325,8 +329,9 @@ class TestOnlySentBecomesReceived:
         def receipt_first(
             service: AlertService, alert_id: uuid.UUID, outcomes: dict[uuid.UUID, PushOutcome]
         ) -> SettledAlert:
+            receipts = AlertReceiptService(service._db)  # pylint: disable=protected-access
             for device_id in outcomes:
-                service.acknowledge(alert_id, device_id, token_device_id=device_id)
+                receipts.acknowledge(alert_id, device_id, token_device_id=device_id)
             return record_outcomes(service, alert_id, outcomes)
 
         monkeypatch.setattr(AlertService, "record_outcomes", receipt_first)
@@ -348,16 +353,17 @@ class TestOnlySentBecomesReceived:
     ) -> None:
         phone = register_device(client, auth_headers)
         device_id = uuid.UUID(phone["device_id"])
-        service = AlertService(db)
+        service = alert_service(db)
         alert_id = service.open_alert(
             _owner_of(db, device_id), _wifi_of(db, device_id), [device_id]
         )
         service.record_outcomes(alert_id, {device_id: PushOutcome.SUPPRESSED})
 
+        receipts = AlertReceiptService(db)
         with pytest.raises(AlertNotDeliveredError):
-            service.acknowledge(alert_id, device_id, token_device_id=device_id)
+            receipts.acknowledge(alert_id, device_id, token_device_id=device_id)
         with pytest.raises(AlertNotFoundError):
-            service.acknowledge(alert_id, device_id)
+            receipts.acknowledge(alert_id, device_id)
 
 
 def _owner_of(db: Session, device_id: uuid.UUID) -> uuid.UUID:
@@ -449,7 +455,7 @@ class TestStaleDeliveries:
     @staticmethod
     def _open(db: Session, *device_ids: uuid.UUID, age: timedelta) -> uuid.UUID:
         """Write an alert to these devices, as a send does before its push, backdated by ``age``."""
-        alert_id = AlertService(db).open_alert(
+        alert_id = alert_service(db).open_alert(
             _owner_of(db, device_ids[0]), _wifi_of(db, device_ids[0]), list(device_ids)
         )
         db.execute(
@@ -518,7 +524,7 @@ class TestStaleDeliveries:
         answered, lost = self._phones(client, auth_headers, 2)
         stale = timedelta(seconds=ALERT_DELIVERY_STALE_SECONDS + 60)
         alert_id = self._open(db, answered, lost, age=stale)
-        AlertService(db).acknowledge(alert_id, answered, token_device_id=answered)
+        AlertReceiptService(db).acknowledge(alert_id, answered, token_device_id=answered)
 
         assert client.portal.call(fail_stale_deliveries, shared_scope(db)) == 1
 
@@ -531,7 +537,7 @@ class TestStaleDeliveries:
         [phone] = self._phones(client, auth_headers, 1)
         stale = timedelta(seconds=ALERT_DELIVERY_STALE_SECONDS + 60)
         alert_id = self._open(db, phone, age=stale)
-        AlertService(db).record_outcomes(alert_id, {phone: PushOutcome.SUPPRESSED})
+        alert_service(db).record_outcomes(alert_id, {phone: PushOutcome.SUPPRESSED})
 
         assert client.portal.call(fail_stale_deliveries, shared_scope(db)) == 0
 
@@ -541,8 +547,13 @@ class TestStaleDeliveries:
     def _crowd(db: Session, like: uuid.UUID, count: int) -> list[uuid.UUID]:
         """Add ``count`` more devices to the network of ``like``, owned alike."""
         devices = [
-            Device(user_id=_owner_of(db, like), wifi_id=_wifi_of(db, like), device_type="android")
-            for _ in range(count)
+            Device(
+                user_id=_owner_of(db, like),
+                wifi_id=_wifi_of(db, like),
+                device_name=f"Crowd {index}",
+                device_type="android",
+            )
+            for index in range(count)
         ]
         db.add_all(devices)
         db.flush()
@@ -608,8 +619,8 @@ class TestStaleDeliveries:
         engine = db.get_bind().engine
         event.listen(engine, "before_cursor_execute", capture)
         try:
-            AlertService(db).fail_stale_deliveries()
-            AlertService(db).record_outcomes(fresh, dict.fromkeys(phones, PushOutcome.DELIVERED))
+            DeliveryLedger(db).fail_stale_deliveries()
+            alert_service(db).record_outcomes(fresh, dict.fromkeys(phones, PushOutcome.DELIVERED))
         finally:
             event.remove(engine, "before_cursor_execute", capture)
 

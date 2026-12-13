@@ -4,6 +4,7 @@ import React from 'react';
 import {StyleSheet, Text, View} from 'react-native';
 
 import {sizes, spacing, typography} from '@styles/theme';
+import {DEVICE_STRINGS} from '@/constants/strings';
 import {getBatteryColor} from '@utils/helpers';
 
 import {Icon} from './Icon';
@@ -24,7 +25,7 @@ export function BatteryIndicator({
   return (
     <View style={styles.row}>
       <Icon name="battery" size={sizes.iconXs} color={color} />
-      <Text style={[styles.label, {color}]}>{`Battery: ${batteryLevel}%`}</Text>
+      <Text style={[styles.label, {color}]}>{DEVICE_STRINGS.battery(batteryLevel)}</Text>
     </View>
   );
 }

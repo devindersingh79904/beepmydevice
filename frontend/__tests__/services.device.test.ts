@@ -107,14 +107,13 @@ describe('device service', () => {
     await expect(credentials.getDeviceToken()).resolves.toBe('device-jwt');
   });
 
-  it('routes list, detail, heartbeat and removal to their routes', async () => {
+  it('routes list, heartbeat and removal to their routes', async () => {
     api.getPaginated.mockResolvedValue({items: [], pagination: {}});
     api.get.mockResolvedValue({device_id: 'device-1'});
     api.put.mockResolvedValue({});
     api.remove.mockResolvedValue(undefined);
 
     await deviceService.listDevices({page: 1});
-    await deviceService.getDevice('device-1');
     await deviceService.sendHeartbeat('device-1', {
       battery_level: 80,
       wifi_mac: '00:1A:2B:3C:4D:5E',
@@ -124,7 +123,6 @@ describe('device service', () => {
     expect(api.getPaginated).toHaveBeenCalledWith(API_ROUTES.DEVICE_LIST, {
       page: 1,
     });
-    expect(api.get).toHaveBeenCalledWith(API_ROUTES.DEVICE_DETAIL('device-1'));
     expect(api.put).toHaveBeenCalledWith(
       API_ROUTES.DEVICE_HEARTBEAT('device-1'),
       expect.objectContaining({battery_level: 80}),

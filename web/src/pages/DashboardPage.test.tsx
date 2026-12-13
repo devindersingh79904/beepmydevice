@@ -1,11 +1,12 @@
 /** FE-006: each registered device is shown once; the WiFi panel holds only what was discovered. */
 
-import {render, screen, within} from '@testing-library/react';
+import {fireEvent, render, screen, within} from '@testing-library/react';
 import {MemoryRouter} from 'react-router-dom';
 import {describe, expect, it, vi} from 'vitest';
 
-import {DASHBOARD_STRINGS} from '@/constants/strings';
+import {DASHBOARD_STRINGS, DEVICES_STRINGS} from '@/constants/strings';
 import {DashboardPage} from '@/pages/DashboardPage';
+import {makeNetwork} from '@/test/fixtures';
 import type {Device, DiscoveredDevice} from '@/types/models';
 
 const PHONE: Device = {
@@ -37,8 +38,15 @@ vi.mock('@/contexts/DeviceContext', () => ({
   useDevices: () => ({devices: [PHONE, ELSEWHERE], loading: false, loaded: true, errors: [], live: true}),
 }));
 vi.mock('@/hooks/useAlerts', () => ({useAlerts: () => ({alerts: []})}));
-vi.mock('@/hooks/usePreferences', () => ({
-  usePreferences: () => ({preferences: null, setPreferences: vi.fn()}),
+vi.mock('@/contexts/NetworkContext', () => ({
+  useNetwork: () => ({network: makeNetwork({name: 'Grandma-WiFi'}), loaded: true, errors: []}),
+}));
+const openedDetails = vi.fn();
+vi.mock('@/components/DeviceDetailDrawer', () => ({
+  DeviceDetailDrawer: ({deviceId}: {deviceId: string}): null => {
+    openedDetails(deviceId);
+    return null;
+  },
 }));
 vi.mock('@/hooks/useDiscovered', () => ({
   useDiscovered: () => ({
@@ -77,6 +85,30 @@ describe('DashboardPage', () => {
     const row = screen.getByText('Travel phone').closest('tr') as HTMLElement;
     const send = within(row).getByRole('button', {name: DASHBOARD_STRINGS.SEND_ALERT});
     expect(send).toBeDisabled();
-    expect(send).toHaveAttribute('title', 'This device is on another network');
+    expect(send).toHaveAttribute('title', DASHBOARD_STRINGS.NOT_ALERTABLE_HINT);
+  });
+
+  it('names the network in the WiFi tile (FEAT-009)', () => {
+    render(
+      <MemoryRouter>
+        <DashboardPage />
+      </MemoryRouter>,
+    );
+
+    const tile = screen.getByText(DASHBOARD_STRINGS.NETWORK_LABEL).closest('.stat') as HTMLElement;
+    expect(within(tile).getByText('Grandma-WiFi')).toBeInTheDocument();
+    expect(within(tile).getByText(DASHBOARD_STRINGS.FEED_LIVE_NOTE)).toBeInTheDocument();
+  });
+
+  it('opens the details of the device a row names (FEAT-013)', () => {
+    render(
+      <MemoryRouter>
+        <DashboardPage />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(screen.getByRole('button', {name: DEVICES_STRINGS.detailsLabel('Travel phone')}));
+
+    expect(openedDetails).toHaveBeenLastCalledWith('device-2');
   });
 });

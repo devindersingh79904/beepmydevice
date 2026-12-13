@@ -43,7 +43,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
       <div className="auth-shell">
         <div className="auth-card" role="alert">
           <h1>{T.TITLE}</h1>
-          <p className="text-muted" style={{margin: 'var(--space-3) 0 var(--space-6)'}}>
+          <p className="text-muted error-boundary-body">
             {T.BODY}
           </p>
           <Button variant="primary" className="btn-block" onClick={this.props.onReload ?? reloadPage}>

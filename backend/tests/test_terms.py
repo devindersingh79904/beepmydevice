@@ -15,7 +15,8 @@ from src.models.device import Device
 from src.models.network_invite import NetworkInvite
 from src.models.user import User
 from src.services.auth_service import TermsNotAcceptedError
-from src.services.device_service import DeviceService
+from src.services.device_details import DeviceDetails
+from src.services.factories import device_registrar
 from src.utils.constants import ALERT_LOG_RETENTION_DAYS, TERMS_VERSION, ErrorCode
 from tests.conftest import (
     VALID_MAC,
@@ -190,8 +191,8 @@ class TestGuestTerms:
         before = _device_count(db)
 
         with pytest.raises(TermsNotAcceptedError):
-            DeviceService(db).register_device(
-                None, device_payload(invite_code=code, terms_version=None)
+            device_registrar(db).register_device(
+                None, DeviceDetails(**device_payload(invite_code=code, terms_version=None))
             )
 
         assert _device_count(db) == before

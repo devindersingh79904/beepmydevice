@@ -6,10 +6,14 @@ from datetime import datetime
 from pydantic import BaseModel, Field, field_validator
 
 from src.utils.constants import (
+    DEVICE_NAME_MAX_LENGTH,
+    INSTALL_ID_MAX_LENGTH,
     INVITE_CODE_INPUT_MAX_LENGTH,
     MAX_BATTERY_LEVEL,
     MIN_BATTERY_LEVEL,
+    OS_VERSION_MAX_LENGTH,
     PUSH_TOKEN_MAX_LENGTH,
+    SSID_MAX_LENGTH,
     DeviceStatus,
     DeviceType,
 )
@@ -19,15 +23,16 @@ from src.utils.validators import blank_to_none, validate_bssid, validate_push_to
 class DeviceRegisterRequest(BaseModel):
     """Body of POST /devices/register; owned vs guest is decided by the token, not the body."""
 
-    device_name: str = Field(max_length=255)
+    device_name: str = Field(max_length=DEVICE_NAME_MAX_LENGTH)
     device_type: DeviceType
-    device_os_version: str | None = Field(default=None, max_length=50)
+    device_os_version: str | None = Field(default=None, max_length=OS_VERSION_MAX_LENGTH)
     # Empty when push permission was denied; stored as NULL, never '' (DB-003).
     push_token: str | None = Field(default=None, max_length=PUSH_TOKEN_MAX_LENGTH)
     wifi_mac: str
-    network_name: str | None = Field(default=None, max_length=255)
+    # The SSID the phone reports; the network's own name is never set from here.
+    network_name: str | None = Field(default=None, max_length=SSID_MAX_LENGTH)
     # Stable across reinstalls and token rotations, which the push token is not.
-    install_id: str | None = Field(default=None, max_length=255)
+    install_id: str | None = Field(default=None, max_length=INSTALL_ID_MAX_LENGTH)
     # Required of a guest without a device token; lets anyone join another's network.
     invite_code: str | None = Field(default=None, max_length=INVITE_CODE_INPUT_MAX_LENGTH)
     # "Use this WiFi as my network": make (or keep) a network of the caller's own
@@ -58,7 +63,7 @@ class DeviceResponse(BaseModel):
     model_config = {"from_attributes": True}
 
     device_id: uuid.UUID
-    device_name: str | None
+    device_name: str
     device_type: DeviceType
     device_os_version: str | None
     battery_level: int | None
@@ -77,7 +82,8 @@ class DeviceRegisterResponse(BaseModel):
     device_id: uuid.UUID
     is_guest: bool
     device_token: str | None = None
-    # The network joined, so the app can say where it now rings.
+    # The network joined, so the app can say where it now rings: its label, the
+    # admin's name for it, else its SSID (WiFiNetwork.label).
     network_name: str | None = None
     status: DeviceStatus
     # The oldest app version the API still serves, MAJOR.MINOR.PATCH (PLAY-045);

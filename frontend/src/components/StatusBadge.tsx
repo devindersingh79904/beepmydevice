@@ -4,7 +4,7 @@ import React from 'react';
 import {StyleSheet, Text, View} from 'react-native';
 
 import {borderWidth, radius, spacing, typography} from '@styles/theme';
-import {getStatusPalette} from '@utils/helpers';
+import {getStatusLabel, getStatusPalette} from '@utils/helpers';
 import type {DeviceStatus} from '@/types/device';
 
 interface StatusBadgeProps {
@@ -21,7 +21,9 @@ export function StatusBadge({status}: StatusBadgeProps): React.JSX.Element {
         {backgroundColor: palette.background, borderColor: palette.border},
       ]}>
       <Text style={[styles.dot, {color: palette.text}]}>●</Text>
-      <Text style={[styles.label, {color: palette.text}]}>{status}</Text>
+      <Text style={[styles.label, {color: palette.text}]}>
+        {getStatusLabel(status)}
+      </Text>
     </View>
   );
 }
@@ -37,5 +39,6 @@ const styles = StyleSheet.create({
     borderRadius: radius.none,
   },
   dot: {...typography.badge},
-  label: {...typography.badge},
+  // The canvas draws badges in capitals; the words are the web's (QUAL-004).
+  label: {...typography.badge, textTransform: 'uppercase'},
 });

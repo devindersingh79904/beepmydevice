@@ -15,7 +15,7 @@ cd beepmydevice
 cd backend
 python -m venv venv
 source venv/bin/activate          # Windows: venv\Scripts\activate
-pip install -r requirements.txt
+pip install -r requirements.txt    # includes the test tools, pytest-timeout among them
 cp .env.example .env
 python -c "import secrets; print(secrets.token_urlsafe(64))"   # paste into SECRET_KEY
 python -m alembic upgrade head
@@ -62,7 +62,10 @@ That image shows placeholder legal text and must never be deployed; see
 - Backend: <http://localhost:8000/docs> renders Swagger
 - Health: `curl http://localhost:8000/health`
 - Frontend: app launches on the simulator
-- Database: `psql -d beepmydevice_dev -c "\dt"` lists five tables
+- Database: `psql -d beepmydevice_dev -c "\dt"` lists the ten tables plus
+  `alembic_version`
+- Readiness: `curl http://localhost:8000/health/ready` answers `{"status": "ready"}`
+  once the schema is at head
 
 ---
 
@@ -132,7 +135,7 @@ python -m alembic upgrade head
 ```
 
 Revision ids are sequential: the id is the four-digit number the file name
-starts with (`0001` … `0013`; head `0013`). `migrations/env.py` assigns the
+starts with (`0001` … `0017`; head `0017`). `migrations/env.py` assigns the
 next number itself (`process_revision_directives` in
 `migrations/revision_ids.py`); `--rev-id NNNN` still overrides it. Because
 `alembic.ini` sets `revision_environment = true`, even a plain
@@ -180,6 +183,10 @@ pytest tests/test_alerts.py
 pytest tests/test_alerts.py::TestAlertAuthorization
 pytest tests/test_alerts.py::TestAlertAuthorization::test_rejects_non_admin_sender_with_alert_003
 pytest -k "heartbeat"
+# Every test is capped at 120 s by pytest-timeout (pyproject.toml), and a
+# WebSocket frame that never arrives fails after 10 s (conftest.receive_frame).
+# An "unknown config option: timeout" warning means pytest-timeout is missing:
+# reinstall requirements.txt.
 
 # Frontend
 npm test -- hooks.test.ts

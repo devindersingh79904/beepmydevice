@@ -47,6 +47,28 @@ function Row({
   );
 }
 
+interface RowData {
+  key: string;
+  name: string;
+  note: string;
+  action: string;
+  onAction: () => void;
+}
+
+/** A heading over its rows, or over what to say when there are none. */
+function RowList({heading, empty, rows}: {heading: string; empty: string; rows: RowData[]}): ReactElement {
+  return (
+    <>
+      <h3>{heading}</h3>
+      {rows.length === 0 ? (
+        <p className="setting-note">{empty}</p>
+      ) : (
+        rows.map(({key, ...row}) => <Row key={key} {...row} />)
+      )}
+    </>
+  );
+}
+
 function ConfirmDialog({
   pending,
   busy,
@@ -87,19 +109,16 @@ function ConfirmDialog({
 
 export function MembersSection(): ReactElement {
   const errors = useApiErrors();
-  const {refresh} = useDevices();
-  const {members, memberships, removeMember, leave} = useMembers(errors.capture);
+  const {refresh, revision} = useDevices();
+  const {members, memberships, busy, removeMember, leave} = useMembers(errors.capture, revision);
   const [pending, setPending] = useState<Pending | null>(null);
-  const [busy, setBusy] = useState(false);
 
   const confirm = async (action: Pending): Promise<void> => {
     errors.clear();
-    setBusy(true);
     const done =
       action.kind === 'remove'
         ? await removeMember(action.member.user_id)
         : await leave(action.membership.wifi_id);
-    setBusy(false);
     setPending(null);
     // A removed member's devices leave the device list with them.
     if (done && action.kind === 'remove') {
@@ -113,35 +132,28 @@ export function MembersSection(): ReactElement {
       <ErrorBanner errors={errors.banner} onDismiss={errors.dismissBanner} />
       <p className="setting-note">{T.INTRO}</p>
 
-      <h3>{T.MEMBERS_HEADING}</h3>
-      {members.length === 0 ? (
-        <p className="setting-note">{T.NO_MEMBERS}</p>
-      ) : (
-        members.map(member => (
-          <Row
-            key={member.user_id}
-            name={member.email}
-            note={T.deviceCount(member.device_count)}
-            action={T.REMOVE_BUTTON}
-            onAction={() => setPending({kind: 'remove', member})}
-          />
-        ))
-      )}
-
-      <h3>{T.JOINED_HEADING}</h3>
-      {memberships.length === 0 ? (
-        <p className="setting-note">{T.NO_JOINED}</p>
-      ) : (
-        memberships.map(membership => (
-          <Row
-            key={membership.wifi_id}
-            name={networkLabel(membership)}
-            note={T.joinedOn(shortDate(membership.joined_at))}
-            action={T.LEAVE_BUTTON}
-            onAction={() => setPending({kind: 'leave', membership})}
-          />
-        ))
-      )}
+      <RowList
+        heading={T.MEMBERS_HEADING}
+        empty={T.NO_MEMBERS}
+        rows={members.map(member => ({
+          key: member.user_id,
+          name: member.email,
+          note: T.deviceCount(member.device_count),
+          action: T.REMOVE_BUTTON,
+          onAction: () => setPending({kind: 'remove', member}),
+        }))}
+      />
+      <RowList
+        heading={T.JOINED_HEADING}
+        empty={T.NO_JOINED}
+        rows={memberships.map(membership => ({
+          key: membership.wifi_id,
+          name: networkLabel(membership),
+          note: T.joinedOn(shortDate(membership.joined_at)),
+          action: T.LEAVE_BUTTON,
+          onAction: () => setPending({kind: 'leave', membership}),
+        }))}
+      />
 
       {pending !== null && (
         <ConfirmDialog

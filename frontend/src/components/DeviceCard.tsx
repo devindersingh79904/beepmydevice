@@ -4,10 +4,14 @@ import React from 'react';
 import {Pressable, StyleSheet, Text, View} from 'react-native';
 
 import {borderWidth, colors, radius, spacing, typography} from '@styles/theme';
+import {DEVICE_STRINGS} from '@/constants/strings';
 import {
-  canSendAlertTo,
+  alertButtonLabel,
   formatRelativeTime,
+  getDeviceName,
   getDeviceTypeLabel,
+  getStatusLabel,
+  isAlertable,
 } from '@utils/helpers';
 import type {Device} from '@/types/device';
 
@@ -27,18 +31,18 @@ export function DeviceCard({
   onPress,
   onSendAlert,
 }: DeviceCardProps): React.JSX.Element {
-  const canAlert = canSendAlertTo(device);
-  const name = device.device_name ?? getDeviceTypeLabel(device.device_type);
-
-  // A disabled button says why; a greyed control with no reason reads as a bug.
-  const alertLabel = canAlert ? 'Send alert' : 'Device is on another network';
+  const canAlert = isAlertable(device);
+  const name = getDeviceName(device);
 
   return (
     <View style={styles.card}>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`${name}, ${device.status}`}
-        accessibilityHint="Opens device details"
+        accessibilityLabel={DEVICE_STRINGS.cardLabel(
+          name,
+          getStatusLabel(device.status),
+        )}
+        accessibilityHint={DEVICE_STRINGS.OPEN_HINT}
         onPress={() => onPress(device.device_id)}>
         <View style={styles.titleRow}>
           <Text style={styles.name} numberOfLines={1}>
@@ -56,17 +60,19 @@ export function DeviceCard({
           <BatteryIndicator batteryLevel={device.battery_level} />
         </View>
         <Text style={styles.lastSeen}>
-          {`Last seen ${formatRelativeTime(device.last_heartbeat)}`}
+          {DEVICE_STRINGS.lastSeen(formatRelativeTime(device.last_heartbeat))}
         </Text>
       </Pressable>
       <Button
-        label={alertLabel}
+        label={alertButtonLabel(device)}
         size="card"
         disabled={!canAlert}
         onPress={() => onSendAlert(device.device_id)}
         style={styles.alertButton}
         accessibilityHint={
-          canAlert ? 'Makes this device ring' : 'This device cannot be alerted'
+          canAlert
+            ? DEVICE_STRINGS.ALERT_HINT
+            : DEVICE_STRINGS.ALERT_DISABLED_HINT
         }
       />
     </View>

@@ -7,18 +7,18 @@ from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from src.database import get_db
-from src.services.auth_service import AuthService
-from src.services.device_service import DeviceService
+from src.utils.errors import api_error
+from src.services.device_tokens import verify_device_token
+from src.services.factories import auth_service, device_service
 from src.services.session_service import Principal, TokenExpiredError, TokenInvalidError
 from src.utils.concurrency import run_blocking
 from src.utils.constants import AUTH_SCHEME, AUTHORIZATION_HEADER, ErrorCode
 from src.utils.logger import get_logger
-from src.utils.responses import single_error_response
 
 logger = get_logger("auth_middleware")
 
 
-def _extract_bearer_token(request: Request) -> str | None:
+def extract_bearer_token(request: Request) -> str | None:
     """Return the Bearer token from the Authorization header, or None."""
     header = request.headers.get(AUTHORIZATION_HEADER)
     if not header:
@@ -32,18 +32,12 @@ def _extract_bearer_token(request: Request) -> str | None:
 
 def _unauthorized(code: ErrorCode) -> HTTPException:
     """Build a 401 carrying the standard error envelope."""
-    return HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail=single_error_response(code, status.HTTP_401_UNAUTHORIZED),
-    )
+    return api_error(code, status.HTTP_401_UNAUTHORIZED)
 
 
 def _forbidden(code: ErrorCode) -> HTTPException:
     """Build a 403 carrying the standard error envelope."""
-    return HTTPException(
-        status_code=status.HTTP_403_FORBIDDEN,
-        detail=single_error_response(code, status.HTTP_403_FORBIDDEN),
-    )
+    return api_error(code, status.HTTP_403_FORBIDDEN)
 
 
 async def get_current_principal(
@@ -57,13 +51,12 @@ async def get_current_principal(
             client refreshes), or AUTH_003 when it is missing, malformed, or
             its session has ended -- signed out, revoked, or account deleted.
     """
-    token = _extract_bearer_token(request)
+    token = extract_bearer_token(request)
     if token is None:
         raise _unauthorized(ErrorCode.TOKEN_INVALID)
 
-    service = AuthService(db)
     try:
-        return await run_blocking(service.verify_session, token)
+        return await run_blocking(auth_service(db).verify_session, token)
     except TokenExpiredError as exc:
         raise _unauthorized(ErrorCode.TOKEN_EXPIRED) from exc
     except TokenInvalidError as exc:
@@ -99,11 +92,11 @@ async def get_registrant(
         HTTPException: 401 with AUTH_002 or AUTH_003 when a user token is
             present but not valid.
     """
-    token = _extract_bearer_token(request)
+    token = extract_bearer_token(request)
     if token is None:
         return Registrant(user_id=None)
     try:
-        return Registrant(user_id=None, guest_device_id=DeviceService.verify_device_token(token))
+        return Registrant(user_id=None, guest_device_id=verify_device_token(token))
     except PermissionError:
         pass
     return Registrant(user_id=await get_current_user_id(request, db))
@@ -123,7 +116,7 @@ async def require_device_access(
             valid, or 403 with AUTH_004 when the credential is valid but
             belongs to a different device.
     """
-    token = _extract_bearer_token(request)
+    token = extract_bearer_token(request)
     if token is None:
         raise _unauthorized(ErrorCode.TOKEN_INVALID)
 
@@ -141,7 +134,7 @@ def _authorize_device_token(token: str, device_id: uuid.UUID) -> bool:
             valid but scoped to a different device.
     """
     try:
-        scoped_device_id = DeviceService.verify_device_token(token)
+        scoped_device_id = verify_device_token(token)
     except TokenExpiredError as exc:
         raise _unauthorized(ErrorCode.TOKEN_EXPIRED) from exc
     except TokenInvalidError:
@@ -161,14 +154,14 @@ async def _authorize_owning_user(token: str, device_id: uuid.UUID, db: Session) 
             user does not own this device.
     """
     try:
-        user_id = await run_blocking(AuthService(db).verify_token, token)
+        user_id = await run_blocking(auth_service(db).verify_token, token)
     except TokenExpiredError as exc:
         raise _unauthorized(ErrorCode.TOKEN_EXPIRED) from exc
     except TokenInvalidError as exc:
         raise _unauthorized(ErrorCode.TOKEN_INVALID) from exc
 
     try:
-        device = await run_blocking(DeviceService(db).get_device, device_id)
+        device = await run_blocking(device_service(db).get_device, device_id)
     except LookupError as exc:
         # 403, not 404, so device IDs cannot be probed.
         raise _forbidden(ErrorCode.UNAUTHORIZED) from exc
@@ -197,11 +190,11 @@ async def get_device_caller(
         HTTPException: 401 with AUTH_002 when the token has expired, or
             AUTH_003 when it is missing, malformed, or its session has ended.
     """
-    token = _extract_bearer_token(request)
+    token = extract_bearer_token(request)
     if token is None:
         raise _unauthorized(ErrorCode.TOKEN_INVALID)
     try:
-        return DeviceCaller(token_device_id=DeviceService.verify_device_token(token))
+        return DeviceCaller(token_device_id=verify_device_token(token))
     except TokenExpiredError as exc:
         raise _unauthorized(ErrorCode.TOKEN_EXPIRED) from exc
     except TokenInvalidError:
@@ -222,19 +215,14 @@ async def get_sending_user_id(
         HTTPException: 403 with ALERT_005 when a device token is presented,
             otherwise whatever :func:`get_current_user_id` raises.
     """
-    token = _extract_bearer_token(request)
+    token = extract_bearer_token(request)
     if token is not None:
         try:
-            DeviceService.verify_device_token(token)
+            verify_device_token(token)
         except PermissionError:
             pass  # Not a device token; fall through to normal user auth.
         else:
             logger.warning("Guest device token attempted to send an alert")
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=single_error_response(
-                    ErrorCode.GUEST_CANNOT_SEND, status.HTTP_403_FORBIDDEN
-                ),
-            )
+            raise _forbidden(ErrorCode.GUEST_CANNOT_SEND)
 
     return await get_current_user_id(request, db)

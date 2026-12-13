@@ -51,6 +51,14 @@ export async function put<TRequest, TResponse>(
   return response.data.content;
 }
 
+export async function patch<TRequest, TResponse>(
+  path: string,
+  body: TRequest,
+): Promise<TResponse> {
+  const response = await apiClient.patch<ApiData<TResponse>>(path, body);
+  return response.data.content;
+}
+
 /** A body only where the endpoint needs one, e.g. a password re-check. */
 export async function remove<TRequest>(
   path: string,

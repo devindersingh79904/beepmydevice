@@ -12,28 +12,23 @@ import {Button, ErrorBanner, Field, PasswordInput} from '@/components/primitives
 import {DELETE_ACCOUNT_STRINGS as T} from '@/constants/strings';
 import {useAuth} from '@/contexts/AuthContext';
 import {useApiErrors} from '@/hooks/useApiErrors';
+import {useAsyncAction} from '@/hooks/useAsyncAction';
 
 const FORM_ID = 'delete-account-form';
 
 export function DeleteAccountDialog({onClose}: {onClose: () => void}): ReactElement {
   const {deleteAccount} = useAuth();
   const [password, setPassword] = useState('');
-  const [busy, setBusy] = useState(false);
   // AUTH_001 here is a wrong password, shown in the banner (it is not VAL_*);
   // `password` is listed for VAL_* errors.
   const errors = useApiErrors({showAuthErrors: true, fields: ['password']});
+  // On success this unmounts with the rest of the signed-in tree.
+  const {busy, run} = useAsyncAction(errors.capture);
 
   const submit = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
     errors.clear();
-    setBusy(true);
-    try {
-      // On success this unmounts with the rest of the signed-in tree.
-      await deleteAccount(password);
-    } catch (error) {
-      errors.capture(error);
-      setBusy(false);
-    }
+    await run(() => deleteAccount(password));
   };
 
   return (

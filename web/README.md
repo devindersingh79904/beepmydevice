@@ -90,16 +90,32 @@ src/
   config/     env (defaulted, logged)
   styles/     tokens.css → base.css → layout.css, in that order
   types/      the API envelope and the domain objects
-  utils/      the single axios instance, logger, storage, formatting
-  services/   one module per API area — screens never call the client directly
-  contexts/   AuthContext (session), DeviceContext (list + status socket)
-  hooks/      useAlerts, usePreferences, useApiErrors, useStatusSocket
-  components/ the shared kit and the dialogs
+  constants/  strings.ts: every piece of UI copy (QUAL-001)
+  utils/      the single axios instance, logger, storage, formatting, and the
+              pure selectors: devices.ts (isAlertable, status frames, filters),
+              alerts.ts, invites.ts
+  services/   one module per API area, I/O only — screens never call the client directly
+  contexts/   AuthContext (session), DeviceContext (list + status socket),
+              NetworkContext (the network record and its rename)
+  hooks/      one per write (useSendAlert, useJoinNetwork, …), useAsyncAction,
+              useApiErrors, useStatusSocket, useDeviceDetail, …
+  components/ the shared kit, the dialogs and the device details drawer
   pages/      Auth · Dashboard · Devices · Activity · Alerts · Settings
 ```
 
 Strictly one-directional: `pages → hooks/contexts → services → api-client`.
-Nothing calls upward, and a page never imports axios.
+Nothing calls upward, a page never imports axios, and no page or component
+imports a service (QUAL-018). `max-lines-per-function` (60) is a lint error.
+
+**Device details.** Details on any Dashboard or Devices row opens the canvas's
+slide-out drawer (`components/DeviceDetailDrawer.tsx`, FEAT-013): the device
+from `GET /devices/{id}`, the alerts that targeted it, Send alert, and Remove
+for the network's admin.
+
+**Live updates can pause.** One session holds at most 10 sockets; the server
+closes the oldest with 4001 `WS_SUPERSEDED` when an eleventh opens (BE-030).
+The dashboard does not reconnect on 4001 — two tabs at the cap would evict each
+other forever — and shows updates as paused with a Reconnect button instead.
 
 ## The rules worth knowing before editing
 
@@ -163,7 +179,7 @@ asked to accept again before the dashboard opens.
 ## What the canvas draws and the dashboard does not
 
 The canvas specifies controls the API cannot serve. They are left out, not
-drawn disabled (FEAT-008, FEAT-009, FEAT-010), and the canvas is left as drawn
+drawn disabled (FEAT-008, FEAT-010), and the canvas is left as drawn
 for the owner to decide (PENDING.md §5): a control that does nothing
 reads as broken, and a "not available yet" note is a promise the release
 cannot keep.
@@ -171,8 +187,12 @@ cannot keep.
 | Control | Why |
 |---|---|
 | Display name, profile photo | No profile endpoint. Login returns `user_id` and the tokens with their expiry — not even the email |
-| Rename WiFi network | No endpoint exposes the network record |
 | Custom alert message | `POST /alerts/send` accepts `device_ids` only |
+
+The WiFi network the canvas draws is built (FEAT-009): Settings shows the
+network from `GET /networks/current` with Rename for its admin
+(`PATCH /networks/current` sets a display name, never the SSID), and the
+dashboard's third tile names it.
 
 Further gaps between the canvas and the server, handled rather than faked:
 

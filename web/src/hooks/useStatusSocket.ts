@@ -3,14 +3,18 @@
  * the access token is sent as the first message; the server closes the socket
  * otherwise, and whenever its session ends (SEC-015). The token is read, and
  * renewed if about to expire, at every (re)connect.
+ *
+ * A close with {@link WS_SUPERSEDED} means the server evicted this socket for
+ * a newer one of the same session (BE-030): it is not reopened, and the caller
+ * is told so, to offer a single manual reconnect instead.
  */
 
-import {useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
 
 import type {DeviceStatusFrame} from '@/types/models';
 import {env} from '@/config/env';
 import {getFreshAccessToken} from '@/utils/api-client';
-import {WS_RECONNECT_MAX_MS, WS_RECONNECT_MIN_MS} from '@/utils/constants';
+import {WS_RECONNECT_MAX_MS, WS_RECONNECT_MIN_MS, WS_SUPERSEDED} from '@/utils/constants';
 import {getLogger} from '@/utils/logger';
 
 const logger = getLogger('status-socket');
@@ -24,9 +28,106 @@ function socketUrl(): string {
   return `${scheme}//${window.location.host}${env.wsPath}`;
 }
 
-interface StatusSocket {
+export interface StatusSocket {
   /** True while the socket is open and authenticated. */
   live: boolean;
+  /**
+   * True once the server closed the socket with {@link WS_SUPERSEDED}: live
+   * updates are paused in this tab, with no retry scheduled.
+   */
+  superseded: boolean;
+  /** Opens the socket again once, after it was superseded. */
+  reconnect: () => void;
+}
+
+/** Hands each well-formed frame to `onFrame`; one malformed frame must not kill the subscription. */
+function readFrame(data: unknown, onFrame: (frame: DeviceStatusFrame) => void): void {
+  try {
+    const frame = JSON.parse(String(data)) as DeviceStatusFrame;
+    if (typeof frame.type === 'string') {
+      onFrame(frame);
+    }
+  } catch (error) {
+    logger.warn('Discarded a malformed status frame', {error: String(error)});
+  }
+}
+
+interface ConnectionEvents {
+  onFrame: (frame: DeviceStatusFrame) => void;
+  setLive: (live: boolean) => void;
+  /** The server evicted the socket for a newer one; nothing is retried. */
+  onSuperseded: () => void;
+}
+
+interface Connection {
+  /** Stops reconnecting and closes the socket without scheduling another. */
+  dispose: () => void;
+}
+
+/**
+ * Opens the socket, and reopens it on every close with a doubling backoff,
+ * until disposed or superseded.
+ */
+function connectWithRetry({onFrame, setLive, onSuperseded}: ConnectionEvents): Connection {
+  let socket: WebSocket | null = null;
+  let retryTimer: number | undefined;
+  let backoff = WS_RECONNECT_MIN_MS;
+  // Stops a close during unmount from scheduling a reconnect.
+  let disposed = false;
+
+  const connect = async (): Promise<void> => {
+    const token = await getFreshAccessToken();
+    if (disposed) {
+      return;
+    }
+    if (token === null) {
+      logger.warn('No token stored; not opening the status socket');
+      return;
+    }
+    logger.debug('Opening status socket', {url: socketUrl()});
+    const opened = new WebSocket(socketUrl());
+    socket = opened;
+    opened.onopen = () => {
+      // The token must be the first frame.
+      opened.send(token);
+      if (!disposed) {
+        logger.info('Status socket open');
+        setLive(true);
+        backoff = WS_RECONNECT_MIN_MS;
+      }
+    };
+    opened.onmessage = event => readFrame(event.data, onFrame);
+    // `onclose` always follows an error and handles the reconnect.
+    opened.onerror = () => undefined;
+    opened.onclose = (event: CloseEvent) => {
+      if (disposed) {
+        return;
+      }
+      setLive(false);
+      if (event.code === WS_SUPERSEDED) {
+        logger.info('Status socket superseded by another tab; not reconnecting');
+        onSuperseded();
+        return;
+      }
+      logger.warn('Status socket closed; reconnecting', {inMs: backoff});
+      retryTimer = window.setTimeout(() => void connect(), backoff);
+      backoff = Math.min(backoff * 2, WS_RECONNECT_MAX_MS);
+    };
+  };
+
+  void connect();
+
+  return {
+    dispose: () => {
+      disposed = true;
+      window.clearTimeout(retryTimer);
+      // Drop the handler first so teardown does not schedule a reconnect.
+      if (socket !== null) {
+        socket.onclose = null;
+        socket.close();
+      }
+    },
+  };
 }
 
 /**
@@ -40,84 +141,30 @@ export function useStatusSocket(
   onFrame: (frame: DeviceStatusFrame) => void,
 ): StatusSocket {
   const [live, setLive] = useState(false);
+  const [superseded, setSuperseded] = useState(false);
+  // Bumped by `reconnect`, which rebuilds the connection.
+  const [attempt, setAttempt] = useState(0);
   const handlerRef = useRef(onFrame);
   handlerRef.current = onFrame;
 
   useEffect(() => {
+    setSuperseded(false);
     if (!enabled) {
       setLive(false);
-      return;
+      return undefined;
     }
-
-    let socket: WebSocket | null = null;
-    let retryTimer: number | undefined;
-    let backoff = WS_RECONNECT_MIN_MS;
-    // Stops a close during unmount from scheduling a reconnect.
-    let disposed = false;
-
-    const connect = async (): Promise<void> => {
-      const token = await getFreshAccessToken();
-      if (disposed) {
-        return;
-      }
-      if (token === null) {
-        logger.warn('No token stored; not opening the status socket');
-        return;
-      }
-
-      logger.debug('Opening status socket', {url: socketUrl()});
-      socket = new WebSocket(socketUrl());
-
-      socket.onopen = () => {
-        // The token must be the first frame.
-        socket?.send(token);
-        if (!disposed) {
-          logger.info('Status socket open');
-          setLive(true);
-          backoff = WS_RECONNECT_MIN_MS;
-        }
-      };
-
-      socket.onmessage = event => {
-        try {
-          const frame = JSON.parse(String(event.data)) as DeviceStatusFrame;
-          if (typeof frame.type === 'string') {
-            handlerRef.current(frame);
-          }
-        } catch (error) {
-          // One malformed frame must not kill the subscription.
-          logger.warn('Discarded a malformed status frame', {error: String(error)});
-        }
-      };
-
-      socket.onerror = () => {
-        // `onclose` always follows and handles the reconnect.
-      };
-
-      socket.onclose = () => {
-        if (disposed) {
-          return;
-        }
-        setLive(false);
-        logger.warn('Status socket closed; reconnecting', {inMs: backoff});
-        retryTimer = window.setTimeout(() => void connect(), backoff);
-        backoff = Math.min(backoff * 2, WS_RECONNECT_MAX_MS);
-      };
-    };
-
-    void connect();
-
+    const connection = connectWithRetry({
+      onFrame: frame => handlerRef.current(frame),
+      setLive,
+      onSuperseded: () => setSuperseded(true),
+    });
     return () => {
-      disposed = true;
-      window.clearTimeout(retryTimer);
-      // Drop the handler first so teardown does not schedule a reconnect.
-      if (socket !== null) {
-        socket.onclose = null;
-        socket.close();
-      }
+      connection.dispose();
       setLive(false);
     };
-  }, [enabled]);
+  }, [enabled, attempt]);
 
-  return {live};
+  const reconnect = useCallback(() => setAttempt(value => value + 1), []);
+
+  return {live, superseded, reconnect};
 }

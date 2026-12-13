@@ -28,8 +28,9 @@ from scripts.init_db import refuse_outside_development
 from src.database import session_scope
 from src.schemas.device import DeviceRegisterRequest
 from src.schemas.user import UserRegisterRequest
-from src.services.auth_service import AuthService, EmailTakenError
-from src.services.device_service import DeviceService
+from src.services.auth_service import EmailTakenError
+from src.services.device_details import DeviceDetails
+from src.services.factories import auth_service, device_registrar
 from src.utils.constants import TERMS_VERSION, DeviceType
 from src.utils.logger import get_logger
 
@@ -69,8 +70,8 @@ def seed(db: Session, account: UserRegisterRequest) -> SeedResult:
     Raises:
         EmailTakenError: If the email already has an account.
     """
-    user_id = AuthService(db).register(account.email, account.password, TERMS_VERSION)
-    devices = DeviceService(db)
+    user_id = auth_service(db).register(account.email, account.password, TERMS_VERSION)
+    devices = device_registrar(db)
     device_ids = tuple(
         devices.register_device(user_id, _device_info(name, kind, version)).device.device_id
         for name, kind, version in SAMPLE_DEVICES
@@ -78,7 +79,7 @@ def seed(db: Session, account: UserRegisterRequest) -> SeedResult:
     return SeedResult(user_id, device_ids)
 
 
-def _device_info(name: str, kind: DeviceType, version: str) -> dict[str, object]:
+def _device_info(name: str, kind: DeviceType, version: str) -> DeviceDetails:
     """A registration body, validated by the API's own schema; no push token."""
     request = DeviceRegisterRequest(
         device_name=name,
@@ -88,7 +89,7 @@ def _device_info(name: str, kind: DeviceType, version: str) -> dict[str, object]
         network_name=SEED_NETWORK_NAME,
         install_id=f"seed-{kind.value}",
     )
-    return request.model_dump(mode="json")
+    return DeviceDetails(**request.model_dump(mode="json"))
 
 
 def _parse(argv: Sequence[str] | None) -> argparse.Namespace:

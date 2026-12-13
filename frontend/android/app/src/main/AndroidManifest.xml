@@ -82,6 +82,20 @@
       <service
         android:name="com.google.android.gms.auth.api.signin.RevocationBoundService"
         tools:node="remove" />
+      <!-- Firebase's messaging service: React Native Firebase's own, swapped for a
+           subclass that rings natively when headless JS does not ring an alert in
+           time (REL-027). Two services for MESSAGING_EVENT would leave Firebase to
+           pick one, so the library's is removed; the subclass inherits the rest. -->
+      <service
+        android:name="io.invertase.firebase.messaging.ReactNativeFirebaseMessagingService"
+        tools:node="remove" />
+      <service
+        android:name=".AlertMessagingService"
+        android:exported="false">
+        <intent-filter>
+          <action android:name="com.google.firebase.MESSAGING_EVENT" />
+        </intent-filter>
+      </service>
       <!-- The alert's Stop action. Not exported: only the app's own
            PendingIntent reaches it. -->
       <receiver

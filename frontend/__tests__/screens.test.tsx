@@ -14,7 +14,11 @@ import {ErrorProvider} from '../src/context/ErrorContext';
 import {DashboardScreen} from '../src/screens/AppStack/DashboardScreen';
 import {LoginScreen} from '../src/screens/AuthStack/LoginScreen';
 import type {Device} from '../src/types/device';
-import {SETUP_STRINGS} from '../src/constants/strings';
+import {
+  DEVICE_STRINGS,
+  LOGIN_STRINGS,
+  SETUP_STRINGS,
+} from '../src/constants/strings';
 import {ERROR_AUTO_CLOSE_MS} from '../src/utils/constants';
 
 jest.mock('../src/services/auth');
@@ -182,7 +186,7 @@ describe('DeviceCard', () => {
       />,
     );
 
-    fireEvent.press(screen.getByLabelText('Pixel 8, ONLINE'));
+    fireEvent.press(screen.getByLabelText('Pixel 8, Online'));
 
     expect(onPress).toHaveBeenCalledWith('device-1');
   });
@@ -212,7 +216,7 @@ describe('DeviceCard', () => {
       />,
     );
 
-    expect(screen.getByText('GUEST')).toBeTruthy();
+    expect(screen.getByText(DEVICE_STRINGS.GUEST)).toBeTruthy();
     fireEvent.press(screen.getByRole('button', {name: 'Send alert'}));
 
     expect(onSendAlert).toHaveBeenCalledWith('device-1');
@@ -293,7 +297,7 @@ describe('LoginScreen', () => {
     fireEvent.changeText(screen.getByTestId('login-email'), 'not-an-email');
     fireEvent.changeText(screen.getByTestId('login-password'), 'secret123');
     await act(async () => {
-      fireEvent.press(screen.getByRole('button', {name: 'Sign in'}));
+      fireEvent.press(screen.getByRole('button', {name: LOGIN_STRINGS.SUBMIT}));
     });
 
     expect(screen.getByText('✗ Enter a valid email address')).toBeTruthy();
@@ -315,7 +319,7 @@ describe('LoginScreen', () => {
       'wrong-password',
     );
     await act(async () => {
-      fireEvent.press(screen.getByRole('button', {name: 'Sign in'}));
+      fireEvent.press(screen.getByRole('button', {name: LOGIN_STRINGS.SUBMIT}));
     });
 
     expect(await screen.findByText('Invalid email or password')).toBeTruthy();

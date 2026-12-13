@@ -44,8 +44,8 @@ renders as designed.
 
 ```bash
 npm run typecheck    # tsc --noEmit
-npm run lint         # 0 errors; the remaining warnings are screen length
-npm test             # 137 tests
+npm run lint         # 0 errors, 0 warnings (max-lines-per-function 60 is a warning)
+npm test             # 578 tests in 20 suites
 npm run test:coverage
 ```
 
@@ -54,9 +54,10 @@ API, push provider or network.
 
 ## Prerequisites
 
-- Node.js 18+
-- Xcode 15+ with an iOS 15+ simulator — iOS/macOS builds
-- Android Studio with SDK 33+ — Android builds
+- Node.js 22.11+ (`engines` in `package.json`)
+- Android Studio with the SDK `android/build.gradle` targets, and a JDK that
+  runs Gradle 9 — Android builds (the only platform run so far)
+- A Mac with Xcode and CocoaPods — iOS builds (never run; see `PENDING.md`)
 - A running backend (see [`../backend/README.md`](../backend/README.md))
 
 ## Structure
@@ -66,12 +67,15 @@ src/
 ├── App.tsx          Root component; provider composition
 ├── types/           Shared types — several mirror the backend
 ├── screens/
-│   ├── AuthStack/   Splash, Login, Register
-│   └── AppStack/    Dashboard, DeviceDetail, Settings, Profile
+│   ├── AuthStack/   Splash, Login, Register, ForgotPassword, JoinNetwork
+│   ├── Consent/     LocationDisclosure, TermsAccept
+│   └── AppStack/    Dashboard, DeviceDetail, Discovered, Settings (+ settings/
+│                    sections), NotificationSettings, Profile, Invite, Members,
+│                    Legal, DeleteAccount, Help
 ├── components/      Presentational only
 ├── services/        API, WebSocket and push clients
 ├── hooks/           State and side effects — the only place useEffect appears
-├── context/         Auth, Device and Error providers
+├── context/         Auth, Device, Error, Consent, Connectivity, Registration providers
 ├── navigation/      Root / Auth / App navigators
 ├── utils/           api-client, constants, storage, logger, helpers
 └── styles/          theme, colors, spacing, typography
@@ -94,11 +98,11 @@ two disagree, the canvas is right.
 | Concern | Choice |
 |---|---|
 | Framework | React Native 0.88 (New Architecture), React 19 |
-| Language | TypeScript 5.3, `strict` |
+| Language | TypeScript 5, `strict` |
 | Navigation | React Navigation v7 (native stack) |
 | State | React Context API |
 | HTTP | axios — one shared instance |
-| Storage | AsyncStorage, behind a typed wrapper |
+| Storage | Session tokens in the Android Keystore via `react-native-keychain`; other settings in AsyncStorage, behind a typed wrapper |
 | Push | `@react-native-firebase/messaging` |
 | Device info | `react-native-device-info`, `react-native-network-info` |
 | Tests | Jest + `@testing-library/react-native` |
@@ -127,8 +131,9 @@ URL, JWT signing key, Firebase private key and APNs `.p8` live in
 | Splash | Restores the persisted session so a returning user skips login |
 | Login / Register | Credentials; `VAL_*` errors highlight fields inline |
 | **Dashboard** | The main screen — device list, live status, send alerts |
-| DeviceDetail | OS version, last seen, battery, remove |
-| Settings | Account, current WiFi network, device management, logout |
+| DeviceDetail | OS version, last seen, battery, alert history; Remove for the network's admin only |
+| Discovered | "Devices on your WiFi": what scans found (TVs, printers…), with Ignore and the note that discovery is partial; never a Send alert (FEAT-007) |
+| Settings | Account; the network (name, SSID, router BSSIDs, members) with Rename for its admin (`settings/NetworkSection.tsx`, FEAT-009); device management; logout |
 | Profile | Email and password change |
 
 ## Components
@@ -278,6 +283,7 @@ layer (REL-023):
 | `react-native-zeroconf` | 0.14.0 | mDNS discovery |
 | `react-native-get-random-values` | 1.11 | `crypto.getRandomValues` for `uuid` |
 | `AlertAlarm`, `NotificationStatus` (this app, `android/app/src/main/java/com/beepmydevice/`) | — | ringing alerts; OS notification, DND and hibernation state |
+| `AlertMessagingService`, `AlertRingLedger`, `AlertPayload` (this app) | — | native ring fallback (REL-027): replaces RNFB's messaging service in the manifest, and rings an alert the JS handler has not claimed within 5 s; the ledger keeps one alert from ringing twice. Unit-tested (`android/app/src/test/`), not yet seen on a phone |
 
 The rest (Firebase, async-storage, react-native-config, screens,
 safe-area-context, vector-icons) ship TurboModule or Fabric code. The interop

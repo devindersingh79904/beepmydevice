@@ -98,7 +98,8 @@ A sign-in (register or login) opens one **session**, stored server-side in
 Every request checks that the session still exists, so ending it takes effect at
 once, for every worker and across a restart (SEC-004). Sessions end on sign-out,
 sign-out everywhere, a password change (every session but the caller's), a
-password reset (all), reuse of a superseded refresh token, and account deletion.
+password reset (all), reuse of a superseded refresh token (outside the grace
+window below), and account deletion.
 Ending a session also closes the status sockets it opened.
 
 The register, login and refresh responses share one shape:
@@ -180,6 +181,17 @@ Returns `200` with new tokens; the presented refresh token stops working. No
 used ends the session for every holder (reuse detection) — so a client must
 never run two refreshes at once.
 
+**Grace window (FEAT-003).** A refresh whose response was lost (a timeout on a
+flaky network) can be retried: the refresh token the *last* rotation replaced,
+presented again within 60 seconds of that rotation
+(`REFRESH_REUSE_GRACE_SECONDS`), returns exactly the pair that rotation issued
+— the same `token`, `expires_at`, `refresh_token` and `refresh_expires_at` —
+and changes nothing. An older refresh token, or the replaced one after the
+window, still ends the session. The new secret is derived from the old one
+under the server key, so the server stores only hashes; the accepted cost is
+that a copy of the replaced token presented inside the window receives the
+same pair instead of ending the session.
+
 Errors: `AUTH_002` the session went unused past `refresh_expires_at` ·
 `AUTH_003` the session has ended or the token is not valid. Either way the
 client signs in again.
@@ -255,9 +267,11 @@ Errors: `AUTH_001` current password wrong · `VAL_004` new password too weak.
 ```
 
 Always returns `200` with the same message, registered or not — otherwise this
-becomes the account enumerator `/auth/login` deliberately is not. The email is
-sent after the response, so the response time does not show whether an account
-exists (SEC-007). The token is single-use, expires in an hour, and is stored
+becomes the account enumerator `/auth/login` deliberately is not. Known and
+unknown addresses do the same database work (one `UPDATE` keyed on the address,
+then a commit), and the email is a detached job that neither this response nor
+the next request on the same keep-alive connection waits for, so timing does
+not show whether an account exists (SEC-007). The token is single-use, expires in an hour, and is stored
 only as a SHA-256 hash. With no SMTP configured nothing is sent, and the link is
 never logged.
 
@@ -327,6 +341,10 @@ in the body, so a client cannot ask to be an owner.
 }
 ```
 
+`device_name` is required (up to 255 characters) and stored NOT NULL, so every
+device in a response has one (DB-014; rows from before the rule read
+`Unknown device`).
+
 `invite_code` (optional) redeems an admin's invite: required for a guest with
 no device token, optional for a signed-in user joining someone else's network.
 
@@ -342,6 +360,12 @@ guest's is ignored. `invite_code` wins if both are sent.
   "network_name": "Home-WiFi", "status": "ONLINE", "min_app_version": "1.0.0",
   "is_network_admin": false }
 ```
+
+`network_name` in the request is the SSID the phone reports. In the response
+it is the network's **label** — the admin's name for it (`PATCH
+/networks/current`), else its SSID — the same label every response that names
+a network returns (invite, join, memberships). Only `GET /networks/current`
+returns the two apart, as `name` and `ssid`.
 
 `is_network_admin` is true when the caller administers the network the device
 is now on, which is when `POST /devices/scan` from this phone is
@@ -707,6 +731,43 @@ only as a keyed hash; at most 10 are open per network. The admin can list and
 remove members, and a member can leave. Every endpoint here needs a user
 token; a guest device token gets `AUTH_003`.
 
+### GET /networks/current
+
+The network the caller's device list shows (FEAT-009): the oldest one they
+administer, else the newest one they were invited into — the same network as
+`GET /devices/list`. Any admin or member may read it.
+
+```json
+{
+  "wifi_id": "uuid",
+  "name": "Upstairs",
+  "ssid": "Home-WiFi",
+  "bssids": ["00:1A:2B:3C:4D:5E", "00:1A:2B:3C:4D:5F"],
+  "is_admin": true,
+  "member_count": 2,
+  "created_at": "2026-12-13T10:00:00.000000+00:00"
+}
+```
+
+`name` is the admin's own name for the network, `null` until they give one
+(clients show `ssid` then); `ssid` is the WiFi name the phones report, `null`
+until one has; `bssids` is every radio of the network, sorted; `member_count`
+counts invited members, not the admin. Errors: `NETWORK_002` the caller
+neither administers nor belongs to a network (404).
+
+### PATCH /networks/current
+
+```json
+{ "name": "Upstairs" }
+```
+
+Names the caller's network; admin only. `name` is trimmed and must then be 1 to
+64 characters. The SSID is never changed — new radios of the network are still
+recognised by it. Returns the same body as `GET`. Errors: `VAL_001` no `name`,
+`VAL_002` empty or longer than 64 once trimmed (422, `field: "name"`) ·
+`NETWORK_003` the caller is a member, not the admin (403) · `NETWORK_002` no
+network (404).
+
 ### POST /networks/invites
 
 Issues an invite to the caller's network (the same one `GET /devices/list`
@@ -717,7 +778,8 @@ shows). **201**:
   "expires_at": "…", "created_at": "…" }
 ```
 
-The code is returned only here. Errors: `INVITE_003` the caller administers no
+The code is returned only here. `network_name` is the network's label: the
+admin's name for it, else its SSID. Errors: `INVITE_003` the caller administers no
 network (404) · `INVITE_004` too many open invites (409).
 
 ### GET /networks/invites
@@ -744,7 +806,8 @@ the joined network now (reading `UNKNOWN` until they heartbeat from one of its
 BSSIDs), and each such network left with no devices and no members is deleted.
 A network the user created with `new_network` is left alone. Membership then
 persists: re-registration keeps the devices there, and any new phone the user
-signs in to joins it. Returns `{wifi_id, network_name}`. Case, spaces and dashes
+signs in to joins it. Returns `{wifi_id, network_name}`, `network_name` being
+the network's label (the admin's name for it, else its SSID). Case, spaces and dashes
 in the code are ignored. Errors: `INVITE_001` unknown, expired, revoked or used
 (403, `field: "invite_code"`).
 
@@ -760,14 +823,17 @@ first. Empty when the caller administers none.
 ### DELETE /networks/members/{user_id}
 
 Removes a member from the caller's network, with all their devices on it. They
-need a new invite to come back. Returns `{"devices_removed": 2}`. Errors:
+need a new invite to come back. The removed member's own dashboards receive
+`device_removed` too (BE-027), though they are no longer in the network's
+audience. Returns `{"devices_removed": 2}`. Errors:
 `NETWORK_001` that user is not a member of the caller's network (404; also what
 a member or another network's admin gets).
 
 ### GET /networks/memberships
 
 The networks the caller was invited into, newest first, as
-`{wifi_id, network_name, joined_at}`.
+`{wifi_id, network_name, joined_at}`. `network_name` is each network's label:
+its admin's name for it, else its SSID.
 
 ### DELETE /networks/memberships/{wifi_id}
 
@@ -794,7 +860,18 @@ refused (SEC-015). Fetch a fresh access token before each (re)connect.
 A socket belongs to the session that opened it. It is closed with 1008 when that
 session ends through the API (sign-out, sign-out everywhere, password change or
 reset, account deletion), and a periodic check every 30 seconds closes any
-whose session has ended otherwise or expired.
+whose session has ended otherwise or expired. One session holds at most 10
+authenticated sockets (`WS_MAX_SOCKETS_PER_SESSION`, BE-030): an 11th is
+accepted and the session's **oldest** socket is closed with **4001**
+(`WS_SUPERSEDED`, an application close code) — the newest is the one someone
+is looking at, and an old one may be a half-open connection of a phone that
+left the WiFi.
+
+| Close code | Meaning | Client action |
+|---|---|---|
+| 1008 | No token in time, a refused token, or the session ended | Fetch a fresh token, then reconnect (or sign out if refresh is refused) |
+| 1013 | The client read too slowly and was dropped | Reconnect with backoff |
+| 4001 | Superseded: a newer socket of the same session took this slot | **Do not reconnect.** A reconnect would evict the newest socket in turn, and two tabs of one session would close each other in a loop |
 
 Every frame has the same shape:
 
@@ -811,11 +888,14 @@ Every frame has the same shape:
 
 `status` is the effective status; `null` fields mean "unchanged" (and
 `device_id` is `null` when a frame is about no single device). Frames go to the
-network's admin and every member (D12), resolved when the frame is sent.
+network's admin and every member (D12), resolved when the frame is sent. A
+member removed by the admin, the owner of a removed device, and a member
+leaving (on their other dashboards) also receive that `device_removed`,
+although they are no longer in the audience (BE-027).
 
 The socket drops routinely when a phone sleeps or changes network. Reconnect
-with exponential backoff; this is normal operation, not an error to show the
-user.
+with exponential backoff — on any close but 4001; this is normal operation, not
+an error to show the user.
 
 ---
 
@@ -846,6 +926,8 @@ user.
 | `INVITE_004` | Too many open invites | Banner |
 | `INVITE_005` | Invite not found | Banner |
 | `NETWORK_001` | Not a member of this network | Banner |
+| `NETWORK_002` | The caller neither administers nor belongs to a network | Show the "no network yet" state |
+| `NETWORK_003` | Only the network's admin can change it | Banner |
 | `VAL_001` | Missing required field | Highlight field |
 | `VAL_002` | Invalid field format | Highlight field |
 | `VAL_003` | Invalid email format | Highlight field |
@@ -869,3 +951,15 @@ required. Used by the load balancer, the Docker healthcheck and uptime
 monitors. It is the one route outside the response envelope, so probes can
 match a fixed body, and it does not name the environment (DEP-013). It is
 liveness only: it does not touch the database.
+
+`GET /health/ready` (and `HEAD`) is the readiness probe (DEP-013): it runs
+`SELECT 1` and checks that the schema's Alembic revision is the newest
+migration this build ships with. `200 {"status": "ready"}`, else
+`503 {"status": "not_ready", "checks": {"database": "ok"|"failed", "schema": "ok"|"failed"}}`.
+It answers within 3 seconds (`READINESS_TIMEOUT_SECONDS`): a database that has
+not answered by then counts as `"database": "failed"`. It is limited to 120
+requests a minute per address (`READINESS_IP_LIMIT`); past that it answers
+`429 RATE_001` in the standard envelope with `Retry-After`.
+No auth, outside the envelope like `/health`. Use it for the deploy smoke test
+and monitoring; keep the container healthcheck on `/health`, so a database
+outage does not make Docker restart a healthy API.

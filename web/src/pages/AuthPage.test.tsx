@@ -4,6 +4,8 @@ import {act, fireEvent, render, screen} from '@testing-library/react';
 import {MemoryRouter} from 'react-router-dom';
 import {beforeEach, describe, expect, it} from 'vitest';
 
+import {AUTH_PAGE_STRINGS} from '@/constants/strings';
+
 import {AuthProvider} from '@/contexts/AuthContext';
 import {LEGAL, TERMS_VERSION} from '@/legal/documents';
 import {AuthPage} from '@/pages/AuthPage';
@@ -29,14 +31,14 @@ function renderSignUp(): void {
       </AuthProvider>
     </MemoryRouter>,
   );
-  fireEvent.click(screen.getByRole('button', {name: 'Create account'}));
-  fireEvent.change(screen.getByLabelText('Email'), {target: {value: 'a@example.com'}});
-  fireEvent.change(screen.getByLabelText('Password'), {target: {value: 'password123'}});
-  fireEvent.change(screen.getByLabelText('Confirm password'), {target: {value: 'password123'}});
+  fireEvent.click(screen.getByRole('button', {name: AUTH_PAGE_STRINGS.TO_REGISTER}));
+  fireEvent.change(screen.getByLabelText(AUTH_PAGE_STRINGS.EMAIL_LABEL), {target: {value: 'a@example.com'}});
+  fireEvent.change(screen.getByLabelText(AUTH_PAGE_STRINGS.PASSWORD_LABEL), {target: {value: 'password123'}});
+  fireEvent.change(screen.getByLabelText(AUTH_PAGE_STRINGS.CONFIRM_LABEL), {target: {value: 'password123'}});
 }
 
 const consent = (): HTMLElement => screen.getByRole('checkbox', {name: /I have read and accept/});
-const submit = (): HTMLElement => screen.getByRole('button', {name: 'Create account'});
+const submit = (): HTMLElement => screen.getByRole('button', {name: AUTH_PAGE_STRINGS.TO_REGISTER});
 
 beforeEach(() => {
   window.localStorage.clear();

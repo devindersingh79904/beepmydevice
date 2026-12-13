@@ -5,6 +5,8 @@ for every worker and across a restart; ``TestRevocationIsPersistent`` checks
 that with a fresh app lifespan and a fresh service.
 """
 
+import hashlib
+import hmac
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -20,16 +22,20 @@ from src.main import app
 from src.middleware.rate_limit import limiter
 from src.models.auth_session import AuthSession
 from src.routes.websocket import close_ended_sessions, manager
+from src.services import session_service
 from src.services.session_service import SessionService, TokenInvalidError
 from src.services.websocket_manager import WS_POLICY_VIOLATION
 from src.utils.constants import (
     ACCESS_TOKEN_EXPIRE_MINUTES,
+    REFRESH_KDF_LABEL,
+    REFRESH_REUSE_GRACE_SECONDS,
+    REFRESH_SECRET_PURPOSE,
     REFRESH_TOKEN_EXPIRE_DAYS,
     TERMS_VERSION,
     ErrorCode,
     WsEvent,
 )
-from tests.conftest import shared_scope
+from tests.conftest import receive_frame, shared_scope
 
 PASSWORD = "CorrectHorse9"
 NEW_PASSWORD = "BatteryStaple7"
@@ -81,9 +87,22 @@ def _two_sessions(client: TestClient) -> tuple[str, dict[str, Any], dict[str, An
     return email, first, _sign_in(client, email)
 
 
+def _past_the_grace_window(db: Session, refresh_token: str) -> None:
+    """Move the session's last rotation back beyond REFRESH_REUSE_GRACE_SECONDS."""
+    session_id = uuid.UUID(refresh_token.split(".")[0])
+    db.execute(
+        update(AuthSession)
+        .where(AuthSession.session_id == session_id)
+        .values(
+            rotated_at=datetime.now(timezone.utc)
+            - timedelta(seconds=REFRESH_REUSE_GRACE_SECONDS + 1)
+        )
+    )
+
+
 def _socket_closed(socket: Any) -> int:
     with pytest.raises(WebSocketDisconnect) as closed:
-        socket.receive_json()
+        receive_frame(socket)
     return int(closed.value.code)
 
 
@@ -129,10 +148,13 @@ class TestRefresh:
         assert renewed["terms_version"] == TERMS_VERSION
         assert _authenticates(client, renewed)
 
-    def test_a_used_refresh_token_ends_the_whole_session(self, client: TestClient) -> None:
-        """Reuse means a copy exists: neither holder keeps the session."""
+    def test_a_used_refresh_token_ends_the_whole_session(
+        self, client: TestClient, db: Session
+    ) -> None:
+        """Reuse after the grace window means a copy exists: neither holder keeps the session."""
         issued = _sign_up(client)
         renewed = _refresh(client, issued["refresh_token"]).json()["data"]["content"]
+        _past_the_grace_window(db, renewed["refresh_token"])
 
         replay = _refresh(client, issued["refresh_token"])
 
@@ -141,13 +163,110 @@ class TestRefresh:
         assert _refresh(client, renewed["refresh_token"]).status_code == 401
         assert not _authenticates(client, renewed)
 
-    def test_reuse_ends_only_that_session(self, client: TestClient) -> None:
+    def test_reuse_ends_only_that_session(self, client: TestClient, db: Session) -> None:
         _email, first, second = _two_sessions(client)
-        _refresh(client, first["refresh_token"])
+        renewed = _refresh(client, first["refresh_token"]).json()["data"]["content"]
+        _past_the_grace_window(db, renewed["refresh_token"])
 
-        _refresh(client, first["refresh_token"])
+        assert _refresh(client, first["refresh_token"]).status_code == 401
 
         assert _authenticates(client, second)
+
+
+class TestRefreshGraceWindow:
+    """A refresh whose response was lost, retried at once, keeps the session (FEAT-003)."""
+
+    def test_a_retry_within_the_window_returns_the_same_pair(self, client: TestClient) -> None:
+        issued = _sign_up(client)
+        renewed = _refresh(client, issued["refresh_token"]).json()["data"]["content"]
+
+        retried = _refresh(client, issued["refresh_token"])
+
+        assert retried.status_code == 200, retried.text
+        again = retried.json()["data"]["content"]
+        for field in ("token", "expires_at", "refresh_token", "refresh_expires_at"):
+            assert again[field] == renewed[field], field
+        assert _authenticates(client, again)
+
+    def test_the_pair_from_the_retry_rotates_normally(self, client: TestClient) -> None:
+        issued = _sign_up(client)
+        _refresh(client, issued["refresh_token"])
+        again = _refresh(client, issued["refresh_token"]).json()["data"]["content"]
+
+        next_pair = _refresh(client, again["refresh_token"])
+
+        assert next_pair.status_code == 200, next_pair.text
+        assert next_pair.json()["data"]["content"]["refresh_token"] != again["refresh_token"]
+
+    def test_a_secret_two_rotations_old_still_ends_the_session(self, client: TestClient) -> None:
+        """Only the secret the last rotation superseded is forgiven, never an older one."""
+        issued = _sign_up(client)
+        second = _refresh(client, issued["refresh_token"]).json()["data"]["content"]
+        third = _refresh(client, second["refresh_token"]).json()["data"]["content"]
+
+        replay = _refresh(client, issued["refresh_token"])
+
+        assert replay.status_code == 401
+        assert _codes(replay) == [ErrorCode.TOKEN_INVALID.value]
+        assert not _authenticates(client, third)
+
+    def test_a_retry_after_the_window_ends_the_session(
+        self, client: TestClient, db: Session
+    ) -> None:
+        issued = _sign_up(client)
+        renewed = _refresh(client, issued["refresh_token"]).json()["data"]["content"]
+        _past_the_grace_window(db, renewed["refresh_token"])
+
+        assert _refresh(client, issued["refresh_token"]).status_code == 401
+        assert not _authenticates(client, renewed)
+
+    def test_the_first_sign_in_secret_has_no_predecessor_to_forgive(
+        self, client: TestClient
+    ) -> None:
+        """A never-rotated session has no superseded secret: a wrong one ends it."""
+        issued = _sign_up(client)
+        session_part = issued["refresh_token"].split(".")[0]
+
+        assert _refresh(client, f"{session_part}.not-the-secret").status_code == 401
+        assert not _authenticates(client, issued)
+
+    def test_a_retry_spanning_a_secret_key_rotation_ends_the_session(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Rotating SECRET_KEY changes the refresh subkey, so a retry across it is reuse."""
+        issued = _sign_up(client)
+        _refresh(client, issued["refresh_token"])
+        monkeypatch.setattr(settings, "SECRET_KEY", settings.SECRET_KEY + "-rotated")
+
+        assert _refresh(client, issued["refresh_token"]).status_code == 401
+
+    def test_refresh_derivations_use_a_subkey_not_the_secret_key(self) -> None:
+        expected = hmac.new(
+            settings.SECRET_KEY.encode("utf-8"), REFRESH_KDF_LABEL, hashlib.sha256
+        ).digest()
+        direct = hmac.new(
+            settings.SECRET_KEY.encode("utf-8"),
+            REFRESH_SECRET_PURPOSE + b"secret",
+            hashlib.sha256,
+        ).digest()
+
+        assert session_service._refresh_kdf_key(settings.SECRET_KEY) == expected
+        assert session_service._derive(REFRESH_SECRET_PURPOSE, "secret") != direct
+
+    def test_a_retry_whose_successor_does_not_derive_from_it_is_reuse(
+        self, client: TestClient, db: Session
+    ) -> None:
+        """The stored successor must be the one derived from the retried secret."""
+        issued = _sign_up(client)
+        renewed = _refresh(client, issued["refresh_token"]).json()["data"]["content"]
+        session_id = uuid.UUID(renewed["refresh_token"].split(".")[0])
+        db.execute(
+            update(AuthSession)
+            .where(AuthSession.session_id == session_id)
+            .values(refresh_token_hash="0" * 64)
+        )
+
+        assert _refresh(client, issued["refresh_token"]).status_code == 401
 
     def test_a_session_unused_past_its_lifetime_is_expired(
         self, client: TestClient, db: Session
@@ -207,6 +326,7 @@ class TestRevocationPaths:
         session_id = uuid.UUID(issued["refresh_token"].split(".")[0])
         stale = SessionService(db)._sign(  # pylint: disable=protected-access
             db.get(AuthSession, session_id),  # type: ignore[arg-type]
+            "any-secret",
             datetime.now(timezone.utc) - timedelta(hours=1),
             datetime.now(timezone.utc) - timedelta(minutes=1),
         )
@@ -226,7 +346,7 @@ class TestRevocationPaths:
         _email, first, second = _two_sessions(client)
         with client.websocket_connect(STATUS_PATH) as socket:
             socket.send_text(second["token"])
-            assert socket.receive_json()["type"] == WsEvent.SUBSCRIBED.value
+            assert receive_frame(socket)["type"] == WsEvent.SUBSCRIBED.value
 
             assert client.post("/auth/logout-all", headers=_bearer(first)).status_code == 200
 
@@ -238,7 +358,7 @@ class TestRevocationPaths:
         issued = _sign_up(client)
         with client.websocket_connect(STATUS_PATH) as socket:
             socket.send_text(issued["token"])
-            socket.receive_json()
+            receive_frame(socket)
 
             client.post("/auth/logout", headers=_bearer(issued))
 
@@ -251,9 +371,9 @@ class TestRevocationPaths:
             client.websocket_connect(STATUS_PATH) as other,
         ):
             own.send_text(first["token"])
-            own.receive_json()
+            receive_frame(own)
             other.send_text(second["token"])
-            other.receive_json()
+            receive_frame(other)
 
             response = client.put(
                 "/auth/change-password",
@@ -269,12 +389,12 @@ class TestRevocationPaths:
         assert _refresh(client, second["refresh_token"]).status_code == 401
 
     def test_password_reset_ends_every_session(self, client: TestClient, db: Session) -> None:
-        from src.services.auth_service import (  # pylint: disable=import-outside-toplevel
-            AuthService,
+        from src.services.factories import (  # pylint: disable=import-outside-toplevel
+            password_service,
         )
 
         email, first, second = _two_sessions(client)
-        issued = AuthService(db).begin_password_reset(email)
+        issued = password_service(db).begin_password_reset(email)
         assert issued is not None
 
         response = client.post(
@@ -336,7 +456,7 @@ class TestSocketRecheck:
         issued = _sign_up(client)
         with client.websocket_connect(STATUS_PATH) as socket:
             socket.send_text(issued["token"])
-            socket.receive_json()
+            receive_frame(socket)
             # Ended without the API, e.g. it expired: only the recheck can notice.
             db.execute(
                 update(AuthSession).values(
@@ -354,7 +474,7 @@ class TestSocketRecheck:
         issued = _sign_up(client)
         with client.websocket_connect(STATUS_PATH) as socket:
             socket.send_text(issued["token"])
-            socket.receive_json()
+            receive_frame(socket)
 
             assert client.portal is not None
             assert client.portal.call(close_ended_sessions, shared_scope(db)) == 0
@@ -376,5 +496,5 @@ class TestSocketRecheck:
 
         with client.websocket_connect(STATUS_PATH) as socket:
             socket.send_text(issued["token"])
-            socket.receive_json()
+            receive_frame(socket)
             assert manager._pending == before  # pylint: disable=protected-access

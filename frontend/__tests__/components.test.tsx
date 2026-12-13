@@ -20,6 +20,7 @@ import {StatusBadge} from '../src/components/StatusBadge';
 import {TextField} from '../src/components/TextField';
 import {Toast} from '../src/components/Toast';
 import {Toggle} from '../src/components/Toggle';
+import {DEVICE_STRINGS} from '../src/constants/strings';
 import type {Device} from '../src/types/device';
 
 function buildDevice(overrides: Partial<Device> = {}): Device {
@@ -75,20 +76,20 @@ describe('badges and indicators', () => {
     status => {
       render(<StatusBadge status={status} />);
 
-      expect(screen.getByText(status)).toBeTruthy();
+      expect(screen.getByText(DEVICE_STRINGS.STATUS_LABEL[status])).toBeTruthy();
     },
   );
 
   it('GuestBadge renders nothing when the device is owned', () => {
     render(<GuestBadge isGuest={false} />);
 
-    expect(screen.queryByText('GUEST')).toBeNull();
+    expect(screen.queryByText(DEVICE_STRINGS.GUEST)).toBeNull();
   });
 
   it('GuestBadge renders for a guest', () => {
     render(<GuestBadge isGuest />);
 
-    expect(screen.getByText('GUEST')).toBeTruthy();
+    expect(screen.getByText(DEVICE_STRINGS.GUEST)).toBeTruthy();
   });
 
   it('BatteryIndicator shows a percentage', () => {

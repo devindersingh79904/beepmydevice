@@ -223,13 +223,27 @@ class NetworkService:
                 my network"), which keeps it when an invite is redeemed.
         """
         normalized = normalize_mac_address(mac_address)
+        created = self._insert_network(user_id, normalized, network_name, auto_created)
+        if created is not None:
+            self._claim_first_bssid(created, user_id, normalized)
+        network = admin_network_for_bssid(self._db, user_id, normalized)
+        if network is None:  # pragma: no cover - only a concurrent delete gets here
+            raise LookupError(f"Network for {normalized} vanished while being created")
+        # Asking for a network one already has makes it a chosen one.
+        network.auto_created = network.auto_created and auto_created
+        return network
+
+    def _insert_network(
+        self, user_id: uuid.UUID, mac_address: str, network_name: str | None, auto_created: bool
+    ) -> uuid.UUID | None:
+        """Insert the network row; None when this user already has one on this BSSID."""
         self._db.flush()
-        created = self._db.execute(
+        return self._db.execute(
             insert(WiFiNetwork)
             .values(
                 wifi_id=uuid.uuid4(),
                 user_id=user_id,
-                mac_address=normalized,
+                mac_address=mac_address,
                 network_name=normalize_ssid(network_name),
                 auto_created=auto_created,
                 # Wall-clock, not transaction start: creation order decides
@@ -239,14 +253,6 @@ class NetworkService:
             .on_conflict_do_nothing(index_elements=["user_id", "mac_address"])
             .returning(WiFiNetwork.wifi_id)
         ).scalar_one_or_none()
-        if created is not None:
-            self._claim_first_bssid(created, user_id, normalized)
-        network = admin_network_for_bssid(self._db, user_id, normalized)
-        if network is None:  # pragma: no cover - only a concurrent delete gets here
-            raise LookupError(f"Network for {normalized} vanished while being created")
-        # Asking for a network one already has makes it a chosen one.
-        network.auto_created = network.auto_created and auto_created
-        return network
 
     def _claim_first_bssid(self, wifi_id: uuid.UUID, user_id: uuid.UUID, mac_address: str) -> None:
         """Record a new network's first BSSID, or drop the network if a race lost it."""

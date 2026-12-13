@@ -4,6 +4,8 @@ import {fireEvent, render, screen} from '@testing-library/react';
 import type {ReactElement} from 'react';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 
+import {ERROR_BOUNDARY_STRINGS} from '@/constants/strings';
+
 import {ErrorBoundary} from '@/components/ErrorBoundary';
 
 function Broken(): ReactElement {
@@ -34,12 +36,12 @@ describe('ErrorBoundary', () => {
       </ErrorBoundary>,
     );
 
-    expect(screen.getByRole('heading', {name: 'Something went wrong'})).toBeInTheDocument();
+    expect(screen.getByRole('heading', {name: ERROR_BOUNDARY_STRINGS.TITLE})).toBeInTheDocument();
     expect(
       consoleError.mock.calls.some(call => String(call[0]).includes('[error-boundary] Unhandled render error')),
     ).toBe(true);
 
-    fireEvent.click(screen.getByRole('button', {name: 'Reload'}));
+    fireEvent.click(screen.getByRole('button', {name: ERROR_BOUNDARY_STRINGS.RELOAD}));
     expect(onReload).toHaveBeenCalledTimes(1);
   });
 });

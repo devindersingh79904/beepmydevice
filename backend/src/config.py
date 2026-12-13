@@ -159,51 +159,10 @@ class Settings(BaseSettings):
         """
         if not self.is_production:
             return self
-        problems = self._production_problems()
+        problems = production_problems(self)
         if problems:
             raise ValueError("ENVIRONMENT=production refuses to start: " + "; ".join(problems))
         return self
-
-    def _production_problems(self) -> list[str]:
-        """List what production needs and this configuration lacks."""
-        checks = (
-            (
-                not self.firebase_enabled,
-                "Firebase is not configured (FIREBASE_PROJECT_ID, FIREBASE_PRIVATE_KEY)",
-            ),
-            (not self.smtp_enabled, "SMTP is not configured (SMTP_HOST, SMTP_FROM_ADDRESS)"),
-            # A reset link is a working credential; it must not cross the wire in clear.
-            (not self.SMTP_USE_TLS, "SMTP_USE_TLS is false; reset links would travel unencrypted"),
-            (
-                len(self.SECRET_KEY.encode("utf-8")) < MIN_SECRET_KEY_BYTES,
-                f"SECRET_KEY is shorter than {MIN_SECRET_KEY_BYTES} bytes",
-            ),
-            (
-                self.LOG_LEVEL.upper() == DEBUG_LOG_LEVEL,
-                "LOG_LEVEL is DEBUG, which logs request detail; use INFO or higher",
-            ),
-            # Only once APNs is configured: release iOS builds hold production
-            # tokens, which the sandbox rejects, so every iOS alert would fail.
-            (
-                self.apns_enabled and self.APPLE_USE_SANDBOX,
-                "APPLE_USE_SANDBOX is true with APNs configured; set it to false",
-            ),
-        )
-        problems = [message for failed, message in checks if failed]
-        if CORS_WILDCARD in self.FORWARDED_ALLOW_IPS:
-            # Anyone could then name their own address and dodge every per-IP limit.
-            problems.append("FORWARDED_ALLOW_IPS is '*'; name the proxy's address or network")
-        rejected = list(filter(self._is_dev_origin, self.CORS_ORIGINS))
-        if rejected:
-            problems.append(f"CORS_ORIGINS has origins not allowed in production: {rejected}")
-        return problems
-
-    @staticmethod
-    def _is_dev_origin(origin: str) -> bool:
-        """True for a wildcard or for an origin on the developer's own machine."""
-        if CORS_WILDCARD in origin:
-            return True
-        return (urlparse(origin).hostname or "").lower() in CORS_FORBIDDEN_HOSTS
 
     @staticmethod
     def _configured(*values: str) -> bool:
@@ -235,6 +194,63 @@ class Settings(BaseSettings):
     def apns_enabled(self) -> bool:
         """True when enough Apple credentials are present to send iOS push."""
         return self._configured(self.APPLE_TEAM_ID, self.APPLE_KEY_ID, self.APPLE_KEY_PATH)
+
+
+def production_problems(config: Settings) -> list[str]:
+    """List what production needs and this configuration lacks; never a secret value."""
+    problems = [message for failed, message in _production_checks(config) if failed]
+    if CORS_WILDCARD in config.FORWARDED_ALLOW_IPS:
+        # Anyone could then name their own address and dodge every per-IP limit.
+        problems.append("FORWARDED_ALLOW_IPS is '*'; name the proxy's address or network")
+    rejected = list(filter(_is_dev_origin, config.CORS_ORIGINS))
+    if rejected:
+        problems.append(f"CORS_ORIGINS has origins not allowed in production: {rejected}")
+    return problems
+
+
+def _production_checks(config: Settings) -> tuple[tuple[bool, str], ...]:
+    """Each production requirement as (failed, what to fix)."""
+    return _service_checks(config) + _hardening_checks(config)
+
+
+def _service_checks(config: Settings) -> tuple[tuple[bool, str], ...]:
+    """Push and mail must be configured, and mail encrypted."""
+    return (
+        (
+            not config.firebase_enabled,
+            "Firebase is not configured (FIREBASE_PROJECT_ID, FIREBASE_PRIVATE_KEY)",
+        ),
+        (not config.smtp_enabled, "SMTP is not configured (SMTP_HOST, SMTP_FROM_ADDRESS)"),
+        # A reset link is a working credential; it must not cross the wire in clear.
+        (not config.SMTP_USE_TLS, "SMTP_USE_TLS is false; reset links would travel unencrypted"),
+    )
+
+
+def _hardening_checks(config: Settings) -> tuple[tuple[bool, str], ...]:
+    """A strong key, no debug logging, and production APNs."""
+    return (
+        (
+            len(config.SECRET_KEY.encode("utf-8")) < MIN_SECRET_KEY_BYTES,
+            f"SECRET_KEY is shorter than {MIN_SECRET_KEY_BYTES} bytes",
+        ),
+        (
+            config.LOG_LEVEL.upper() == DEBUG_LOG_LEVEL,
+            "LOG_LEVEL is DEBUG, which logs request detail; use INFO or higher",
+        ),
+        # Only once APNs is configured: release iOS builds hold production
+        # tokens, which the sandbox rejects, so every iOS alert would fail.
+        (
+            config.apns_enabled and config.APPLE_USE_SANDBOX,
+            "APPLE_USE_SANDBOX is true with APNs configured; set it to false",
+        ),
+    )
+
+
+def _is_dev_origin(origin: str) -> bool:
+    """True for a wildcard or for an origin on the developer's own machine."""
+    if CORS_WILDCARD in origin:
+        return True
+    return (urlparse(origin).hostname or "").lower() in CORS_FORBIDDEN_HOSTS
 
 
 @lru_cache

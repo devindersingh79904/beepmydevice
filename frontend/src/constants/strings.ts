@@ -1,8 +1,11 @@
 /**
- * User-facing copy, in one place. Screens and hooks import from here rather
- * than writing UI text at the call site. Being migrated screen by screen.
+ * User-facing copy, in one place (QUAL-002). Screens, components and hooks
+ * import from here rather than writing UI text at the call site; tests
+ * assert through the same constants. Native copy the JS cannot reach (the
+ * fallback alarm, REL-027) lives in android/app/src/main/res/values/strings.xml.
  */
 
+import type {DeviceStatus, DeviceType, DiscoverySource} from '@/types/device';
 import {INVITE_CODE_LENGTH} from '@utils/constants';
 
 export const INVITE_STRINGS = {
@@ -96,6 +99,9 @@ export const API_STRINGS = {
     'Could not reach the server. Check your connection and try again.',
   UNEXPECTED_RESPONSE:
     'Unexpected response from the server. If you are on a WiFi that needs a sign-in page, sign in there and try again.',
+  /** Never shown: dropped like any session-ending error (SUPERSEDED_ERROR). */
+  SESSION_CHANGED:
+    'The session changed while the request was out, so it was dropped.',
 } as const;
 
 export const LEGAL_STRINGS = {
@@ -179,8 +185,13 @@ export const SETUP_STRINGS = {
   DND_ROW: 'Ring through Do Not Disturb',
   DND_ALLOWED: 'Allowed',
   DND_NOT_ALLOWED: 'Not allowed',
+  /**
+   * REL-026: the grant only matters with "Alert even on silent mode" on (only
+   * the alarm channel asks to bypass), the default Do Not Disturb mode lets
+   * alarms through without it, and "Total silence" blocks them even with it.
+   */
   DND_EXPLAIN:
-    'Android lets an alert ring through Do Not Disturb only if you allow BeepMyDevice to. Tap to open the setting, turn BeepMyDevice on, then come back.',
+    'With "Alert even on silent mode" on, this lets alerts ring through Do Not Disturb. "Total silence" still blocks them. Tap to open the setting, turn BeepMyDevice on, then come back.',
 } as const;
 
 export const NOTIFICATION_SETTINGS_STRINGS = {
@@ -238,16 +249,10 @@ export const ACCOUNT_STRINGS = {
 export const REGISTER_STRINGS = {
   TITLE: 'Create account',
   SUBTITLE: 'One account, all your devices',
-  EMAIL_LABEL: 'Email',
-  EMAIL_PLACEHOLDER: 'you@example.com',
   EMAIL_VALID: '✓ Looks good',
   EMAIL_TYPING: 'Keep typing…',
-  PASSWORD_LABEL: 'Password',
   passwordPlaceholder: (length: number): string => `${length}+ characters`,
   CONFIRM_LABEL: 'Confirm password',
-  CONFIRM_PLACEHOLDER: 'Repeat password',
-  PASSWORDS_MATCH: '✓ Passwords match',
-  PASSWORDS_DIFFER: "✗ Passwords don't match",
   STRENGTH_LABELS: ['', 'Weak', 'Medium', 'Strong'],
   SUBMIT: 'Create account',
   HAVE_ACCOUNT: 'Already have an account? ',
@@ -267,7 +272,17 @@ export const DASHBOARD_STRINGS = {
   ALERT_SUPPRESSED:
     'Notifications are off on that device, so it was not beeped',
   SCAN_NOTE:
-    'Finds TVs, printers and speakers on this network. Phones and laptops usually stay hidden, so this is not everything that is connected. Scanning sends the addresses and names of the devices it finds to our server, where they are kept for 24 hours. Results appear on the web dashboard.',
+    'Finds TVs, printers and speakers on this network. Phones and laptops usually stay hidden, so this is not everything that is connected. Scanning sends the addresses and names of the devices it finds to our server, where they are kept for 24 hours. Results appear under Devices on your WiFi and on the web dashboard.',
+  SCAN: 'Scan this WiFi',
+  SCANNING: 'Scanning…',
+  found: (count: number): string =>
+    count === 1 ? 'Found 1 device' : `Found ${count} devices`,
+  OPEN_SETTINGS: 'Open settings',
+  AVATAR_FALLBACK: 'Account',
+  EMPTY_TITLE: 'No devices found',
+  EMPTY_MESSAGE:
+    'Make sure your devices are connected to the same WiFi network.',
+  REFRESH: 'Refresh',
 } as const;
 
 export const ERROR_BOUNDARY_STRINGS = {
@@ -395,4 +410,248 @@ export const OFFLINE_STRINGS = {
   TITLE: 'No connection',
   MESSAGE:
     'Alerts and device status will update when this phone is back online.',
+} as const;
+
+/** Words several components and screens share (QUAL-002). */
+export const COMMON_STRINGS = {
+  CANCEL: 'Cancel',
+  DISMISS: 'Dismiss',
+  DISMISS_ERROR: 'Dismiss error',
+  GO_BACK: 'Go back',
+  LOADING: 'Loading',
+  SHOW_PASSWORD: 'Show password',
+  HIDE_PASSWORD: 'Hide password',
+  /** The brand mark's accessibility label. */
+  APP_NAME: 'BeepMyDevice',
+} as const;
+
+/**
+ * Relative and absolute time words. Mirrored in web/src/utils/format.ts
+ * (`relativeTime`): same thresholds and the same words, so a device "seen
+ * Yesterday" on the dashboard is not "1 day ago" on the phone (QUAL-029).
+ */
+export const TIME_STRINGS = {
+  NEVER: 'Never',
+  UNKNOWN: 'Unknown',
+  JUST_NOW: 'Just now',
+  minutesAgo: (minutes: number): string => `${minutes} min ago`,
+  hoursAgo: (hours: number): string =>
+    hours === 1 ? '1 hour ago' : `${hours} hours ago`,
+  daysAgo: (days: number): string =>
+    days === 1 ? 'Yesterday' : `${days} days ago`,
+} as const;
+
+/**
+ * How a device is named and described. `STATUS_LABEL` uses the web
+ * dashboard's words (`DEVICE_STATUS_LABEL`), so both apps name a state alike
+ * (QUAL-004); the badge draws it in capitals.
+ */
+export const DEVICE_STRINGS = {
+  STATUS_LABEL: {
+    ONLINE: 'Online',
+    OFFLINE: 'Offline',
+    UNKNOWN: 'Off network',
+  } satisfies Record<DeviceStatus, string>,
+  TYPE_LABEL: {
+    ios: 'iOS Phone',
+    android: 'Android Phone',
+    macos: 'Mac Computer',
+    windows: 'Windows PC',
+  } satisfies Record<DeviceType, string>,
+  GUEST: 'Guest',
+  SEND_ALERT: 'Send alert',
+  LOADING_DEVICES: 'Loading devices',
+  /** A disabled button says why; a greyed control with no reason reads as a bug. */
+  ON_ANOTHER_NETWORK: 'Device is on another network',
+  ALERT_HINT: 'Makes this device ring',
+  ALERT_DISABLED_HINT: 'This device cannot be alerted',
+  OPEN_HINT: 'Opens device details',
+  cardLabel: (name: string, status: string): string => `${name}, ${status}`,
+  lastSeen: (when: string): string => `Last seen ${when}`,
+  battery: (level: number): string => `Battery: ${level}%`,
+} as const;
+
+/** One device's page (screens/AppStack/DeviceDetailScreen.tsx). */
+export const DEVICE_DETAIL_STRINGS = {
+  FALLBACK_TITLE: 'Device',
+  MISSING: 'This device is no longer on the network.',
+  OS_UNKNOWN: 'OS version unknown',
+  STATUS_SECTION: 'STATUS',
+  GUEST_NOTE: 'Guest device — it receives alerts but cannot send them.',
+  connectedAt: (network: string): string => `Connected at: ${network}`,
+  UNKNOWN_NETWORK: 'Unknown network',
+  lastSeen: (when: string): string => `Last seen: ${when}`,
+  BATTERY_SECTION: 'BATTERY',
+  BATTERY_NOT_REPORTED: 'Not reported',
+  batteryLevel: (level: number): string => `${level}%`,
+  FULLY_CHARGED: 'Fully charged',
+  LAST_REPORTED: 'Last reported level',
+  registered: (date: string): string => `Registered: ${date}`,
+  deviceId: (id: string): string => `Device ID: ${id}`,
+  HISTORY_TITLE: 'Alert history',
+  NO_HISTORY: 'No alerts sent yet',
+  REMOVE_DEVICE: 'Remove device',
+  REMOVE_GUEST: 'Remove guest',
+  REMOVE_DEVICE_TITLE: 'Remove device?',
+  REMOVE_GUEST_TITLE: 'Remove guest?',
+  // What the server does (device_service.remove_device), as the web says it.
+  // The app cannot tell an admin's own device from an invited member's, so
+  // this covers both: a member's device takes the member, and every other
+  // device of theirs, with it.
+  REMOVE_DEVICE_MESSAGE:
+    'It stops appearing on your network and can no longer be alerted. If it is yours, it can register again from the app. If it belongs to an invited member, that member and all of their devices leave the network, and they need a new invite code to rejoin.',
+  // A guest's row is deleted; only a new invite lets it register again (D1).
+  REMOVE_GUEST_MESSAGE:
+    'This guest stops receiving alerts. To rejoin, it needs a new invite code from you.',
+  REMOVE_CONFIRM: 'Remove',
+} as const;
+
+/**
+ * "Devices on your WiFi" (FEAT-007). What a scan found is not a `Device`: it
+ * has no app and can never be beeped, and discovery is partial by nature.
+ * The note says so, in the web dashboard's terms (DISCOVERY_NOTE there).
+ */
+export const DISCOVERED_STRINGS = {
+  TITLE: 'Devices on your WiFi',
+  NOTE: 'Found by asking the network what advertises a service and by checking which addresses answer. That finds TVs, printers, speakers and routers; phones and laptops usually stay hidden. This is what was discovered, not everything that is connected, and none of it can be beeped.',
+  EMPTY_TITLE: 'Nothing discovered yet',
+  EMPTY_MESSAGE:
+    'Scan this WiFi from the device list to look for TVs, printers and speakers.',
+  REFRESH: 'Refresh',
+  UNNAMED: 'Unnamed device',
+  VIA: {
+    MDNS: 'Advertised itself',
+    SWEEP: 'Answered on the network',
+  } satisfies Record<DiscoverySource, string>,
+  detail: (ip: string, via: string): string => `${ip} · ${via}`,
+  lastSeen: (when: string): string => `Seen ${when}`,
+  IGNORE: 'Ignore',
+  ignoreLabel: (name: string): string => `Ignore ${name}`,
+  SETTINGS_ROW: 'Devices on your WiFi',
+  SETTINGS_ROW_SUB: 'TVs, printers and more a scan found',
+  DASHBOARD_LINK: 'See what the scan found',
+} as const;
+
+/** Settings > NETWORK: the current network record (FEAT-009). */
+export const NETWORK_STRINGS = {
+  SECTION: 'NETWORK',
+  NAME: 'Name',
+  UNNAMED: 'Not named',
+  SSID: 'WiFi name (SSID)',
+  SSID_UNKNOWN: 'Not reported',
+  ROUTER: 'Router',
+  ROUTERS: 'Routers',
+  MEMBERS: 'Members',
+  /** member_count from GET /networks/current counts invited members, not the admin. */
+  invitedMembers: (count: number): string => {
+    if (count === 0) {
+      return 'No invited members';
+    }
+    return count === 1 ? '1 invited member' : `${count} invited members`;
+  },
+  ROLE: 'Your role',
+  ROLE_ADMIN: 'Admin',
+  ROLE_MEMBER: 'Member',
+  NO_NETWORK: 'This phone is not on a network yet',
+  RENAME_ROW: 'Rename network',
+  RENAME_TITLE: 'Rename network',
+  RENAME_LABEL: 'Network name',
+  RENAME_PLACEHOLDER: 'e.g. Home',
+  renameLength: (max: number): string => `Use 1 to ${max} characters`,
+  RENAME_CONFIRM: 'Save',
+  RENAMED: 'Network renamed',
+} as const;
+
+/** Settings (screens/AppStack/SettingsScreen.tsx). */
+export const SETTINGS_STRINGS = {
+  TITLE: 'Settings',
+  ACCOUNT_SECTION: 'ACCOUNT',
+  OPEN_PROFILE: 'Open profile',
+  SIGNED_IN: 'Signed in',
+  MANAGE_ACCOUNT: 'Manage your account',
+  CHANGE_PASSWORD: 'Change password',
+  DEVICES_SECTION: 'DEVICES',
+  MANAGE_DEVICES: 'Manage devices',
+  MANAGE_GUESTS: 'Manage guests',
+  GUESTS_SECTION: 'GUEST MANAGEMENT',
+  NO_GUESTS: 'No guest devices on this network',
+  REMOVE_GUEST: 'Remove',
+  GUEST_REMOVED: 'Guest removed',
+  NOTIFICATIONS_SECTION: 'NOTIFICATIONS',
+  ALERT_BEHAVIOR: 'Alert behavior',
+  ALERT_BEHAVIOR_SUB: 'Whether alerts sound through silent mode',
+  PUSH: 'Push notifications',
+  PUSH_SUB: 'Receive alerts when devices are found',
+  SOUND: 'Sound',
+  SOUND_LABEL: 'Alert sound',
+  VIBRATION: 'Vibration',
+  VIBRATION_LABEL: 'Alert vibration',
+  APP_SECTION: 'APP',
+  VERSION: 'Version',
+  ABOUT_SECTION: 'ABOUT',
+} as const;
+
+/** The confirm-before-beep dialog (components/AlertModal.tsx). */
+export const ALERT_MODAL_STRINGS = {
+  TITLE: 'Send alert?',
+  SENDING: 'Sending…',
+  NOTE: 'This device will beep and vibrate at full volume.',
+  /** The visible half of the WiFi trust boundary. */
+  networkLine: (network: string): string => `${network} ✓`,
+  errorLine: (message: string): string => `✗ ${message}`,
+} as const;
+
+/** Copy shared by the sign-in, sign-up and reset forms. */
+export const AUTH_FORM_STRINGS = {
+  EMAIL_LABEL: 'Email',
+  EMAIL_PLACEHOLDER: 'you@example.com',
+  EMAIL_INVALID: 'Enter a valid email address',
+  PASSWORD_LABEL: 'Password',
+  PASSWORD_PLACEHOLDER: '••••••••',
+  PASSWORD_REQUIRED: 'Password is required',
+  PASSWORDS_MATCH: '✓ Passwords match',
+  PASSWORDS_DIFFER: "✗ Passwords don't match",
+  REPEAT_PLACEHOLDER: 'Repeat password',
+} as const;
+
+export const LOGIN_STRINGS = {
+  TITLE: 'Welcome back',
+  SUBTITLE: 'Sign in to reach your devices',
+  FORGOT_LINK: 'Forgot password?',
+  SUBMIT: 'Sign in',
+  NO_ACCOUNT: "Don't have an account? ",
+  SIGN_UP: 'Sign up',
+} as const;
+
+export const FORGOT_PASSWORD_STRINGS = {
+  TITLE: 'Reset password',
+  SUBTITLE: "We'll email you a link to set a new one.",
+  SUBMIT: 'Send reset link',
+  SENT_TITLE: 'Check your email',
+  sentMessage: (email: string): string =>
+    `If ${email} has an account, a reset link is on its way. The link works once and expires in an hour.`,
+  BACK: 'Back to sign in',
+} as const;
+
+export const PROFILE_STRINGS = {
+  TITLE: 'Profile',
+  ACCOUNT_SECTION: 'ACCOUNT',
+  /** The avatar's name before the user record has loaded. */
+  AVATAR_FALLBACK: 'Account',
+  EMAIL_FALLBACK: 'Signed in',
+  memberSince: (date: string): string => `Member since ${date}`,
+  PASSWORD_SECTION: 'CHANGE PASSWORD',
+  CREDENTIALS_LABEL: 'NEW CREDENTIALS',
+  CURRENT_LABEL: 'Current password',
+  NEW_LABEL: 'New password',
+  newPlaceholder: (length: number): string => `${length}+ characters`,
+  CONFIRM_LABEL: 'Confirm new password',
+  SUBMIT: 'Update password',
+  CHANGED: 'Password changed',
+  CHANGE_FAILED: 'Could not change your password',
+} as const;
+
+export const SPLASH_STRINGS = {
+  TITLE: 'BeepMyDevice',
+  TAGLINE: 'Find any device on your WiFi',
 } as const;

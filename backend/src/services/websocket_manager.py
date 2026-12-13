@@ -1,14 +1,24 @@
-"""WebSocket connection registry and status broadcasting."""
+"""WebSocket connection registry and status broadcasting.
+
+Transport-neutral: it holds anything with ``send_json`` and ``close`` (the
+``StatusSocket`` protocol), so this service imports nothing from FastAPI or
+Starlette (QUAL-008); the route hands it the Starlette socket.
+"""
 
 import asyncio
 import uuid
 from collections.abc import Callable, Collection
 from datetime import datetime, timezone
-
-from fastapi import WebSocket
+from typing import Any, Protocol
 
 from src.services.session_service import Principal
-from src.utils.constants import WS_MAX_PENDING_CONNECTIONS, WS_SEND_TIMEOUT_SECONDS, WsEvent
+from src.utils.constants import (
+    WS_MAX_PENDING_CONNECTIONS,
+    WS_MAX_SOCKETS_PER_SESSION,
+    WS_SEND_TIMEOUT_SECONDS,
+    WS_SUPERSEDED,
+    WsEvent,
+)
 from src.utils.logger import get_logger
 
 logger = get_logger("websocket_manager")
@@ -17,6 +27,16 @@ logger = get_logger("websocket_manager")
 WS_POLICY_VIOLATION = 1008
 # Close code 1013, "try again later": drops a client too slow to read; it reconnects.
 WS_TRY_AGAIN_LATER = 1013
+
+
+class StatusSocket(Protocol):
+    """What the registry needs of a socket: send a JSON frame, and close."""
+
+    async def send_json(self, data: Any, /) -> None:
+        """Send one frame."""
+
+    async def close(self, code: int = ...) -> None:
+        """Close with a WebSocket close code."""
 
 
 def device_frame(
@@ -55,7 +75,8 @@ class WebSocketManager:
 
     def __init__(self) -> None:
         """Initialise an empty connection registry."""
-        self._connections: dict[str, WebSocket] = {}
+        # Insertion-ordered, so a session's oldest socket comes first (BE-030).
+        self._connections: dict[str, StatusSocket] = {}
         # Who per connection, so one home's status never reaches another's dashboard.
         self._principals: dict[str, Principal] = {}
         # Accepted sockets still waiting for their token.
@@ -72,16 +93,50 @@ class WebSocketManager:
         """Give back a slot claimed by :meth:`reserve_pending`."""
         self._pending = max(0, self._pending - 1)
 
-    async def register(self, client_id: str, websocket: WebSocket, principal: Principal) -> None:
+    async def register(self, client_id: str, websocket: StatusSocket, principal: Principal) -> None:
         """Add a connection the caller has authenticated, and confirm the subscription.
+
+        A session holds at most WS_MAX_SOCKETS_PER_SESSION sockets (BE-030):
+        past that its oldest are closed with WS_SUPERSEDED (4001), on which
+        clients do not reconnect -- a reconnect would evict the newest in turn,
+        and two tabs of one session would close each other in a loop. The
+        newest is the one a person is looking at; an old one may be a
+        half-open TCP connection of a phone that left the WiFi, which would
+        otherwise hold its slot.
+
+        The evicted entries leave the registry and the newcomer joins it with
+        no ``await`` in between, so two registrations of one session racing
+        each other each see the other's socket and the cap holds.
 
         The ``subscribed`` frame tells the client to refetch its list: anything
         that changed between its last fetch and now was sent to nobody.
         """
+        evicted = self._evict_oldest(principal.session_id)
         self._connections[client_id] = websocket
         self._principals[client_id] = principal
         logger.info(f"WebSocket {client_id} connected for user {principal.user_id}")
+        await asyncio.gather(*(self._close(cid, sock, WS_SUPERSEDED) for cid, sock in evicted))
         await self._deliver(client_id, device_frame(WsEvent.SUBSCRIBED))
+
+    def _evict_oldest(self, session_id: uuid.UUID) -> list[tuple[str, StatusSocket]]:
+        """Unregister this session's oldest sockets until one more fits under the cap.
+
+        Synchronous on purpose (see :meth:`register`).
+
+        Returns:
+            The evicted connections, still open, for the caller to close.
+        """
+        held = [cid for cid, who in self._principals.items() if who.session_id == session_id]
+        excess = held[: max(0, len(held) - WS_MAX_SOCKETS_PER_SESSION + 1)]
+        if excess:
+            logger.warning(f"Session {session_id} is at its socket cap; closing {len(excess)}")
+        evicted: list[tuple[str, StatusSocket]] = []
+        for client_id in excess:
+            self._principals.pop(client_id, None)
+            websocket = self._connections.pop(client_id, None)
+            if websocket is not None:
+                evicted.append((client_id, websocket))
+        return evicted
 
     def session_ids(self) -> set[uuid.UUID]:
         """The sessions that hold at least one open connection."""
@@ -135,8 +190,12 @@ class WebSocketManager:
         """Unregister a connection, then close it, waiting at most WS_SEND_TIMEOUT_SECONDS."""
         websocket = self._connections.get(client_id)
         await self.disconnect(client_id)
-        if websocket is None:
-            return
+        if websocket is not None:
+            await self._close(client_id, websocket, code)
+
+    @staticmethod
+    async def _close(client_id: str, websocket: StatusSocket, code: int) -> None:
+        """Close an already-unregistered socket, waiting at most WS_SEND_TIMEOUT_SECONDS."""
         try:
             await asyncio.wait_for(websocket.close(code=code), WS_SEND_TIMEOUT_SECONDS)
         except Exception:  # pylint: disable=broad-exception-caught

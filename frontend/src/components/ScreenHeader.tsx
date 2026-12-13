@@ -3,6 +3,7 @@
 import React from 'react';
 import {Pressable, StyleSheet, Text, View} from 'react-native';
 
+import {COMMON_STRINGS} from '@/constants/strings';
 import {borderWidth, colors, sizes, spacing, typography} from '@styles/theme';
 
 import {Icon} from './Icon';
@@ -26,7 +27,7 @@ export function ScreenHeader({
       {onBack !== undefined ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Go back"
+          accessibilityLabel={COMMON_STRINGS.GO_BACK}
           onPress={onBack}
           style={styles.back}>
           <Icon name="chevron-left" size={sizes.iconMd} />

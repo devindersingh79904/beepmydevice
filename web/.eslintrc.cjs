@@ -39,6 +39,10 @@ module.exports = {
     'react-hooks/exhaustive-deps': 'error',
 
     eqeqeq: ['error', 'always', {null: 'ignore'}],
+
+    // The same limit as the mobile app (QUAL-017): a component or hook past it
+    // is split into subcomponents and hooks, not exempted.
+    'max-lines-per-function': ['error', {max: 60, skipComments: true}],
     'no-magic-numbers': [
       'error',
       {
@@ -56,8 +60,9 @@ module.exports = {
     {
       // Tests are allowed literal values: a fixture that says `battery: 85` is
       // clearer than one that says `battery: SAMPLE_BATTERY`.
+      // A `describe` block is as long as its cases, which is not a smell.
       files: ['**/*.test.ts', '**/*.test.tsx', 'src/test/**'],
-      rules: {'no-magic-numbers': 'off'},
+      rules: {'no-magic-numbers': 'off', 'max-lines-per-function': 'off'},
     },
   ],
 };

@@ -164,12 +164,14 @@ export interface Invite {
 /** The one response carrying the code, formatted `ABCDE-FGHJK`. */
 export interface InviteCreated extends Invite {
   code: string;
+  /** The network's label: the admin's name for it, else its SSID. */
   network_name: string | null;
 }
 
 /** The network a redeemed invite admitted the caller to. */
 export interface JoinedNetwork {
   wifi_id: string;
+  /** The network's label: the admin's name for it, else its SSID. */
   network_name: string | null;
 }
 
@@ -181,9 +183,29 @@ export interface Member {
   device_count: number;
 }
 
+/**
+ * The caller's current network (FEAT-009), as GET /networks/current returns it:
+ * the network they administer, else the one they joined (D12). Mirrors
+ * `NetworkResponse` in `backend/src/schemas/network.py`.
+ */
+export interface NetworkRecord {
+  wifi_id: string;
+  /** The admin's name for it; null until named. */
+  name: string | null;
+  /** The WiFi name a phone reported when registering; null if none did. */
+  ssid: string | null;
+  /** Every router MAC of the network: second band, mesh nodes. */
+  bssids: string[];
+  /** Only the admin may rename it or remove devices. */
+  is_admin: boolean;
+  member_count: number;
+  created_at: string;
+}
+
 /** A network the caller was invited into. */
 export interface Membership {
   wifi_id: string;
+  /** The network's label: the admin's name for it, else its SSID. */
   network_name: string | null;
   joined_at: string;
 }

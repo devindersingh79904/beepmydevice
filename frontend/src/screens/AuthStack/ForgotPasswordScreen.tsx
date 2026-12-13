@@ -18,34 +18,42 @@ import {
   Screen,
   TextField,
 } from '@components/index';
+import {
+  AUTH_FORM_STRINGS as F,
+  FORGOT_PASSWORD_STRINGS as T,
+} from '@/constants/strings';
 import {useErrors} from '@hooks/useErrors';
 import {usePassword} from '@hooks/usePassword';
 import {useRunSafely} from '@hooks/useRunSafely';
 import type {AuthStackParamList} from '@/navigation/AuthNavigator';
 import {colors, sizes, spacing, typography} from '@styles/theme';
-
-const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+import {isValidEmail} from '@utils/validation';
 
 type Navigation = NativeStackNavigationProp<
   AuthStackParamList,
   'ForgotPassword'
 >;
 
-export function ForgotPasswordScreen(): React.JSX.Element {
-  const navigation = useNavigation<Navigation>();
-  const {errors, clearErrors, fieldErrors} = useErrors();
-  const runSafely = useRunSafely();
-  const {requestPasswordReset} = usePassword();
+interface ResetForm {
+  email: string;
+  emailError: string | undefined;
+  isSubmitting: boolean;
+  isSent: boolean;
+  changeEmail: (value: string) => void;
+  submit: () => Promise<void>;
+}
 
+function useResetForm(): ResetForm {
+  const {requestPasswordReset} = usePassword();
   const [email, setEmail] = useState('');
   const [emailError, setEmailError] = useState<string | undefined>();
   const [isSubmitting, setSubmitting] = useState(false);
   const [isSent, setSent] = useState(false);
 
-  const onSubmit = async (): Promise<void> => {
+  const submit = async (): Promise<void> => {
     const trimmed = email.trim();
-    if (!EMAIL_PATTERN.test(trimmed)) {
-      setEmailError('Enter a valid email address');
+    if (!isValidEmail(trimmed)) {
+      setEmailError(F.EMAIL_INVALID);
       return;
     }
 
@@ -57,51 +65,70 @@ export function ForgotPasswordScreen(): React.JSX.Element {
     }
   };
 
+  const changeEmail = (value: string): void => {
+    setEmail(value);
+    setEmailError(undefined);
+  };
+
+  return {email, emailError, isSubmitting, isSent, changeEmail, submit};
+}
+
+function SentConfirmation({email}: {email: string}): React.JSX.Element {
+  return (
+    <View style={styles.confirmation}>
+      <Icon name="check" size={sizes.iconLg} color={colors.primary} />
+      <Text style={styles.title}>{T.SENT_TITLE}</Text>
+      <Text style={styles.subtitle}>{T.sentMessage(email)}</Text>
+    </View>
+  );
+}
+
+function RequestForm({form}: {form: ResetForm}): React.JSX.Element {
+  const {fieldErrors} = useErrors();
+  const runSafely = useRunSafely();
+  return (
+    <>
+      <Text style={styles.title}>{T.TITLE}</Text>
+      <Text style={styles.subtitle}>{T.SUBTITLE}</Text>
+      <View style={styles.field}>
+        <TextField
+          label={F.EMAIL_LABEL}
+          testID="forgot-email"
+          value={form.email}
+          onChangeText={form.changeEmail}
+          placeholder={F.EMAIL_PLACEHOLDER}
+          keyboardType="email-address"
+          error={form.emailError ?? fieldErrors.email}
+        />
+      </View>
+      <Button
+        label={T.SUBMIT}
+        onPress={() => runSafely(form.submit)}
+        isLoading={form.isSubmitting}
+      />
+    </>
+  );
+}
+
+export function ForgotPasswordScreen(): React.JSX.Element {
+  const navigation = useNavigation<Navigation>();
+  const {errors, clearErrors} = useErrors();
+  const form = useResetForm();
+
   return (
     <Screen>
       <ErrorAlert errors={errors} onDismiss={clearErrors} />
       <FormScrollView contentContainerStyle={styles.content}>
-        {isSent ? (
-          <View style={styles.confirmation}>
-            <Icon name="check" size={sizes.iconLg} color={colors.primary} />
-            <Text style={styles.title}>Check your email</Text>
-            <Text style={styles.subtitle}>
-              {`If ${email.trim()} has an account, a reset link is on its way. The link works once and expires in an hour.`}
-            </Text>
-          </View>
+        {form.isSent ? (
+          <SentConfirmation email={form.email.trim()} />
         ) : (
-          <>
-            <Text style={styles.title}>Reset password</Text>
-            <Text style={styles.subtitle}>
-              We'll email you a link to set a new one.
-            </Text>
-            <View style={styles.field}>
-              <TextField
-                label="Email"
-                testID="forgot-email"
-                value={email}
-                onChangeText={value => {
-                  setEmail(value);
-                  setEmailError(undefined);
-                }}
-                placeholder="you@example.com"
-                keyboardType="email-address"
-                error={emailError ?? fieldErrors.email}
-              />
-            </View>
-            <Button
-              label="Send reset link"
-              onPress={() => runSafely(onSubmit)}
-              isLoading={isSubmitting}
-            />
-          </>
+          <RequestForm form={form} />
         )}
-
         <Pressable
           accessibilityRole="link"
           onPress={() => navigation.popTo('Login')}
           style={styles.back}>
-          <Text style={styles.link}>Back to sign in</Text>
+          <Text style={styles.link}>{T.BACK}</Text>
         </Pressable>
       </FormScrollView>
     </Screen>

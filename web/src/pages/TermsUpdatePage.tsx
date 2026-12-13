@@ -7,46 +7,34 @@
 import {useState} from 'react';
 import type {FormEvent, ReactElement} from 'react';
 
-import {BrandMark} from '@/components/Icon';
+import {AuthBrand, AuthHeading} from '@/components/AuthCard';
 import {Button, ErrorBanner} from '@/components/primitives';
 import {TermsConsent} from '@/components/TermsConsent';
 import {TERMS_GATE_STRINGS as T} from '@/constants/strings';
 import {useAuth} from '@/contexts/AuthContext';
 import {useApiErrors} from '@/hooks/useApiErrors';
+import {useAsyncAction} from '@/hooks/useAsyncAction';
 import {TERMS_VERSION} from '@/legal/documents';
-import {AUTH_MARK_SIZE} from '@/utils/constants';
 
 export function TermsUpdatePage(): ReactElement {
   const {acceptTerms, signOut} = useAuth();
   const [hasAgreed, setAgreed] = useState(false);
-  const [busy, setBusy] = useState(false);
   const errors = useApiErrors({fields: ['terms_version']});
+  // On success the gate opens and this page unmounts.
+  const {busy, run} = useAsyncAction(errors.capture);
 
   const submit = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
     errors.clear();
-    setBusy(true);
-    try {
-      await acceptTerms();
-    } catch (error) {
-      errors.capture(error);
-      setBusy(false);
-    }
+    await run(acceptTerms);
   };
 
   return (
     <div className="auth-shell">
       <form className="auth-card" onSubmit={event => void submit(event)}>
-        <span style={{color: 'var(--color-text)', display: 'flex'}}>
-          <BrandMark size={AUTH_MARK_SIZE} />
-        </span>
-        <h1 style={{marginTop: 'var(--space-6)'}}>{T.TITLE}</h1>
-        <p className="text-muted" style={{marginTop: 4, fontSize: 14}}>
-          {T.BODY}
-        </p>
-        <p className="text-muted" style={{marginTop: 4, fontSize: 12}}>
-          {T.versionNote(TERMS_VERSION)}
-        </p>
+        <AuthBrand />
+        <AuthHeading title={T.TITLE} subtitle={T.BODY} />
+        <p className="text-muted auth-version">{T.versionNote(TERMS_VERSION)}</p>
 
         <ErrorBanner errors={errors.banner} onDismiss={errors.dismissBanner} />
 
@@ -61,12 +49,7 @@ export function TermsUpdatePage(): ReactElement {
         <Button type="submit" variant="primary" className="btn-block" disabled={busy || !hasAgreed}>
           {busy ? T.ACCEPTING : T.ACCEPT}
         </Button>
-        <Button
-          variant="ghost"
-          className="btn-block"
-          style={{marginTop: 'var(--space-3)'}}
-          onClick={() => void signOut()}
-        >
+        <Button variant="ghost" className="btn-block auth-secondary" onClick={() => void signOut()}>
           {T.SIGN_OUT}
         </Button>
       </form>

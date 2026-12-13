@@ -17,7 +17,8 @@ class AuthSession(Base):
     Every access token names its row, and every request checks the row still
     exists, so deleting it ends the session at once, in every process and after
     a restart. Sign-out deletes one row; sign-out everywhere, a password change
-    (all but the caller's) or reset, reuse of a superseded refresh token and
+    (all but the caller's) or reset, reuse of a superseded refresh token (outside
+    the grace window) and
     account deletion (by cascade) delete several.
     """
 
@@ -34,6 +35,10 @@ class AuthSession(Base):
     )
     # SHA-256 of the current refresh secret; a leaked table hands out no sessions.
     refresh_token_hash: Mapped[str] = mapped_column(String(TOKEN_HASH_LENGTH), nullable=False)
+    # The secret the last rotation replaced, and when (FEAT-003): presented again
+    # within REFRESH_REUSE_GRACE_SECONDS it is a retry whose response was lost.
+    previous_token_hash: Mapped[str | None] = mapped_column(String(TOKEN_HASH_LENGTH))
+    rotated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     # Pushed out by every refresh: the session ends after this long unused.
     expires_at: Mapped[datetime] = mapped_column(

@@ -9,7 +9,8 @@ First mapped 2026-12-05 by reviewer F, read from the code. Re-mapped
 2026-12-13 against the working tree of `fix/pending-items` (uncommitted on top
 of `926d8ea`): every row whose AUDIT finding has since been fixed or verified
 now says so, and the evidence points at the fixing ID rather than at line
-numbers that have moved. Read from the code and the AUDIT register; nothing was
+numbers that have moved. Updated again after batch 2 (uncommitted on top of
+`2f96281`). Read from the code and the AUDIT register; nothing was
 built or installed for this pass beyond re-running the three test suites.
 
 **Status values**
@@ -24,7 +25,8 @@ built or installed for this pass beyond re-running the three test suites.
 | **superseded** | Promised by a planning doc that a working doc has since overruled. Listed so it is not forgotten, but not owed |
 
 "Done" means the code exists and its tests passed when the suites were last run
-(2026-12-13: backend 530, mobile 485, web 215). It does **not** mean the feature
+(2026-12-13, after batch 2 of `fix/pending-items`: backend 656, mobile 578,
+web 299). It does **not** mean the feature
 was exercised on a phone. Android has run on one real phone (S24 Ultra, per
 `PENDING.md`, not re-checked here). iOS has never been built.
 
@@ -79,13 +81,13 @@ suggestion of Sentry monitoring, which is FEAT-020.
 | bcrypt password hashing | DOCS §1.1, BRIEF | done | `backend/src/services/auth_service.py` (`hash_password`) |
 | Token expiry (D5: 15-minute access token, 7-day sliding session) | DOCS §1.1, D5 | done | `session_service.py`, `backend/src/utils/constants.py` (M2a) |
 | Token checked on every protected endpoint | DOCS §1.1 | done | `backend/src/middleware/auth_middleware.py:52`; `TestTokenVerification` |
-| Session refresh (token refresh) | P1 "Token refresh" | done | `POST /auth/refresh`, rotating with reuse detection; both api-clients refresh transparently (FEAT-003, M2a) |
+| Session refresh (token refresh) | P1 "Token refresh" | done | `POST /auth/refresh`, rotating with reuse detection; both api-clients refresh transparently (M2a). A retry of the just-superseded token within `REFRESH_REUSE_GRACE_SECONDS` (60) gets the same pair back instead of ending the session (FEAT-003, migration 0015) |
 | Logout (revocation) | SPEC, DOCS §1.1, API | done | sessions in `auth_sessions`, checked per request; also logout-all, password change/reset (SEC-004, M2a) |
 | Logout confirmation dialog | CANVAS-M, UIB | done | `SettingsScreen.tsx` (`useLogoutConfirm`, single submit: PLAY-028); logout clears this install's push token on the server (REL-015) |
 | Change password (mobile Profile, web Settings) | CANVAS-M, CANVAS-W, API | done | `auth.py:106`; `ProfileScreen.tsx:105-143`; `web/src/pages/SettingsPage.tsx:161`; `test_account.py::TestChangePassword` |
 | Forgot password (request email) | CANVAS-M/W link, API | done | `auth.py:140`; `ForgotPasswordScreen.tsx`; `web/src/pages/AuthPage.tsx:83` |
 | Reset password (consume the emailed link) | API | done | web `/reset-password` page (`web/src/pages/ResetPasswordPage.tsx`), `PASSWORD_RESET_URL_BASE` points at it: BE-011 (+FE-015) |
-| Password reset email delivery | DEPLOY (PUSH_SETUP "optional") | done | SMTP with a verified STARTTLS context (R-004); production refuses to boot without SMTP, and the token is never logged (SEC-005). The send still runs as a request background task: SEC-007 |
+| Password reset email delivery | DEPLOY (PUSH_SETUP "optional") | done | SMTP with a verified STARTTLS context (R-004); production refuses to boot without SMTP, and the token is never logged (SEC-005). The send is a detached task, and known and unknown addresses take the same path, so timing does not reveal an account: SEC-007 |
 | Show/hide password toggle | CANVAS-M, UIB | done | `frontend/src/components/TextField.tsx:79-87`; git `f5d3e68` |
 | Password strength meter, confirm-match hint (mobile) | CANVAS-M, UIB | done | `RegisterScreen.tsx:57-68`, `:157-165` |
 | Confirm password (web) | CANVAS-W | done | `web/src/pages/AuthPage.tsx:45-68` |
@@ -135,7 +137,7 @@ suggestion of Sentry monitoring, which is FEAT-020.
 | Redeem invite: signed-in user (`POST /networks/join`) or guest (`invite_code` on register) | D1 | done | `routes/networks.py`, `routes/devices.py`; membership persists (`TestMembershipResolution`) |
 | Invite UI: show code/QR (admin), enter or scan code (joiner), both apps | D1 | done | mobile `InviteScreen`, `JoinNetworkScreen`; web `InvitesSection`: FEAT-001 |
 | Member list and remove member | D1 ("admin can remove a member") | done | `DELETE /networks/members/{member_user_id}` (`routes/networks.py`), `removeMember` in both apps, mobile Network members screen and web MembersSection: FEAT-002 |
-| Show current network name / router MAC; rename network | SPEC (Settings), CANVAS-W (WiFi networks, WiFi status tile), frontend/README | missing | no network-record endpoint; the web's disabled Rename was removed (the canvas still draws it): FEAT-009 |
+| Show current network name / router MAC; rename network | SPEC (Settings), CANVAS-W (WiFi networks, WiFi status tile), frontend/README | done | `GET`/`PATCH /networks/current` (rename is admin-only and sets `display_name`, never the SSID); network section in web Settings with Rename, and in mobile Settings (`settings/NetworkSection.tsx`): FEAT-009, `tests/test_networks.py::TestNetworkRecord` |
 | Several networks per user | ARCH (extension points), SPEC (Phase 2+) | deferred | see the Deferred table |
 
 ## Alerts & sound
@@ -146,7 +148,7 @@ suggestion of Sentry monitoring, which is FEAT-020.
 | Send to several / all (web Select all) | CANVAS-W, API | done | `web/src/components/SendAlertDialog.tsx`: an explicit list up to `MAX_ALERT_TARGETS` (100), otherwise the whole network (`device_ids: []`) |
 | Alert the whole network from the phone | SPEC, DOCS §1.3 | missing | mobile is per device only: FEAT-015 |
 | Three-stage authorization, all-or-nothing | CLAUDE, ARCH | done | `AlertService.resolve_targets`; `test_alerts.py::TestAlertAuthorization` |
-| OFFLINE alertable, only UNKNOWN blocks (mirrored in 3 places) | CLAUDE, PEND | done | `test_alerts.py::TestQuietDevicesAreStillTargets`; `frontend/src/utils/helpers.ts`; `web/src/services/device.service.ts` |
+| OFFLINE alertable, only UNKNOWN blocks (mirrored in 3 places) | CLAUDE, PEND | done | `test_alerts.py::TestQuietDevicesAreStillTargets`; `frontend/src/utils/helpers.ts`; `web/src/utils/devices.ts` |
 | Guests receive and cannot send (`ALERT_005`) | CLAUDE, git `bd663a9` | done | `auth_middleware.py:175`; `test_rejects_guest_sender_with_alert_005` |
 | Route per platform (APNs/FCM) | SPEC, DOCS §1.3 | done | `notification_service.py:123`; tested with mocks |
 | Retry with backoff; dead tokens cleared | DOCS §1.6 | done | FCM `INVALID_ARGUMENT` naming the token is `TOKEN_INVALID` (cleared, not retried); an unconfigured provider is `PUSH_001`, never retried: BE-018, R-016 |
@@ -157,7 +159,7 @@ suggestion of Sentry monitoring, which is FEAT-020.
 | Alert history filters (range, device, status, outcome) and details dialog | CANVAS-W | done | `web/src/pages/AlertsPage.tsx`; the outcome filter matches any target's delivery. Filters apply per page (`web/README.md`) |
 | Custom alert message | CANVAS-W | missing | the request carries `device_ids` only; the disabled field was removed (the canvas still draws it): FEAT-010 |
 | Per-alert Sound / Vibration in the send dialog | CANVAS-W | done (relabelled) | labelled "on your own devices", with a note that a recipient's phone follows its owner's settings: FEAT-006 |
-| Sound + vibration on the receiving phone | SPEC, DOCS §1.3 | done (Android) | data-only push; the app posts one insistent ringing notification with Stop in every state (`AlertAlarm.kt`): REL-012, REL-013. DND copy: REL-026 |
+| Sound + vibration on the receiving phone | SPEC, DOCS §1.3 | done (Android) | data-only push; the app posts one insistent ringing notification with Stop in every state (`AlertAlarm.kt`): REL-012, REL-013. If JS does not claim a push within 5 s, a native fallback rings it (`AlertMessagingService`, `AlertRingLedger`; REL-027, not yet seen on a phone). DND copy matches behaviour: REL-026 |
 | "Alert even on silent mode" | CANVAS-M (Notifications), git `c76d8d2` | done (Android, seen on hardware per PEND) | `NotificationSettingsScreen.tsx:68`; `SettingsPage.tsx:247` |
 | Push TTL long enough to reach a sleeping phone | CLAUDE (OFFLINE stays alertable) | done | `ALERT_PUSH_TTL_SECONDS` = 300: REL-006 |
 
@@ -196,7 +198,7 @@ suggestion of Sentry monitoring, which is FEAT-020.
 | Rows keyed by `(wifi_id, ip)`; stale rows dropped | PEND | done | `discovery_service.py`; `TestRescanning` |
 | Discovered devices can never be alerted | CLAUDE | done | separate table; `TestDiscoveredIsNotADevice` |
 | Web "Devices on your WiFi" panel, Ignore | CANVAS-W | done | `web/src/pages/DashboardPage.tsx` lists only discovered (unregistered) rows, so a registered device appears once: FE-006 |
-| Results visible on the phone that scanned | — (gap) | missing | the phone gets only a count toast: FEAT-007 |
+| Results visible on the phone that scanned | — (gap) | done | "Devices on your WiFi" screen (`DiscoveredScreen.tsx`, `useDiscovered`) with Ignore and the partial-discovery note, never a Send alert: FEAT-007, `__tests__/discovered.test.tsx` |
 | Scan button only for the admin; scan errors shown | CLAUDE error contract | done | `is_network_admin` from register hides Scan from members and guests; refusals show the server's message: FE-014 |
 | UI says "discovered", never "all" | CLAUDE, PEND | done | `DashboardPage.tsx`; mobile scan note (PLAY-017) |
 
@@ -206,8 +208,8 @@ suggestion of Sentry monitoring, which is FEAT-020.
 |---|---|---|---|
 | Authenticated `/ws/status` (JWT as the first frame, timeout) | SPEC, DOCS §1.4, API | done | `backend/src/routes/websocket.py`; `tests/test_websocket.py`; revoked sessions closed: BE-012, SEC-015 |
 | Status and battery frames, to the network's admin and members | DOCS §1.4, D12 | done | `network_audience`; typed frames `subscribed`, `device_status`, `device_added`, `device_removed`: BE-012 |
-| ONLINE→OFFLINE pushed live; device added/removed/moved events | P1 ("Device added/removed events"), UIB | done | periodic offline sweep (one conditional UPDATE, BE-029). A removed member gets no frame: BE-027 |
-| Reconnect with backoff, Live/Reconnecting indicator | frontend/docs/FEATURES slice 9 | done | mobile reopens a socket that gave up on foreground and pull-to-refresh, and keeps the online count visible: FE-018 |
+| ONLINE→OFFLINE pushed live; device added/removed/moved events | P1 ("Device added/removed events"), UIB | done | periodic offline sweep (one conditional UPDATE, BE-029). A removed member, and a removed device's owner, get `device_removed`: BE-027 |
+| Reconnect with backoff, Live/Reconnecting indicator | frontend/docs/FEATURES slice 9 | done | mobile reopens a socket that gave up on foreground and pull-to-refresh, and keeps the online count visible: FE-018. A socket evicted by the per-session cap (close code 4001 `WS_SUPERSEDED`, BE-030) is not reopened; the web shows live updates paused with a Reconnect button |
 | Socket closed on logout | SPEC | done | `frontend/src/context/DeviceContext.tsx` |
 | Lists refresh when membership changes | DOCS §1.4 ("connection state monitoring") | done | refetch on non-status frames, reconnect and foreground: FE-005 |
 | Several API workers | — | deferred | single worker until Redis (CLAUDE, Phase 2) |
@@ -234,9 +236,9 @@ suggestion of Sentry monitoring, which is FEAT-020.
 |---|---|---|---|
 | Sign in / register / forgot password | CANVAS-W, WEBP | done | `web/src/pages/AuthPage.tsx:20-83` |
 | Sidebar layout: Dashboard, Devices, Alerts, Activity, Settings | CANVAS-W, WEBP | done | `web/src/App.tsx:43-49`; `web/src/components/Layout.tsx` |
-| Summary tiles (alertable, alerts today, feed status) | CANVAS-W | partial | `DashboardPage.tsx`. The "WiFi status / network name / signal" tile is "Status feed", because the API has no network record: FEAT-009 |
+| Summary tiles (alertable, alerts today, WiFi status) | CANVAS-W | done | `DashboardPage.tsx`; the third tile is the canvas's WiFi tile, naming the network from `GET /networks/current` (no signal strength: the server cannot measure it): FEAT-009 |
 | Device table, "View all" | CANVAS-W | done | `DashboardPage.tsx` |
-| Device "Details" action, card "···" menu, per-device detail | CANVAS-W | missing | FEAT-013 |
+| Device "Details" action, card "···" menu, per-device detail | CANVAS-W | done | Details on every Dashboard and Devices row opens `DeviceDetailDrawer.tsx` (`GET /devices/{id}`, its alert history, Send and admin-only Remove): FEAT-013 |
 | Devices page: search, status filter, sort, remove with confirm | CANVAS-W | done | `web/src/pages/DevicesPage.tsx`; every non-field error reaches the banner (FE-010) |
 | Send alert dialog | CANVAS-W | partial | selection and whole-network send work, outcome named per device; Sound/Vibration relabelled (FEAT-006); no custom message (FEAT-010) |
 | Alert history with filters and details | CANVAS-W | done | see Alerts |
@@ -244,7 +246,7 @@ suggestion of Sentry monitoring, which is FEAT-020.
 | Activity: recent events feed (joins, went offline) | CANVAS-W | partial | alerts only: FEAT-014 (deferred, D8) |
 | Settings: change password, notifications, manage guests, invites, members, privacy, terms, delete account, about | CANVAS-W | done | `SettingsPage.tsx`, `InvitesSection`, `MembersSection`, `DeleteAccountDialog`: REL-003, FEAT-012 |
 | Settings: email alerts, daily summary email | CANVAS-W (Notifications) | missing | FEAT-011 (deferred, D8) |
-| Settings: profile, WiFi networks/rename | CANVAS-W | missing | no endpoints; the disabled controls were removed and the canvas left as drawn: FEAT-008, FEAT-009 |
+| Settings: profile, WiFi networks/rename | CANVAS-W | partial | WiFi network with Rename done (FEAT-009); profile has no endpoint, and its controls stay removed: FEAT-008 |
 | Public `/privacy`, `/terms`, `/delete-account` pages | git `6f5278a`, Play | done | rendered at build time from `web/legal/documents.json`; the release build refuses placeholders (R-003, owner fills them). Hosting caveat: REL-021 |
 | Live status socket | CANVAS-W | done | `useStatusSocket.ts`; the list refetches on reconnect and focus (FE-005) |
 | Session shared safely across tabs | — (R-007) | done | refresh under a cross-tab lock (`web/src/utils/refresh-lock.ts`) |
@@ -279,12 +281,12 @@ suggestion of Sentry monitoring, which is FEAT-020.
 
 | Feature | Promised in | Status | Evidence |
 |---|---|---|---|
-| Health check `GET`/`HEAD /health` | API | done | `backend/src/main.py`, liveness only (no readiness check: DEP-013). The one envelope exemption: BE-022 |
+| Health check `GET`/`HEAD /health`, readiness `/health/ready` | API | done | `backend/src/main.py`: `/health` is liveness; `/health/ready` checks `SELECT 1` and the Alembic head (`services/readiness.py`, 503 otherwise, rate-limited, 3 s bound): DEP-013. Both are outside the envelope: BE-022 |
 | One response envelope, `errors` always an array | CLAUDE, BRIEF | done | `backend/src/utils/responses.py` |
 | Correlation ID per session, bound per request | CLAUDE, DOCS | done | `backend/src/middleware/logging_middleware.py:18`; `frontend/src/utils/api-client.ts` |
 | Blocking calls off the event loop | CLAUDE | done | push fan-out on `PushTarget` snapshots (R-005, BE-013); admin checks under `run_blocking` (R-010, BE-014) |
 | Error-code vocabulary shared by both apps | CLAUDE | done | D4 rule identical in both `types/api.ts`; `ALERT_ERROR_CODES` covers ALERT_001–008: FE-012 |
-| Migrations match the models | DEVELOPMENT | done | 13 revisions, head `0013`; `alembic upgrade head` / `check` / `downgrade base` / `upgrade head` clean on PG17 (2026-12-13) |
+| Migrations match the models | DEVELOPMENT | done | 17 revisions, head `0017`; `downgrade base` / `upgrade head` / `check` clean on PG17 through `tests/test_migrations.py` (2026-12-13, batch 2) |
 | Docker compose: API + PostgreSQL + dashboard | DEPLOY | done | `backend/docker/docker-compose.yml`; required password, loopback ports (SEC-010) |
 | Android release build Play accepts (API 36, signing, AAB, 16 KB) | DEPLOY | partial | targetSdk 36, release signing from BMD_UPLOAD_* (refuses debug/unsigned), `bundle:android` AAB, R8, 16 KB alignment all in place; the only AAB built so far is signed with a throwaway key: the owner's upload key is still missing. REL-001, REL-002, REL-008, REL-019 |
 | iOS build | SPEC, DOCS, README | partial | never built: PEND item 2, FEAT-017 |

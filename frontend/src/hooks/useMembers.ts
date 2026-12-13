@@ -15,6 +15,7 @@ import {
 import * as networkService from '@services/network';
 import type {Member, Membership} from '@/types/network';
 
+import {useAsyncAction} from './useAsyncAction';
 import {useDevices} from './useDevices';
 import {useReportApiErrors} from './useErrors';
 import {useRegistration} from './useRegistration';
@@ -81,18 +82,7 @@ export function useMembers(): UseMembersResult {
   const {setMembers, setMemberships} = lists;
 
   /** Run an API call; false, with the error in the banner, if it fails. */
-  const attempt = useCallback(
-    async (call: () => Promise<void>): Promise<boolean> => {
-      try {
-        await call();
-        return true;
-      } catch (error) {
-        report(error);
-        return false;
-      }
-    },
-    [report],
-  );
+  const {run: attempt} = useAsyncAction(report);
 
   const removeMember = useCallback(
     async (userId: string): Promise<boolean> => {

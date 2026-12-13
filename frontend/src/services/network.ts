@@ -3,10 +3,17 @@
  * administer needs an invite; this phone redeems one by registering with it.
  */
 
-import type {Invite, InviteCreated, Member, Membership} from '@/types/network';
+import type {
+  Invite,
+  InviteCreated,
+  Member,
+  Membership,
+  NetworkRecord,
+  NetworkRenameRequest,
+} from '@/types/network';
 import {API_ROUTES} from '@utils/constants';
 
-import {get, post, remove} from './api';
+import {get, patch, post, remove} from './api';
 
 /** Issue a single-use code for the caller's network; it is shown only now. */
 export async function createInvite(): Promise<InviteCreated> {
@@ -42,4 +49,16 @@ export async function listMemberships(): Promise<Membership[]> {
 /** Leave a network; the user's devices there are removed with them. */
 export async function leaveNetwork(wifiId: string): Promise<void> {
   await remove(API_ROUTES.NETWORK_MEMBERSHIP_DETAIL(wifiId));
+}
+
+/** The caller's current network: name, SSID, BSSIDs, members (FEAT-009). */
+export async function getCurrentNetwork(): Promise<NetworkRecord> {
+  return get<NetworkRecord>(API_ROUTES.NETWORK_CURRENT);
+}
+
+/** Rename the caller's network; refused (NETWORK_003) unless they administer it. */
+export async function renameNetwork(name: string): Promise<NetworkRecord> {
+  return patch<NetworkRenameRequest, NetworkRecord>(API_ROUTES.NETWORK_CURRENT, {
+    name,
+  });
 }

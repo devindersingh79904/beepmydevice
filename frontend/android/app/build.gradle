@@ -255,6 +255,9 @@ dependencies {
     // must declare it to compile.
     implementation("com.google.guava:listenablefuture:1.0")
 
+    // JVM unit tests (src/test): the alert dedupe and payload logic (REL-027).
+    testImplementation("junit:junit:4.13.2")
+
     if (hermesEnabled.toBoolean()) {
         implementation("com.facebook.react:hermes-android")
     } else {

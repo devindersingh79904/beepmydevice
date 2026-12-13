@@ -23,7 +23,8 @@ from src.models.alert_log import AlertLog
 from src.models.device import Device
 from src.models.user import User
 from src.models.wifi_network import WiFiNetwork
-from src.services.device_service import DeviceService
+from src.services.device_details import DeviceDetails
+from src.services.factories import device_registrar
 from src.utils.constants import (
     DEVICE_RETIRE_AFTER_DAYS,
     OFFLINE_THRESHOLD_SECONDS,
@@ -332,7 +333,9 @@ class TestConcurrentRegistration:
             try:
                 with factory() as session:
                     barrier.wait()
-                    registration = DeviceService(session).register_device(user_id, info)
+                    registration = device_registrar(session).register_device(
+                        user_id, DeviceDetails(**info)
+                    )
                     session.commit()
                     results.append(registration.device.device_id)
             except BaseException as exc:  # pylint: disable=broad-exception-caught

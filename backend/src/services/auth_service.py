@@ -1,42 +1,26 @@
-"""Authentication: accounts, credentials, passwords and preferences.
+"""Authentication: accounts, credentials, terms and preferences.
 
-Tokens and their revocation belong to ``SessionService``; this service calls
-it wherever a credential change must end sessions (SEC-004).
+Tokens and their revocation belong to ``SessionService``; password changes and
+resets to ``PasswordService``. This service calls the former wherever signing
+in or out opens or ends a session (SEC-004).
 """
 
-import secrets
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
-import bcrypt
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from src.models.device import Device
 from src.models.user import User
-from src.services.session_service import (
-    IssuedTokens,
-    Principal,
-    SessionService,
-    hash_secret,
-)
-from src.utils.constants import (
-    BCRYPT_ROUNDS,
-    MSG_CURRENT_PASSWORD_INCORRECT,
-    MSG_PASSWORD_INCORRECT,
-    MSG_RESET_LINK_EXPIRED,
-    MSG_RESET_LINK_INVALID,
-    PASSWORD_RESET_EXPIRE_MINUTES,
-    PASSWORD_RESET_TOKEN_BYTES,
-    TERMS_VERSION,
-)
+from src.services.passwords import hash_password, verify_password
+from src.services.session_service import IssuedTokens, Principal, SessionService
+from src.utils.constants import MSG_EMAIL_TAKEN, MSG_PASSWORD_INCORRECT, TERMS_VERSION
 from src.utils.logger import get_logger
+from src.utils.validators import normalize_email
 
 logger = get_logger("auth_service")
-
-# bcrypt raises on input over 72 bytes, while passwords may be 128 characters.
-BCRYPT_MAX_BYTES = 72
 
 
 class EmailTakenError(ValueError):
@@ -64,12 +48,12 @@ def stamp_current_terms(record: User | Device) -> None:
 
 
 class AuthService:
-    """Owns account creation, credential checking and JWT lifecycle."""
+    """Owns account creation, sign-in and sign-out, terms and notification preferences."""
 
-    def __init__(self, db: Session) -> None:
-        """Store the injected request-scoped session."""
+    def __init__(self, db: Session, sessions: SessionService) -> None:
+        """Store the injected request-scoped session and the session service."""
         self._db = db
-        self._sessions = SessionService(db)
+        self._sessions = sessions
 
     def register(self, email: str, password: str, terms_version: str | None) -> uuid.UUID:
         """Create an account that has accepted the current terms and return its ID.
@@ -79,11 +63,7 @@ class AuthService:
             EmailTakenError: If the email is already registered.
         """
         require_current_terms(terms_version)
-        normalized_email = email.strip().lower()
-        user = User(
-            email=normalized_email,
-            password_hash=self.hash_password(password),
-        )
+        user = User(email=normalize_email(email), password_hash=hash_password(password))
         stamp_current_terms(user)
         self._db.add(user)
         try:
@@ -94,7 +74,7 @@ class AuthService:
             # Never the address itself: logs outlive accounts (SEC-006). Hence
             # also "from None": the database error quotes the address.
             logger.warning("Registration rejected: the email is already registered")
-            raise EmailTakenError("Email already registered") from None
+            raise EmailTakenError(MSG_EMAIL_TAKEN) from None
 
         logger.info(f"Registered user {user.user_id}")
         return user.user_id
@@ -108,14 +88,13 @@ class AuthService:
         Raises:
             PermissionError: If the credentials do not match.
         """
-        normalized_email = email.strip().lower()
         user = self._db.execute(
-            select(User).where(User.email == normalized_email)
+            select(User).where(User.email == normalize_email(email))
         ).scalar_one_or_none()
 
         # Hash anyway for a missing account so timing cannot enumerate emails.
-        password_hash = user.password_hash if user else self.hash_password("invalid")
-        password_matches = self.verify_password(password, password_hash)
+        password_hash = user.password_hash if user else hash_password("invalid")
+        password_matches = verify_password(password, password_hash)
 
         if user is None or not password_matches:
             # The account, if any, by ID only: never the typed address (SEC-006).
@@ -217,7 +196,7 @@ class AuthService:
             PermissionError: If ``password`` does not match.
         """
         user = self.get_preferences(user_id)
-        if not self.verify_password(password, user.password_hash):
+        if not verify_password(password, user.password_hash):
             logger.warning(f"Rejected account deletion for {user_id}: wrong password")
             raise PermissionError(MSG_PASSWORD_INCORRECT)
 
@@ -226,92 +205,6 @@ class AuthService:
         logger.info(f"Deleted account {user_id} and its data")
 
     # -- password management ------------------------------------------------
-
-    def change_password(
-        self,
-        user_id: uuid.UUID,
-        current_password: str,
-        new_password: str,
-        keep_session: uuid.UUID | None = None,
-    ) -> bool:
-        """Replace a user's password after checking the current one.
-
-        Requiring the current password stops a stolen token locking the owner out.
-        Every other session ends, so one that stole the old password is evicted;
-        ``keep_session``, the caller's own, stays signed in.
-
-        Raises:
-            LookupError: If the user no longer exists.
-            PermissionError: If ``current_password`` does not match.
-        """
-        user = self._db.get(User, user_id)
-        if user is None:
-            raise LookupError("No such user")
-
-        if not self.verify_password(current_password, user.password_hash):
-            logger.warning(f"Rejected password change for {user_id}: wrong current password")
-            raise PermissionError(MSG_CURRENT_PASSWORD_INCORRECT)
-
-        user.password_hash = self.hash_password(new_password)
-        self._sessions.end_all(user_id, keep=keep_session)
-        logger.info(f"Password changed for {user_id}")
-        return True
-
-    def begin_password_reset(self, email: str) -> tuple[str, str] | None:
-        """Issue a single-use reset token for an account.
-
-        Returns:
-            The recipient address and raw token, or None for an unknown address.
-            Callers must respond identically either way to avoid enumeration.
-        """
-        normalized_email = email.strip().lower()
-        user = self._db.execute(
-            select(User).where(User.email == normalized_email)
-        ).scalar_one_or_none()
-        if user is None:
-            logger.info("Password reset requested for an address with no account")
-            return None
-
-        raw_token = secrets.token_urlsafe(PASSWORD_RESET_TOKEN_BYTES)
-        user.password_reset_token_hash = hash_secret(raw_token)
-        user.password_reset_expires_at = datetime.now(timezone.utc) + timedelta(
-            minutes=PASSWORD_RESET_EXPIRE_MINUTES
-        )
-        self._db.flush()
-        logger.info(f"Password reset issued for {user.user_id}")
-        return user.email, raw_token
-
-    def reset_password(self, raw_token: str, new_password: str) -> uuid.UUID:
-        """Consume a reset token, set a new password and end every session.
-
-        Returns:
-            The account whose password was reset.
-
-        Raises:
-            PermissionError: If the token is unknown, already used or expired.
-        """
-        token_hash = hash_secret(raw_token)
-        user = self._db.execute(
-            select(User).where(User.password_reset_token_hash == token_hash)
-        ).scalar_one_or_none()
-
-        if user is None or user.password_reset_expires_at is None:
-            raise PermissionError(MSG_RESET_LINK_INVALID)
-
-        expires_at = user.password_reset_expires_at
-        if expires_at.tzinfo is None:
-            expires_at = expires_at.replace(tzinfo=timezone.utc)
-        if expires_at < datetime.now(timezone.utc):
-            raise PermissionError(MSG_RESET_LINK_EXPIRED)
-
-        user.password_hash = self.hash_password(new_password)
-        # A reset link works exactly once.
-        user.password_reset_token_hash = None
-        user.password_reset_expires_at = None
-        # Whoever knew the old password is signed out everywhere.
-        self._sessions.end_all(user.user_id)
-        logger.info(f"Password reset completed for {user.user_id}")
-        return user.user_id
 
     # -- notification preferences -------------------------------------------
 
@@ -351,24 +244,3 @@ class AuthService:
         self._db.flush()
         logger.info(f"Preferences updated for {user_id}")
         return user
-
-    @staticmethod
-    def hash_password(password: str) -> str:
-        """Hash a plain-text password with bcrypt."""
-        digest = bcrypt.hashpw(
-            password.encode("utf-8")[:BCRYPT_MAX_BYTES],
-            bcrypt.gensalt(rounds=BCRYPT_ROUNDS),
-        )
-        return digest.decode("utf-8")
-
-    @staticmethod
-    def verify_password(password: str, password_hash: str) -> bool:
-        """Check a plain-text password against a bcrypt hash."""
-        try:
-            return bcrypt.checkpw(
-                password.encode("utf-8")[:BCRYPT_MAX_BYTES],
-                password_hash.encode("utf-8"),
-            )
-        except ValueError:
-            # A malformed stored hash reads as a wrong password, not a crash.
-            return False

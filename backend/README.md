@@ -47,7 +47,7 @@ healthcheck, so migrations never run against a cold database.
 ## Tests
 
 ```bash
-pytest                                   # 59 tests
+pytest                                   # 656 tests; each capped at 120 s by pytest-timeout
 pytest --cov=src --cov-report=term-missing
 pytest tests/test_alerts.py::TestAlertAuthorization   # the security cases
 ```
@@ -99,7 +99,7 @@ upward. See [`docs/CODING_STYLE.md`](docs/CODING_STYLE.md).
 | Validation | Pydantic v2 + pydantic-settings |
 | Auth | python-jose (JWT), bcrypt |
 | Push | firebase-admin (FCM), httpx over HTTP/2 (APNs) |
-| Tests | pytest, pytest-asyncio |
+| Tests | pytest, pytest-asyncio, pytest-timeout |
 | Tooling | black, pylint, mypy |
 
 ## Environment Variables

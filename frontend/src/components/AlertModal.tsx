@@ -4,7 +4,8 @@ import React from 'react';
 import {StyleSheet, Text, View} from 'react-native';
 
 import {colors, radius, sizes, spacing, typography} from '@styles/theme';
-import {getDeviceTypeLabel} from '@utils/helpers';
+import {ALERT_MODAL_STRINGS, DEVICE_STRINGS} from '@/constants/strings';
+import {getDeviceName, getDeviceTypeLabel} from '@utils/helpers';
 import type {Device} from '@/types/device';
 
 import {ConfirmDialog} from './ConfirmDialog';
@@ -34,13 +35,15 @@ export function AlertModal({
     return null;
   }
 
-  const name = device.device_name ?? getDeviceTypeLabel(device.device_type);
+  const name = getDeviceName(device);
 
   return (
     <ConfirmDialog
       visible={visible}
-      title="Send alert?"
-      confirmLabel={isSending ? 'Sending…' : 'Send alert'}
+      title={ALERT_MODAL_STRINGS.TITLE}
+      confirmLabel={
+        isSending ? ALERT_MODAL_STRINGS.SENDING : DEVICE_STRINGS.SEND_ALERT
+      }
       isBusy={isSending}
       onConfirm={onConfirm}
       onCancel={onCancel}>
@@ -52,15 +55,17 @@ export function AlertModal({
             {getDeviceTypeLabel(device.device_type)}
           </Text>
           {networkName !== undefined ? (
-            <Text style={styles.network}>{`${networkName} ✓`}</Text>
+            <Text style={styles.network}>
+              {ALERT_MODAL_STRINGS.networkLine(networkName)}
+            </Text>
           ) : null}
         </View>
       </View>
-      <Text style={styles.note}>
-        This device will beep and vibrate at full volume.
-      </Text>
+      <Text style={styles.note}>{ALERT_MODAL_STRINGS.NOTE}</Text>
       {errorMessage !== undefined ? (
-        <Text style={styles.error}>{`✗ ${errorMessage}`}</Text>
+        <Text style={styles.error}>
+          {ALERT_MODAL_STRINGS.errorLine(errorMessage)}
+        </Text>
       ) : null}
     </ConfirmDialog>
   );

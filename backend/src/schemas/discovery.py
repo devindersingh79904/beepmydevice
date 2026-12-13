@@ -6,16 +6,22 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field, field_validator
 
-from src.utils.constants import MAX_DISCOVERED_PER_SCAN, DiscoverySource
+from src.utils.constants import (
+    DEVICE_NAME_MAX_LENGTH,
+    ENUM_COLUMN_LENGTH,
+    IP_ADDRESS_MAX_LENGTH,
+    MAX_DISCOVERED_PER_SCAN,
+    DiscoverySource,
+)
 from src.utils.validators import validate_bssid
 
 
 class DiscoveredDeviceInput(BaseModel):
     """One observation from a client's scan: an unverified claim, never used for authorization."""
 
-    ip_address: str = Field(max_length=45)
-    device_name: str | None = Field(default=None, max_length=255)
-    device_type: str | None = Field(default=None, max_length=50)
+    ip_address: str = Field(max_length=IP_ADDRESS_MAX_LENGTH)
+    device_name: str | None = Field(default=None, max_length=DEVICE_NAME_MAX_LENGTH)
+    device_type: str | None = Field(default=None, max_length=ENUM_COLUMN_LENGTH)
     discovered_via: DiscoverySource
 
     @field_validator("ip_address")

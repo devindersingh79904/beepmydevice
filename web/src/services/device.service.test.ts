@@ -2,7 +2,8 @@
 
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 
-import {applyStatusFrame, isAlertable, listAllDevices} from '@/services/device.service';
+import {listAllDevices} from '@/services/device.service';
+import {applyStatusFrame, isAlertable} from '@/utils/devices';
 import type {Device} from '@/types/models';
 import {API_ROUTES, MAX_PAGE_SIZE, WS_EVENTS} from '@/utils/constants';
 

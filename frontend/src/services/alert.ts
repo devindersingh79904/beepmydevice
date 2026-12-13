@@ -20,13 +20,6 @@ export async function sendAlert(
   );
 }
 
-/** List past alerts, newest first. */
-export async function getAlertLogs(
-  params?: PaginationParams,
-): Promise<{items: AlertLog[]; pagination: PaginationMeta}> {
-  return getPaginated<AlertLog>(API_ROUTES.ALERT_LOGS, params);
-}
-
 /** List the alerts that targeted one device, newest first. */
 export async function getDeviceAlertLogs(
   deviceId: string,

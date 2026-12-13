@@ -19,6 +19,20 @@ module.exports = {
       'module-resolver',
       {
         root: [src],
+        // Without these the plugin only tries '.js' and warns "Could not
+        // resolve" for every aliased TypeScript import. Platform files come
+        // first, as Metro resolves them.
+        extensions: [
+          '.ios.ts',
+          '.android.ts',
+          '.ts',
+          '.tsx',
+          '.ios.js',
+          '.android.js',
+          '.js',
+          '.jsx',
+          '.json',
+        ],
         alias: {
           '@': src,
           '@components': path.join(src, 'components'),

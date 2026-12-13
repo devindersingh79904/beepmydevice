@@ -274,15 +274,11 @@ describe('alert service routes', () => {
   const alertModule =
     require('../src/services/alert') as typeof import('../src/services/alert');
 
-  it('lists the caller history and one device history', async () => {
+  it('lists one device history', async () => {
     apiClient.get.mockResolvedValue(unwrapped([], {total_count: 0}));
 
-    await alertModule.getAlertLogs({page: 1});
     await alertModule.getDeviceAlertLogs('device-1');
 
-    expect(apiClient.get).toHaveBeenCalledWith(API_ROUTES.ALERT_LOGS, {
-      params: {page: 1},
-    });
     expect(apiClient.get).toHaveBeenCalledWith(
       API_ROUTES.ALERT_LOGS_FOR_DEVICE('device-1'),
       {params: undefined},

@@ -114,8 +114,7 @@ class _Clock:
 class TestPruneEmptiedCounters:
     """A counter emptied by a read must not crash the next prune."""
 
-    def test_prune_survives_a_counter_with_no_events(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("src.utils.rate_limit.RATE_LIMIT_PRUNE_THRESHOLD", 1)
+    def test_prune_survives_a_counter_with_no_events(self) -> None:
         rule = RateLimit("unit", 2, 60)
         clock = _Clock()
         limiter_ = RateLimiter(clock)
@@ -127,4 +126,4 @@ class TestPruneEmptiedCounters:
 
         limiter_.record(rule, "c")
 
-        assert set(limiter_._expiries) == {"unit:c"}  # pylint: disable=protected-access
+        assert limiter_.tracked_keys(rule) == ["c"]

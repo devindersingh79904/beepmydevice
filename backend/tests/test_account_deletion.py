@@ -17,7 +17,7 @@ from src.models.network_invite import NetworkInvite
 from src.models.network_member import NetworkMember
 from src.models.user import User
 from src.models.wifi_network import WiFiNetwork
-from src.services.auth_service import AuthService
+from src.services.factories import auth_service
 from src.utils.constants import MSG_PASSWORD_INCORRECT, ErrorCode
 from tests.conftest import (
     OTHER_MAC,
@@ -102,7 +102,7 @@ class TestDeleteAccount:
         user_id = _user_id(auth_headers)
 
         with pytest.raises(PermissionError):
-            AuthService(db).delete_account(user_id, "NotIt12345")
+            auth_service(db).delete_account(user_id, "NotIt12345")
 
         assert db.get(User, user_id) is not None
         assert _count(db, Device, Device.user_id == user_id) == 1

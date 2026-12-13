@@ -17,10 +17,10 @@ from sqlalchemy.orm import Session
 from src.models.alert_log import AlertLog
 from src.models.device import Device
 from src.config import settings
-from src.routes import alerts as alerts_route
+from src.services import alert_dispatch
 from src.routes.websocket import PERIODIC_TASKS, prune_alert_history
 from src.utils.rate_limit import IntervalGate
-from src.services import notification_service
+from src.services import apns_sender, fcm_sender, notification_service
 from src.services.notification_service import NotificationService
 from src.utils.constants import (
     ALERT_LOG_PRUNE_INTERVAL_SECONDS,
@@ -785,7 +785,7 @@ class TestAlertPushLifetime:
         sent: list[Any] = []
         monkeypatch.setattr(settings, "FIREBASE_PROJECT_ID", "a-real-project")
         monkeypatch.setattr(settings, "FIREBASE_PRIVATE_KEY", "a-real-key")
-        monkeypatch.setattr(NotificationService, "_firebase", staticmethod(object))
+        monkeypatch.setattr(fcm_sender, "_firebase", object)
         monkeypatch.setattr(messaging, "send", lambda message, app: sent.append(message))
 
         NotificationService().send_firebase_message("token", "title", "body")
@@ -801,7 +801,7 @@ class TestAlertPushLifetime:
         sent: list[Any] = []
         monkeypatch.setattr(settings, "FIREBASE_PROJECT_ID", "a-real-project")
         monkeypatch.setattr(settings, "FIREBASE_PRIVATE_KEY", "a-real-key")
-        monkeypatch.setattr(NotificationService, "_firebase", staticmethod(object))
+        monkeypatch.setattr(fcm_sender, "_firebase", object)
         monkeypatch.setattr(messaging, "send", lambda message, app: sent.append(message))
         style = notification_service.AlertStyle(sound=True, vibration=False, on_silent=True)
 
@@ -827,8 +827,8 @@ class TestAlertPushLifetime:
         monkeypatch.setattr(settings, "APPLE_TEAM_ID", "TEAM123456")
         monkeypatch.setattr(settings, "APPLE_KEY_ID", "KEY1234567")
         monkeypatch.setattr(settings, "APPLE_KEY_PATH", "/keys/AuthKey.p8")
-        monkeypatch.setattr(NotificationService, "_apns_provider_token", staticmethod(str))
-        monkeypatch.setattr(notification_service.httpx, "Client", _FakeApnsClient)
+        monkeypatch.setattr(apns_sender, "_apns_provider_token", str)
+        monkeypatch.setattr(apns_sender.httpx, "Client", _FakeApnsClient)
         _FakeApnsClient.sent.clear()
 
         NotificationService().send_apns_message(APNS_TOKEN, "title", "body")
@@ -848,8 +848,8 @@ class TestApnsTokenInThePath:
         monkeypatch.setattr(settings, "APPLE_TEAM_ID", "TEAM123456")
         monkeypatch.setattr(settings, "APPLE_KEY_ID", "KEY1234567")
         monkeypatch.setattr(settings, "APPLE_KEY_PATH", "/keys/AuthKey.p8")
-        monkeypatch.setattr(NotificationService, "_apns_provider_token", staticmethod(str))
-        monkeypatch.setattr(notification_service.httpx, "Client", _FakeApnsClient)
+        monkeypatch.setattr(apns_sender, "_apns_provider_token", str)
+        monkeypatch.setattr(apns_sender.httpx, "Client", _FakeApnsClient)
         _FakeApnsClient.urls.clear()
 
     def test_a_hex_token_is_the_last_path_segment(self) -> None:
@@ -894,7 +894,7 @@ class TestPushFanOutTouchesNoOrmState:
             if in_flight.is_set():
                 statements.append(statement)
 
-        real_gather = alerts_route.gather_with_limit
+        real_gather = alert_dispatch.gather_with_limit
 
         async def windowed(tasks: list[Any], limit: int) -> list[Any]:
             # Expired state makes any ORM attribute read in a worker emit SQL.
@@ -905,7 +905,7 @@ class TestPushFanOutTouchesNoOrmState:
             finally:
                 in_flight.clear()
 
-        monkeypatch.setattr(alerts_route, "gather_with_limit", windowed)
+        monkeypatch.setattr(alert_dispatch, "gather_with_limit", windowed)
         event.listen(db.connection(), "before_cursor_execute", record)
         try:
             response = client.post("/alerts/send", json={"device_ids": []}, headers=auth_headers)
@@ -992,11 +992,11 @@ class TestPushTimeBound:
             captured.update(options)
             return object()
 
-        monkeypatch.setattr(notification_service, "_firebase_app", None)
+        monkeypatch.setattr(fcm_sender, "_firebase_app", None)
         monkeypatch.setattr("firebase_admin.initialize_app", fake_initialize)
         monkeypatch.setattr("firebase_admin.credentials.Certificate", lambda _info: object())
 
-        NotificationService._firebase()  # pylint: disable=protected-access
+        fcm_sender._firebase()  # pylint: disable=protected-access
 
         assert captured["httpTimeout"] == PUSH_TIMEOUT_SECONDS
 
@@ -1113,7 +1113,7 @@ class TestFcmInvalidArgument:
 
         monkeypatch.setattr(settings, "FIREBASE_PROJECT_ID", "a-real-project")
         monkeypatch.setattr(settings, "FIREBASE_PRIVATE_KEY", "a-real-key")
-        monkeypatch.setattr(NotificationService, "_firebase", staticmethod(object))
+        monkeypatch.setattr(fcm_sender, "_firebase", object)
         monkeypatch.setattr(notification_service.time, "sleep", lambda _seconds: None)
         attempts: list[str] = []
 
@@ -1170,9 +1170,7 @@ class TestApnsBadDeviceToken:
     def test_is_token_invalid(self) -> None:
         response = httpx.Response(400, json={"reason": "BadDeviceToken"})
 
-        outcome = NotificationService._classify_apns_response(  # pylint: disable=protected-access
-            response, "ab" * 32
-        )
+        outcome = apns_sender.classify_apns_response(response, "ab" * 32)
 
         assert outcome is notification_service.PushOutcome.TOKEN_INVALID
 

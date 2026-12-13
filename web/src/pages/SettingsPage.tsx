@@ -1,38 +1,31 @@
 /**
- * Settings. The canvas also draws a display name, a profile photo and a
- * network rename; the API serves none of them, so they are left out rather
- * than drawn disabled (FEAT-008, FEAT-009).
+ * Settings. The canvas also draws a display name and a profile photo; the API
+ * serves neither, so they are left out rather than drawn disabled (FEAT-008).
+ * The network, with Rename for its admin, is `NetworkSection` (FEAT-009).
  */
 
-import {useMemo, useState} from 'react';
-import type {FormEvent, ReactElement} from 'react';
+import {useState} from 'react';
+import type {ReactElement} from 'react';
 
 import {DeleteAccountDialog} from '@/components/DeleteAccountDialog';
+import {Button, Field} from '@/components/primitives';
 import {
   DELETE_ACCOUNT_STRINGS,
   INVITE_STRINGS,
   LEGAL_STRINGS,
   MEMBER_STRINGS,
+  NETWORK_STRINGS,
+  SETTINGS_STRINGS as T,
 } from '@/constants/strings';
+import {useAuth} from '@/contexts/AuthContext';
 import {LEGAL, LEGAL_DOCUMENT_IDS} from '@/legal/documents';
+import {GuestsSection} from '@/pages/GuestsSection';
 import {InvitesSection} from '@/pages/InvitesSection';
 import {MembersSection} from '@/pages/MembersSection';
-import {
-  Button,
-  ErrorBanner,
-  Field,
-  GuestTag,
-  PasswordInput,
-  StatusTag,
-  Toggle,
-} from '@/components/primitives';
-import {useAuth} from '@/contexts/AuthContext';
-import {useDevices} from '@/contexts/DeviceContext';
-import {useApiErrors} from '@/hooks/useApiErrors';
-import {usePreferences} from '@/hooks/usePreferences';
-import * as authService from '@/services/auth.service';
-import type {NotificationPreferences} from '@/types/models';
-import {deviceLabel, relativeTime, shortDate} from '@/utils/format';
+import {NetworkSection} from '@/pages/NetworkSection';
+import {NotificationsSection} from '@/pages/NotificationsSection';
+import {PasswordSection} from '@/pages/PasswordSection';
+import {shortDate} from '@/utils/format';
 
 type Section =
   | 'account'
@@ -44,23 +37,24 @@ type Section =
   | 'network'
   | 'about';
 
-const SECTIONS: {id: Section; label: string}[] = [
-  {id: 'account', label: 'Account'},
-  {id: 'password', label: 'Password'},
-  {id: 'notifications', label: 'Notifications'},
-  {id: 'guests', label: 'Manage guests'},
-  {id: 'invites', label: INVITE_STRINGS.NAV_LABEL},
-  {id: 'members', label: MEMBER_STRINGS.NAV_LABEL},
-  {id: 'network', label: 'WiFi networks'},
-  {id: 'about', label: 'About'},
+const SECTIONS: {id: Section; label: string; render: () => ReactElement}[] = [
+  {id: 'account', label: T.SECTION_ACCOUNT, render: () => <AccountSection />},
+  {id: 'password', label: T.SECTION_PASSWORD, render: () => <PasswordSection />},
+  {id: 'notifications', label: T.SECTION_NOTIFICATIONS, render: () => <NotificationsSection />},
+  {id: 'guests', label: T.SECTION_GUESTS, render: () => <GuestsSection />},
+  {id: 'invites', label: INVITE_STRINGS.NAV_LABEL, render: () => <InvitesSection />},
+  {id: 'members', label: MEMBER_STRINGS.NAV_LABEL, render: () => <MembersSection />},
+  {id: 'network', label: NETWORK_STRINGS.NAV_LABEL, render: () => <NetworkSection />},
+  {id: 'about', label: T.SECTION_ABOUT, render: () => <AboutSection />},
 ];
 
 export function SettingsPage(): ReactElement {
   const [section, setSection] = useState<Section>('account');
+  const shown = SECTIONS.find(entry => entry.id === section) ?? SECTIONS[0];
 
   return (
     <div className="settings">
-      <nav className="settings-nav" aria-label="Settings sections">
+      <nav className="settings-nav" aria-label={T.NAV_LABEL}>
         {SECTIONS.map(entry => (
           <button
             key={entry.id}
@@ -73,17 +67,7 @@ export function SettingsPage(): ReactElement {
           </button>
         ))}
       </nav>
-
-      <div className="settings-panels">
-        {section === 'account' && <AccountSection />}
-        {section === 'password' && <PasswordSection />}
-        {section === 'notifications' && <NotificationsSection />}
-        {section === 'guests' && <GuestsSection />}
-        {section === 'invites' && <InvitesSection />}
-        {section === 'members' && <MembersSection />}
-        {section === 'network' && <NetworkSection />}
-        {section === 'about' && <AboutSection />}
-      </div>
+      <div className="settings-panels">{shown?.render()}</div>
     </div>
   );
 }
@@ -96,22 +80,16 @@ function AccountSection(): ReactElement {
 
   return (
     <section className="panel settings-section">
-      <h2 className="panel-title">Account</h2>
-
-      <Field label="Email" htmlFor="profile-email">
+      <h2 className="panel-title">{T.ACCOUNT_TITLE}</h2>
+      <Field label={T.EMAIL_LABEL} htmlFor="profile-email">
         <input id="profile-email" className="input" value={session?.email ?? ''} disabled />
       </Field>
-
-      <p className="setting-note">
-        This is the address you signed in with, kept locally. The API returns no
-        profile, so it cannot be confirmed or changed here.
-      </p>
-
+      <p className="setting-note">{T.EMAIL_NOTE}</p>
       {session !== null && (
-        <p className="setting-note">Session expires {shortDate(session.expires_at)}.</p>
+        <p className="setting-note">{T.sessionExpires(shortDate(session.expires_at))}</p>
       )}
 
-      <div className="hr" style={{margin: 'var(--space-4) 0 var(--space-2)'}} />
+      <div className="hr hr-section" />
 
       <h3>{DELETE_ACCOUNT_STRINGS.DANGER_ZONE}</h3>
       <div className="setting-row">
@@ -123,243 +101,7 @@ function AccountSection(): ReactElement {
           {DELETE_ACCOUNT_STRINGS.BUTTON}
         </Button>
       </div>
-
       {deleting && <DeleteAccountDialog onClose={() => setDeleting(false)} />}
-    </section>
-  );
-}
-
-/* --- password ----------------------------------------------------------- */
-
-function PasswordSection(): ReactElement {
-  const [current, setCurrent] = useState('');
-  const [next, setNext] = useState('');
-  const [confirm, setConfirm] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState(false);
-  const [mismatch, setMismatch] = useState(false);
-  const errors = useApiErrors({fields: ['current_password', 'new_password']});
-
-  const submit = async (event: FormEvent): Promise<void> => {
-    event.preventDefault();
-    errors.clear();
-    setDone(false);
-    setMismatch(false);
-
-    if (next !== confirm) {
-      setMismatch(true);
-      return;
-    }
-
-    setBusy(true);
-    try {
-      await authService.changePassword(current, next);
-      setDone(true);
-      setCurrent('');
-      setNext('');
-      setConfirm('');
-    } catch (error) {
-      errors.capture(error);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <form className="panel settings-section" onSubmit={event => void submit(event)}>
-      <h2 className="panel-title">Change password</h2>
-
-      <ErrorBanner errors={errors.banner} onDismiss={errors.dismissBanner} />
-      {done && <p className="setting-note">Password updated.</p>}
-
-      <Field
-        label="Current password"
-        htmlFor="current-password"
-        error={errors.fields.current_password}
-      >
-        <PasswordInput
-          id="current-password"
-          autoComplete="current-password"
-          required
-          invalid={errors.fields.current_password !== undefined}
-          value={current}
-          onChange={setCurrent}
-        />
-      </Field>
-
-      <Field label="New password" htmlFor="new-password" error={errors.fields.new_password}>
-        <PasswordInput
-          id="new-password"
-          autoComplete="new-password"
-          required
-          invalid={errors.fields.new_password !== undefined}
-          value={next}
-          onChange={setNext}
-        />
-      </Field>
-
-      <Field
-        label="Confirm password"
-        htmlFor="confirm-password"
-        error={mismatch ? 'The two passwords do not match.' : undefined}
-      >
-        <PasswordInput
-          id="confirm-password"
-          autoComplete="new-password"
-          required
-          invalid={mismatch}
-          value={confirm}
-          onChange={setConfirm}
-        />
-      </Field>
-
-      <p className="setting-note">
-        The current password is required so that a stolen session token alone
-        cannot lock you out of your own account.
-      </p>
-
-      <div>
-        <Button type="submit" variant="primary" disabled={busy}>
-          {busy ? 'Updating…' : 'Update password'}
-        </Button>
-      </div>
-    </form>
-  );
-}
-
-/* --- notifications ------------------------------------------------------ */
-
-function NotificationsSection(): ReactElement {
-  const {preferences, setPreferences} = usePreferences();
-  const errors = useApiErrors();
-
-  const save = async (patch: Record<string, boolean>): Promise<void> => {
-    errors.clear();
-    try {
-      setPreferences(await authService.updatePreferences(patch));
-    } catch (error) {
-      errors.capture(error);
-    }
-  };
-
-  const rows: {
-    key: keyof NotificationPreferences;
-    name: string;
-    note: string;
-  }[] = [
-    {
-      key: 'notifications_enabled',
-      name: 'Notifications',
-      note: 'When off, your devices are not pushed to at all.',
-    },
-    {
-      key: 'alert_on_silent',
-      name: 'Alert even on silent mode',
-      note: 'Play the alert sound even if the device is muted.',
-    },
-    {key: 'sound_enabled', name: 'Sound', note: 'Ring when the app is open.'},
-    {key: 'vibration_enabled', name: 'Vibration', note: 'Vibrate as well as ring.'},
-  ];
-
-  return (
-    <section className="panel settings-section">
-      <h2 className="panel-title">Notifications</h2>
-
-      <ErrorBanner errors={errors.banner} onDismiss={errors.dismissBanner} />
-
-      {rows.map(row => (
-        <div className="setting-row" key={row.key}>
-          <span>
-            <span className="setting-name">{row.name}</span>
-            <span className="setting-note">{row.note}</span>
-          </span>
-          <Toggle
-            checked={preferences?.[row.key] ?? false}
-            onChange={value => void save({[row.key]: value})}
-            label={row.name}
-            /* Disabled until loaded, rather than showing a guessed state. */
-            disabled={preferences === null}
-          />
-        </div>
-      ))}
-
-      <p className="setting-note">
-        These are enforced on the server. A device whose owner has notifications
-        off is not pushed to, whatever any sender's screen shows. Sound and
-        Vibration apply while the app is open; when it is not, Android plays the
-        alert itself and only its own notification settings can silence it.
-      </p>
-    </section>
-  );
-}
-
-/* --- guests ------------------------------------------------------------- */
-
-function GuestsSection(): ReactElement {
-  const {devices, remove} = useDevices();
-  const errors = useApiErrors();
-  const guests = useMemo(() => devices.filter(device => device.is_guest), [devices]);
-
-  const drop = async (deviceId: string): Promise<void> => {
-    errors.clear();
-    try {
-      await remove(deviceId);
-    } catch (error) {
-      errors.capture(error);
-    }
-  };
-
-  return (
-    <section className="panel settings-section">
-      <h2 className="panel-title">Manage guests</h2>
-
-      <ErrorBanner errors={errors.banner} onDismiss={errors.dismissBanner} />
-
-      {guests.length === 0 ? (
-        <p className="setting-note">No guest devices on this network.</p>
-      ) : (
-        guests.map(guest => (
-          <div className="setting-row" key={guest.device_id}>
-            <span>
-              <span className="setting-name">
-                {deviceLabel(guest)} <GuestTag />
-              </span>
-              <span className="setting-note">
-                Last heartbeat {relativeTime(guest.last_heartbeat)}
-              </span>
-            </span>
-            <span style={{display: 'flex', alignItems: 'center', gap: 'var(--space-3)'}}>
-              <StatusTag status={guest.status} />
-              <Button variant="danger" small icon="trash" onClick={() => void drop(guest.device_id)}>
-                Remove
-              </Button>
-            </span>
-          </div>
-        ))
-      )}
-
-      <p className="setting-note">
-        A guest joined with an invite code and no account. It receives alerts
-        and reports its status, and can do nothing else — it holds a token
-        scoped to its own heartbeat, so it cannot list this network or send an
-        alert. A removed guest cannot come back without a new invite.
-      </p>
-    </section>
-  );
-}
-
-/* --- network ------------------------------------------------------------ */
-
-function NetworkSection(): ReactElement {
-  return (
-    <section className="panel settings-section">
-      <h2 className="panel-title">WiFi networks</h2>
-
-      <p className="setting-note">
-        A network belongs to the account that registered on its router first,
-        and to nobody else: another account on the same router gets a network
-        of its own. Others join yours only with an invite code.
-      </p>
     </section>
   );
 }
@@ -369,11 +111,10 @@ function NetworkSection(): ReactElement {
 function AboutSection(): ReactElement {
   return (
     <section className="panel settings-section">
-      <h2 className="panel-title">About</h2>
-
+      <h2 className="panel-title">{T.ABOUT_TITLE}</h2>
       <div className="setting-row">
-        <span className="setting-name">Version</span>
-        <span className="row-sub">Phase 1</span>
+        <span className="setting-name">{T.VERSION}</span>
+        <span className="row-sub">{T.VERSION_VALUE}</span>
       </div>
       {/* The public pages themselves, so Settings never shows a second copy. */}
       {LEGAL_DOCUMENT_IDS.map(id => {

@@ -6,6 +6,7 @@ import type {ReactElement} from 'react';
 import {Layout} from '@/components/Layout';
 import {AuthProvider, useAuth} from '@/contexts/AuthContext';
 import {DeviceProvider} from '@/contexts/DeviceContext';
+import {NetworkProvider} from '@/contexts/NetworkContext';
 import {TERMS_VERSION} from '@/legal/documents';
 import {ActivityPage} from '@/pages/ActivityPage';
 import {AlertsPage} from '@/pages/AlertsPage';
@@ -45,18 +46,23 @@ export function Gate(): ReactElement {
     return <TermsUpdatePage />;
   }
 
+  // Keyed on the account, not on "signed in": another tab can switch the
+  // session from one user straight to another, and every list, record and the
+  // status socket (authenticated as the old user) must be rebuilt for the new one.
   return (
-    <DeviceProvider>
-      <Routes>
-        <Route element={<Layout />}>
-          <Route index element={<DashboardPage />} />
-          <Route path={ROUTES.DEVICES} element={<DevicesPage />} />
-          <Route path={ROUTES.ACTIVITY} element={<ActivityPage />} />
-          <Route path={ROUTES.ALERTS} element={<AlertsPage />} />
-          <Route path={ROUTES.SETTINGS} element={<SettingsPage />} />
-        </Route>
-        <Route path="*" element={<Navigate to={ROUTES.DASHBOARD} replace />} />
-      </Routes>
+    <DeviceProvider key={session.user_id}>
+      <NetworkProvider key={session.user_id}>
+        <Routes>
+          <Route element={<Layout />}>
+            <Route index element={<DashboardPage />} />
+            <Route path={ROUTES.DEVICES} element={<DevicesPage />} />
+            <Route path={ROUTES.ACTIVITY} element={<ActivityPage />} />
+            <Route path={ROUTES.ALERTS} element={<AlertsPage />} />
+            <Route path={ROUTES.SETTINGS} element={<SettingsPage />} />
+          </Route>
+          <Route path="*" element={<Navigate to={ROUTES.DASHBOARD} replace />} />
+        </Routes>
+      </NetworkProvider>
     </DeviceProvider>
   );
 }

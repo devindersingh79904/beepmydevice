@@ -1,4 +1,8 @@
-/** Types for devices, their status and alerts. */
+/**
+ * Types for devices, their status and alerts. Mirrored in
+ * web/src/types/models.ts: the enum unions must hold the same values
+ * (guarded by __tests__/utils.test.ts, QUAL-029).
+ */
 
 import type {WS_EVENTS} from '@utils/constants';
 
@@ -33,11 +37,17 @@ export interface Device {
 }
 
 export interface DeviceRegisterRequest {
+  /**
+   * Never empty and at most DEVICE_NAME_MAX_LENGTH (DB-014): the app always
+   * names the phone, falling back to its model, so a registered row has a
+   * name even where the column allows null (older rows, the response type).
+   */
   device_name: string;
   device_type: DeviceType;
   device_os_version?: string;
   push_token: string;
   wifi_mac: string;
+  /** The SSID this phone reports; never the network's own name. */
   network_name?: string;
   /** Survives reinstalls, unlike the push token; the backend matches on it. */
   install_id?: string;
@@ -57,7 +67,10 @@ export interface DeviceRegisterResponse {
   device_id: string;
   is_guest: boolean;
   device_token: string | null;
-  /** The network joined, so the app can say where it now rings. */
+  /**
+   * The network joined, so the app can say where it now rings: its label, the
+   * admin's name for it, else its SSID.
+   */
   network_name: string | null;
   status: DeviceStatus;
   /**
@@ -132,13 +145,20 @@ export interface DeviceStatusUpdate {
   timestamp: string | null;
 }
 
+/**
+ * How a discovered device was seen. Mirrors `DiscoverySource` in the backend
+ * constants (DB-014): MDNS names are self-reported; SWEEP means only that it
+ * answered on a port.
+ */
+export type DiscoverySource = 'MDNS' | 'SWEEP';
+
 /** Seen on the WiFi but not a `Device`: no app, never alertable. */
 export interface DiscoveredDevice {
   discovered_id: string;
   ip_address: string;
   device_name: string | null;
   device_type: string | null;
-  discovered_via: string;
+  discovered_via: DiscoverySource;
   first_seen: string;
   last_seen: string;
 }
@@ -150,7 +170,7 @@ export interface ScanSubmission {
     ip_address: string;
     device_name: string | null;
     device_type: string | null;
-    discovered_via: string;
+    discovered_via: DiscoverySource;
   }[];
 }
 

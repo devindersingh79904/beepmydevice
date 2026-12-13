@@ -61,22 +61,24 @@ def get_logger(service_name: str) -> logging.Logger:
         return logger
 
     logger.setLevel(settings.LOG_LEVEL.upper())
-    formatter = logging.Formatter(fmt=LOG_FORMAT, datefmt=LOG_DATE_FORMAT)
     # On the logger, not a handler: the file handler is shared by every
     # logger, and the service name this filter stamps differs per logger.
     logger.addFilter(CorrelationIdFilter(service_name))
+    _attach_handlers(logger)
+    logger.propagate = False
+    return logger
 
+
+def _attach_handlers(logger: logging.Logger) -> None:
+    """Stdout always; a rotating file too when LOG_FILE_PATH is set."""
+    formatter = logging.Formatter(fmt=LOG_FORMAT, datefmt=LOG_DATE_FORMAT)
     console_handler = logging.StreamHandler(sys.stdout)
     console_handler.setFormatter(formatter)
     logger.addHandler(console_handler)
-
     if settings.LOG_FILE_PATH:
         file_handler = build_file_handler(Path(settings.LOG_FILE_PATH))
         file_handler.setFormatter(formatter)
         logger.addHandler(file_handler)
-
-    logger.propagate = False
-    return logger
 
 
 class TolerantRotatingFileHandler(RotatingFileHandler):

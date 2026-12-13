@@ -1,6 +1,10 @@
 # --- Web framework -----------------------------------------------------------
-# FastAPI pins Starlette; it is upgraded through this line (SEC-012).
+# FastAPI requires only starlette>=1.6.0, so Starlette is pinned on its own:
+# tests/conftest.py::receive_frame reads WebSocketTestSession internals, and an
+# upgrade is a deliberate step checked by tests/test_starlette_internals.py
+# (SEC-012 for the security reason to keep both current).
 fastapi==0.165.2
+starlette==1.10.0
 uvicorn[standard]==0.55.0
 websockets==17.4
 
@@ -35,6 +39,8 @@ python-dotenv==1.2.4
 # --- Testing -----------------------------------------------------------------
 pytest==9.2.0
 pytest-asyncio==1.5.0
+# A per-test ceiling (pyproject.toml), so a hang fails the run instead of stalling it (BE-028).
+pytest-timeout==2.4.0
 pytest-cov==7.1.0
 # Starlette's TestClient prefers it to httpx (deprecated there).
 httpx2==2.18.0

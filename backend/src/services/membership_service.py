@@ -45,6 +45,7 @@ class Membership:
     """A network the caller was invited into."""
 
     wifi_id: uuid.UUID
+    # The network's label: the admin's name for it, else its SSID.
     network_name: str | None
     joined_at: datetime
 
@@ -110,7 +111,7 @@ class MembershipService:
     def list_memberships(self, user_id: uuid.UUID) -> list[Membership]:
         """The networks this user was invited into, newest first."""
         rows = self._db.execute(
-            select(WiFiNetwork.wifi_id, WiFiNetwork.network_name, NetworkMember.created_at)
+            select(WiFiNetwork.wifi_id, WiFiNetwork.label, NetworkMember.created_at)
             .join(NetworkMember, NetworkMember.wifi_id == WiFiNetwork.wifi_id)
             .where(NetworkMember.user_id == user_id)
             .order_by(NetworkMember.created_at.desc(), WiFiNetwork.wifi_id)

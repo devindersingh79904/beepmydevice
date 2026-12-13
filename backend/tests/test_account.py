@@ -203,9 +203,11 @@ class TestPasswordReset:
     @staticmethod
     def _issue_token(client: TestClient, db: Session, email: str) -> str:
         """Request a reset via the service and return the raw token."""
-        from src.services.auth_service import AuthService
+        from src.services.factories import (  # pylint: disable=import-outside-toplevel
+            password_service,
+        )
 
-        issued = AuthService(db).begin_password_reset(email)
+        issued = password_service(db).begin_password_reset(email)
         assert issued is not None
         db.flush()
         return issued[1]

@@ -1,6 +1,6 @@
 /** Push notification permission, token and listener lifecycle. */
 
-import {useCallback, useEffect, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useRef, useState} from 'react';
 
 import {useAppActive} from '@hooks/useAppActive';
 import {stopAlarm} from '@services/alarm';
@@ -35,23 +35,24 @@ export interface UsePushNotificationsResult {
   allowDnd: () => Promise<void>;
 }
 
-/**
- * @param enabled - Consent is given. Before it nothing is asked for and no
- *   token is fetched, so nothing reaches Google either (PLAY-029).
- * @param userId - The signed-in account. Signing out deletes the push token,
- *   so this phone stops ringing for that account (REL-015).
- */
-export function usePushNotifications(
-  enabled: boolean,
-  userId: string | null,
-): UsePushNotificationsResult {
+interface PermissionState {
+  pushToken: string | null;
+  setPushToken: (token: string | null) => void;
+  status: NotificationStatus | null;
+  deliveryChecks: DeliveryChecks | null;
+  setDeliveryChecks: (checks: DeliveryChecks | null) => void;
+  /** Android said "don't ask again"; remembered across launches (PLAY-049). */
+  isBlocked: React.MutableRefObject<boolean>;
+  adopt: (next: NotificationStatus) => Promise<void>;
+  recheck: () => Promise<void>;
+}
+
+function usePermissionState(): PermissionState {
   const [pushToken, setPushToken] = useState<string | null>(null);
   const [status, setStatus] = useState<NotificationStatus | null>(null);
   const [deliveryChecks, setDeliveryChecks] = useState<DeliveryChecks | null>(
     null,
   );
-  const [isReady, setReady] = useState(false);
-  const [needsPrePrompt, setNeedsPrePrompt] = useState(false);
   const isBlocked = useRef(false);
 
   /**
@@ -78,8 +79,33 @@ export function usePushNotifications(
     setDeliveryChecks(await notificationService.getDeliveryChecks());
   }, [adopt]);
 
-  // Offered once, right after consent, explained first; afterwards only on
-  // request. Ready once settled, or the pre-prompt answered.
+  return {
+    pushToken,
+    setPushToken,
+    status,
+    deliveryChecks,
+    setDeliveryChecks,
+    isBlocked,
+    adopt,
+    recheck,
+  };
+}
+
+/**
+ * Offered once, right after consent, explained first; afterwards only on
+ * request. Ready once settled, or the pre-prompt answered.
+ */
+function useFirstAsk(
+  enabled: boolean,
+  permission: PermissionState,
+): Pick<
+  UsePushNotificationsResult,
+  'isReady' | 'needsPrePrompt' | 'answerPrePrompt'
+> {
+  const [isReady, setReady] = useState(false);
+  const [needsPrePrompt, setNeedsPrePrompt] = useState(false);
+  const {adopt, isBlocked, setDeliveryChecks} = permission;
+
   useEffect(() => {
     if (!enabled) {
       return;
@@ -101,7 +127,7 @@ export function usePushNotifications(
       logger.error('Could not set up push notifications', error);
       setReady(true);
     });
-  }, [enabled, adopt]);
+  }, [enabled, adopt, isBlocked, setDeliveryChecks]);
 
   const answerPrePrompt = useCallback(
     async (proceed: boolean): Promise<void> => {
@@ -119,6 +145,76 @@ export function usePushNotifications(
     },
     [adopt],
   );
+
+  return {isReady, needsPrePrompt, answerPrePrompt};
+}
+
+/**
+ * The row keeps its install id; the server clears its token on logout and
+ * this kills the token itself, which also covers a session the server ended.
+ * A fresh one is fetched for the next sign-in.
+ */
+function useRotateOnSignOut(
+  userId: string | null,
+  enabled: boolean,
+  permission: PermissionState,
+): void {
+  const {setPushToken, recheck} = permission;
+  const previousUserId = useRef(userId);
+  useEffect(() => {
+    const wasSignedIn = previousUserId.current !== null;
+    previousUserId.current = userId;
+    if (!wasSignedIn || userId !== null) {
+      return;
+    }
+    const rotate = async (): Promise<void> => {
+      setPushToken(null);
+      await notificationService.deletePushToken();
+      if (enabled) {
+        await recheck();
+      }
+    };
+    rotate().catch(error =>
+      logger.error('Could not replace the push token', error),
+    );
+  }, [userId, enabled, recheck, setPushToken]);
+}
+
+/** Foreground listening and token rotation, both tied to the token. */
+function useTokenListeners(permission: PermissionState): void {
+  const {pushToken, setPushToken} = permission;
+  // Tied to the token, not the session, so signing in or out never leaves an
+  // open app deaf to an alert (REL-005).
+  useEffect(() => {
+    if (pushToken === null) {
+      return;
+    }
+    notificationService.startListening();
+    return (): void => notificationService.stopListening();
+  }, [pushToken]);
+
+  // A stale token fails silently: alerts just stop arriving.
+  useEffect(() => {
+    return notificationService.onTokenRefresh(token => {
+      logger.info('Push token rotated; re-registering');
+      setPushToken(token);
+    });
+  }, [setPushToken]);
+}
+
+/**
+ * @param enabled - Consent is given. Before it nothing is asked for and no
+ *   token is fetched, so nothing reaches Google either (PLAY-029).
+ * @param userId - The signed-in account. Signing out deletes the push token,
+ *   so this phone stops ringing for that account (REL-015).
+ */
+export function usePushNotifications(
+  enabled: boolean,
+  userId: string | null,
+): UsePushNotificationsResult {
+  const permission = usePermissionState();
+  const {status, adopt, recheck} = permission;
+  const firstAsk = useFirstAsk(enabled, permission);
 
   // Opening the app means the phone was found: stop any ringing alert.
   useAppActive(
@@ -142,54 +238,15 @@ export function usePushNotifications(
     await adopt(await notificationService.requestNotificationPermission());
   }, [adopt, status]);
 
-  // The row keeps its install id; the server clears its token on logout and
-  // this kills the token itself, which also covers a session the server
-  // ended. A fresh one is fetched for the next sign-in.
-  const previousUserId = useRef(userId);
-  useEffect(() => {
-    const wasSignedIn = previousUserId.current !== null;
-    previousUserId.current = userId;
-    if (!wasSignedIn || userId !== null) {
-      return;
-    }
-    const rotate = async (): Promise<void> => {
-      setPushToken(null);
-      await notificationService.deletePushToken();
-      if (enabled) {
-        await recheck();
-      }
-    };
-    rotate().catch(error =>
-      logger.error('Could not replace the push token', error),
-    );
-  }, [userId, enabled, recheck]);
-
-  // Tied to the token, not the session, so signing in or out never leaves an
-  // open app deaf to an alert (REL-005).
-  useEffect(() => {
-    if (pushToken === null) {
-      return;
-    }
-    notificationService.startListening();
-    return (): void => notificationService.stopListening();
-  }, [pushToken]);
-
-  // A stale token fails silently: alerts just stop arriving.
-  useEffect(() => {
-    return notificationService.onTokenRefresh(token => {
-      logger.info('Push token rotated; re-registering');
-      setPushToken(token);
-    });
-  }, []);
+  useRotateOnSignOut(userId, enabled, permission);
+  useTokenListeners(permission);
 
   return {
-    pushToken,
+    pushToken: permission.pushToken,
     status,
-    isReady,
-    needsPrePrompt,
-    answerPrePrompt,
+    ...firstAsk,
     fixNotifications,
-    deliveryChecks,
+    deliveryChecks: permission.deliveryChecks,
     fixPausing: notificationService.openUnusedAppSettings,
     allowDnd: notificationService.openDndAccessSettings,
   };

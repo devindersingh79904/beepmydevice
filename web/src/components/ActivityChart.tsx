@@ -2,7 +2,8 @@
 
 import type {ReactElement} from 'react';
 
-import type {ActivityDay} from '@/services/alert.service';
+import {ACTIVITY_STRINGS} from '@/constants/strings';
+import type {ActivityDay} from '@/utils/alerts';
 
 export function ActivityChart({days}: {days: ActivityDay[]}): ReactElement {
   // Floor of 1 avoids dividing by zero on an empty week.
@@ -12,9 +13,12 @@ export function ActivityChart({days}: {days: ActivityDay[]}): ReactElement {
     <div
       className="chart"
       role="img"
-      aria-label={`Alerts per day over the last ${days.length} days: ${days
-        .map(day => `${day.date.toLocaleDateString(undefined, {weekday: 'short'})} ${day.count}`)
-        .join(', ')}`}
+      aria-label={ACTIVITY_STRINGS.chartLabel(
+        days.length,
+        days
+          .map(day => `${day.date.toLocaleDateString(undefined, {weekday: 'short'})} ${day.count}`)
+          .join(', '),
+      )}
     >
       {days.map(day => (
         <div className="chart-col" key={day.date.toISOString()}>

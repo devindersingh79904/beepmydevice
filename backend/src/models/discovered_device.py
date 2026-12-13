@@ -10,7 +10,13 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.database import Base
 from src.models.checks import one_of
-from src.utils.constants import DiscoverySource
+from src.utils.constants import (
+    DEVICE_NAME_MAX_LENGTH,
+    DISCOVERY_SOURCE_LENGTH,
+    ENUM_COLUMN_LENGTH,
+    IP_ADDRESS_MAX_LENGTH,
+    DiscoverySource,
+)
 
 if TYPE_CHECKING:
     from src.models.wifi_network import WiFiNetwork
@@ -38,10 +44,10 @@ class DiscoveredDevice(Base):
         nullable=False,
         index=True,
     )
-    ip_address: Mapped[str] = mapped_column(String(45), nullable=False)
-    device_name: Mapped[str | None] = mapped_column(String(255))
-    device_type: Mapped[str | None] = mapped_column(String(50))
-    discovered_via: Mapped[str] = mapped_column(String(20), nullable=False)
+    ip_address: Mapped[str] = mapped_column(String(IP_ADDRESS_MAX_LENGTH), nullable=False)
+    device_name: Mapped[str | None] = mapped_column(String(DEVICE_NAME_MAX_LENGTH))
+    device_type: Mapped[str | None] = mapped_column(String(ENUM_COLUMN_LENGTH))
+    discovered_via: Mapped[str] = mapped_column(String(DISCOVERY_SOURCE_LENGTH), nullable=False)
     first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     last_seen: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

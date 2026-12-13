@@ -7,24 +7,33 @@ only from the event loop, so it needs no lock.
 
 import math
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from collections.abc import Callable
 
-from src.utils.constants import RATE_LIMIT_PRUNE_THRESHOLD, RateLimit
+from src.utils.constants import RATE_LIMIT_MAX_KEYS_PER_LIMIT, RateLimit
 
 
 class RateLimiter:
-    """Counts events per key within each limit's window."""
+    """Counts events per key within each limit's window, in bounded memory (SEC-020).
+
+    One table per limit, ordered by when each key last counted an event. Every
+    event of a limit expires the same window after it happens, so that order is
+    also the order in which keys fall wholly silent: expired keys are dropped
+    from the front, a few per call, never by scanning the table. Past
+    RATE_LIMIT_MAX_KEYS_PER_LIMIT live keys the least recently counted is
+    evicted (it loses its count), so a flood of fresh addresses costs memory
+    in proportion to the cap, not to the flood.
+    """
 
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         """Start empty; ``clock`` is injectable so tests can move time."""
         self._clock = clock
-        # Per counter, the moments its recorded events stop counting, oldest first.
-        self._expiries: dict[str, deque[float]] = {}
+        # Per limit name: key -> the moments its events stop counting, oldest first.
+        self._tables: dict[str, OrderedDict[str, deque[float]]] = {}
 
     def retry_after(self, rule: RateLimit, key: str) -> int:
         """Seconds until one more event is allowed under ``rule``; 0 if it is now."""
-        events = self._live(self._counter(rule, key))
+        events = self._live(rule, key)
         if len(events) < rule.limit:
             return 0
         return max(1, math.ceil(events[0] - self._clock()))
@@ -38,40 +47,46 @@ class RateLimiter:
 
     def record(self, rule: RateLimit, key: str) -> None:
         """Count one event whether or not it was allowed (a failed sign-in, say)."""
-        if len(self._expiries) > RATE_LIMIT_PRUNE_THRESHOLD:
-            self._prune()
-        counter = self._counter(rule, key)
-        self._expiries.setdefault(counter, deque()).append(self._clock() + rule.window_seconds)
+        table = self._tables.setdefault(rule.name, OrderedDict())
+        self._drop_expired(table)
+        events = table.pop(key, None) or deque()
+        events.append(self._clock() + rule.window_seconds)
+        table[key] = events  # now the most recently counted
+        while len(table) > RATE_LIMIT_MAX_KEYS_PER_LIMIT:
+            table.popitem(last=False)
 
     def clear(self, rule: RateLimit, key: str) -> None:
         """Forget a key's events under ``rule``, e.g. failures after a good sign-in."""
-        self._expiries.pop(self._counter(rule, key), None)
+        self._tables.get(rule.name, OrderedDict()).pop(key, None)
 
     def reset(self) -> None:
         """Forget everything."""
-        self._expiries.clear()
+        self._tables.clear()
 
-    def _live(self, counter: str) -> deque[float]:
-        """The counter's unexpired events, dropping the rest."""
-        events = self._expiries.get(counter, deque())
+    def tracked_keys(self, rule: RateLimit) -> list[str]:
+        """The keys ``rule`` holds counts for, least recently counted first."""
+        return list(self._tables.get(rule.name, OrderedDict()))
+
+    def _live(self, rule: RateLimit, key: str) -> deque[float]:
+        """The key's unexpired events under ``rule``, dropping the rest."""
+        events = self._tables.get(rule.name, OrderedDict()).get(key, deque())
         now = self._clock()
         while events and events[0] <= now:
             events.popleft()
         return events
 
-    def _prune(self) -> None:
-        """Drop every counter whose events have all expired, bounding memory."""
-        now = self._clock()
-        # A counter emptied by _live has no last event and is just as dead.
-        for counter in [
-            name for name, events in self._expiries.items() if not events or events[-1] <= now
-        ]:
-            del self._expiries[counter]
+    def _drop_expired(self, table: OrderedDict[str, deque[float]]) -> None:
+        """Drop keys from the front whose last event has expired; stop at the first live one.
 
-    @staticmethod
-    def _counter(rule: RateLimit, key: str) -> str:
-        """The counter of one key under one limit."""
-        return f"{rule.name}:{key}"
+        Amortised constant time: each key is dropped at most once per time it
+        was counted.
+        """
+        now = self._clock()
+        while table:
+            oldest = next(iter(table.values()))
+            if oldest and oldest[-1] > now:
+                return
+            table.popitem(last=False)
 
 
 class IntervalGate:

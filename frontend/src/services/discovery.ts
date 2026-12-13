@@ -7,6 +7,8 @@
 import {NativeModules} from 'react-native';
 import {NetworkInfo} from 'react-native-network-info';
 
+import type {DiscoverySource} from '@/types/device';
+
 import {
   MDNS_PER_TYPE_MS,
   MDNS_SERVICE_TYPES,
@@ -25,9 +27,6 @@ const IPV4_OCTETS = 4;
 interface LanProbe {
   reachable: (ip: string, port: number, timeoutMs: number) => Promise<boolean>;
 }
-
-/** Mirrors DiscoverySource on the server. */
-export type DiscoverySource = 'MDNS' | 'SWEEP';
 
 export interface Observation {
   ip_address: string;

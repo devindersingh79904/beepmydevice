@@ -9,7 +9,12 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.database import Base
-from src.utils.constants import TERMS_VERSION_MAX_LENGTH
+from src.utils.constants import (
+    EMAIL_MAX_LENGTH,
+    PASSWORD_HASH_MAX_LENGTH,
+    TERMS_VERSION_MAX_LENGTH,
+    TOKEN_HASH_LENGTH,
+)
 
 if TYPE_CHECKING:
     from src.models.device import Device
@@ -26,8 +31,10 @@ class User(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
-    email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
-    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    email: Mapped[str] = mapped_column(
+        String(EMAIL_MAX_LENGTH), unique=True, nullable=False, index=True
+    )
+    password_hash: Mapped[str] = mapped_column(String(PASSWORD_HASH_MAX_LENGTH), nullable=False)
 
     # Consulted before pushing to this user's devices; guest devices have no owner, so none apply.
     notifications_enabled: Mapped[bool] = mapped_column(
@@ -50,7 +57,7 @@ class User(Base):
     terms_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     # Hashed so a leaked database hands out no working reset links; cleared on use.
-    password_reset_token_hash: Mapped[str | None] = mapped_column(String(64))
+    password_reset_token_hash: Mapped[str | None] = mapped_column(String(TOKEN_HASH_LENGTH))
     password_reset_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(

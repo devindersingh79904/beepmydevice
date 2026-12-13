@@ -30,10 +30,6 @@ function isEnabled(level: LogLevel): boolean {
 /** One correlation ID per app session, not per request. */
 let correlationId: string | null = null;
 
-export function setCorrelationId(newCorrelationId: string): void {
-  correlationId = newCorrelationId;
-}
-
 export function getCorrelationId(): string {
   if (correlationId === null) {
     correlationId = uuidv4();

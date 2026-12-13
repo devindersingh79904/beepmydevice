@@ -8,6 +8,7 @@ import {Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
 import type {KeyboardTypeOptions} from 'react-native';
 
 import {Icon} from '@components/Icon';
+import {COMMON_STRINGS} from '@/constants/strings';
 import {
   borderWidth,
   colors,
@@ -33,6 +34,8 @@ interface TextFieldProps {
   /** Non-error message below the field, e.g. "✓ Available". */
   hint?: string;
   hintTone?: FieldHintTone;
+  /** Hard cap on typed characters, e.g. MAX_PASSWORD_LENGTH. */
+  maxLength?: number;
   testID?: string;
 }
 
@@ -53,6 +56,7 @@ export function TextField({
   error,
   hint,
   hintTone = 'neutral',
+  maxLength,
   testID,
 }: TextFieldProps): React.JSX.Element {
   const [isFocused, setIsFocused] = useState(false);
@@ -80,36 +84,76 @@ export function TextField({
           keyboardType={keyboardType}
           autoCapitalize={autoCapitalize}
           autoCorrect={false}
+          maxLength={maxLength}
           onFocus={() => setIsFocused(true)}
           onBlur={() => setIsFocused(false)}
           accessibilityLabel={label}
         />
         {secure ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={isRevealed ? 'Hide password' : 'Show password'}
-            onPress={() => setIsRevealed(current => !current)}
-            hitSlop={spacing.s8}
-            style={styles.reveal}>
-            <Icon
-              name={isRevealed ? 'eye-off' : 'eye'}
-              size={sizes.iconSm}
-              color={isRevealed ? colors.primary : colors.textSecondary}
-            />
-          </Pressable>
+          <RevealButton
+            isRevealed={isRevealed}
+            onToggle={() => setIsRevealed(current => !current)}
+          />
         ) : null}
       </View>
-      {hasError ? (
-        <Text style={[styles.message, {color: colors.errorText}]}>
-          {`✗ ${error}`}
-        </Text>
-      ) : hint !== undefined && hint.length > 0 ? (
-        <Text style={[styles.message, {color: HINT_COLORS[hintTone]}]}>
-          {hint}
-        </Text>
-      ) : null}
+      <FieldMessage error={error} hint={hint} hintTone={hintTone} />
     </View>
   );
+}
+
+interface RevealButtonProps {
+  isRevealed: boolean;
+  onToggle: () => void;
+}
+
+/** The eye icon that shows or masks a password. */
+function RevealButton({
+  isRevealed,
+  onToggle,
+}: RevealButtonProps): React.JSX.Element {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={
+        isRevealed ? COMMON_STRINGS.HIDE_PASSWORD : COMMON_STRINGS.SHOW_PASSWORD
+      }
+      onPress={onToggle}
+      hitSlop={spacing.s8}
+      style={styles.reveal}>
+      <Icon
+        name={isRevealed ? 'eye-off' : 'eye'}
+        size={sizes.iconSm}
+        color={isRevealed ? colors.primary : colors.textSecondary}
+      />
+    </Pressable>
+  );
+}
+
+type FieldMessageProps = Pick<TextFieldProps, 'error' | 'hint'> & {
+  hintTone: FieldHintTone;
+};
+
+/** The line under the field: an error wins over a hint. */
+function FieldMessage({
+  error,
+  hint,
+  hintTone,
+}: FieldMessageProps): React.JSX.Element | null {
+  if (error !== undefined && error.length > 0) {
+    return (
+      <Text style={[styles.message, {color: colors.errorText}]}>
+        {`✗ ${error}`}
+      </Text>
+    );
+  }
+  if (hint !== undefined && hint.length > 0) {
+    return (
+      <Text style={[styles.message, {color: HINT_COLORS[hintTone]}]}>
+        {hint}
+      </Text>
+    );
+  }
+  return null;
 }
 
 const styles = StyleSheet.create({

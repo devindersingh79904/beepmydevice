@@ -127,7 +127,7 @@ Other open AUDIT rows (B2, B3, B4, B6–B9, B12–B14) still apply. They are not
    3. Run the migration in a one-off container from the new image (`docker compose run --rm api python -m alembic upgrade head`).
    4. Start the new API with `--workers 1`.
    5. Deploy the web build.
-   6. Smoke-test `/health`, register and alert.
+   6. Smoke-test `/health`, `/health/ready`, register and alert.
    - Treat `0007` (was `f3b8d2a61c47`) as restore-only: rollback means restoring the dump.
    - Tag images with the git SHA.
 7. **Production env.** `ENVIRONMENT=production`, SMTP configured (otherwise reset tokens are logged, SEC-005), Firebase credentials present, and `CORS_ORIGINS=["https://app.beepmydevice.com"]` (live CORS still allows localhost, DEP-010).
@@ -137,7 +137,7 @@ Other open AUDIT rows (B2, B3, B4, B6–B9, B12–B14) still apply. They are not
 11. **Monitoring (FEAT-020, D8).**
     - Decide on Crashlytics now: it changes the Data safety form.
     - Otherwise watch Play Console › Android vitals daily after rollout.
-    - Add an uptime check on `/health`. GET works today; HEAD answers 200 only once the API is deployed at HEAD (DEP-013), and the app's offline banner depends on it (FEAT-016).
+    - Add an uptime check on `/health`. GET works today; HEAD answers 200 only once the API is deployed at HEAD, and the app's offline banner depends on it (FEAT-016). Point the orchestrator's readiness probe at `/health/ready` (database reachable, schema at head; DEP-013), which also exists only at HEAD.
     - Rehearse one backup restore.
 
 **Store listing and App content (M-P0-2)**

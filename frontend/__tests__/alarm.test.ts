@@ -13,6 +13,7 @@ import type {RemoteMessage} from '@react-native-firebase/messaging';
 
 import {ALERT_STRINGS} from '../src/constants/strings';
 import {
+  alertKeyOf,
   optionsOf,
   presentAlert,
   soundOf,
@@ -81,6 +82,19 @@ describe('channel choice from the preferences', () => {
   });
 });
 
+describe('alertKeyOf', () => {
+  it('prefers the alert id, then the FCM message id', () => {
+    const withId = alertPush({alert_id: 'alert-1'});
+    const withMessageId = {...alertPush(), messageId: 'msg-1'} as RemoteMessage;
+
+    expect(alertKeyOf({...withId, messageId: 'msg-1'} as RemoteMessage)).toBe(
+      'alert-1',
+    );
+    expect(alertKeyOf(withMessageId)).toBe('msg-1');
+    expect(alertKeyOf(alertPush({alert_id: ''}))).toBeUndefined();
+  });
+});
+
 describe('presentAlert', () => {
   it('posts the ringing notification for an alert', async () => {
     await presentAlert(alertPush({alert_on_silent: 'true'}));
@@ -88,6 +102,20 @@ describe('presentAlert', () => {
     expect(show).toHaveBeenCalledWith(
       expect.objectContaining({sound: 'alarm', stopLabel: ALERT_STRINGS.STOP}),
     );
+  });
+
+  it('claims the alert by its id, so the native fallback stands down (REL-027)', async () => {
+    await presentAlert(alertPush({alert_id: 'alert-1'}));
+
+    expect(show).toHaveBeenCalledWith(
+      expect.objectContaining({alertKey: 'alert-1'}),
+    );
+  });
+
+  it('sends no key when the push has neither an alert id nor a message id', async () => {
+    await presentAlert(alertPush());
+
+    expect(show.mock.calls[0][0]).not.toHaveProperty('alertKey');
   });
 
   it('ignores any other message', async () => {

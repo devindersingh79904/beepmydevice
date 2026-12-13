@@ -23,7 +23,11 @@ import {
   Screen,
   TextField,
 } from '@components/index';
-import {INVITE_STRINGS} from '@/constants/strings';
+import {
+  AUTH_FORM_STRINGS as F,
+  INVITE_STRINGS,
+  LOGIN_STRINGS as T,
+} from '@/constants/strings';
 import {useAuth} from '@hooks/useAuth';
 import {useErrors} from '@hooks/useErrors';
 import {useRegistration} from '@hooks/useRegistration';
@@ -31,20 +35,24 @@ import {useRunSafely} from '@hooks/useRunSafely';
 import {useSetupNotices} from '@hooks/useSetupNotices';
 import type {AuthStackParamList} from '@/navigation/AuthNavigator';
 import {colors, spacing, typography} from '@styles/theme';
-
-const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+import {isValidEmail} from '@utils/validation';
 
 type Navigation = NativeStackNavigationProp<AuthStackParamList, 'Login'>;
 
-export function LoginScreen(): React.JSX.Element {
-  const navigation = useNavigation<Navigation>();
-  const {login} = useAuth();
-  const {errors, fieldErrors, clearErrors} = useErrors();
-  const runSafely = useRunSafely();
-  const {deviceId} = useRegistration();
-  const notices = useSetupNotices();
-  const showNotices = deviceId !== null && notices.length > 0;
+interface LoginForm {
+  email: string;
+  password: string;
+  emailError: string | undefined;
+  passwordError: string | undefined;
+  isSubmitting: boolean;
+  changeEmail: (value: string) => void;
+  changePassword: (value: string) => void;
+  submit: () => Promise<void>;
+}
 
+/** The form's state: local checks first, then the context's login. */
+function useLoginForm(): LoginForm {
+  const {login} = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [emailError, setEmailError] = useState<string | undefined>();
@@ -52,13 +60,13 @@ export function LoginScreen(): React.JSX.Element {
   // Local: the context's isLoading means session restore, true on first mount.
   const [isSubmitting, setSubmitting] = useState(false);
 
-  const onSubmit = async (): Promise<void> => {
+  const submit = async (): Promise<void> => {
     const trimmed = email.trim();
-    const emailValid = EMAIL_PATTERN.test(trimmed);
+    const emailValid = isValidEmail(trimmed);
     const passwordValid = password.length > 0;
 
-    setEmailError(emailValid ? undefined : 'Enter a valid email address');
-    setPasswordError(passwordValid ? undefined : 'Password is required');
+    setEmailError(emailValid ? undefined : F.EMAIL_INVALID);
+    setPasswordError(passwordValid ? undefined : F.PASSWORD_REQUIRED);
     if (!emailValid || !passwordValid) {
       return;
     }
@@ -71,6 +79,84 @@ export function LoginScreen(): React.JSX.Element {
     }
   };
 
+  const changeEmail = (value: string): void => {
+    setEmail(value);
+    setEmailError(undefined);
+  };
+  const changePassword = (value: string): void => {
+    setPassword(value);
+    setPasswordError(undefined);
+  };
+
+  return {
+    email,
+    password,
+    emailError,
+    passwordError,
+    isSubmitting,
+    changeEmail,
+    changePassword,
+    submit,
+  };
+}
+
+/** "Prompt  Link" on one centred line. */
+function FooterLink({
+  prompt,
+  link,
+  onPress,
+}: {
+  prompt: string;
+  link: string;
+  onPress: () => void;
+}): React.JSX.Element {
+  return (
+    <View style={styles.footer}>
+      <Text style={styles.footerText}>{prompt}</Text>
+      <Pressable accessibilityRole="link" onPress={onPress}>
+        <Text style={styles.link}>{link}</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+function LoginFields({form}: {form: LoginForm}): React.JSX.Element {
+  const {fieldErrors} = useErrors();
+  return (
+    <>
+      <View style={styles.field}>
+        <TextField
+          label={F.EMAIL_LABEL}
+          testID="login-email"
+          value={form.email}
+          onChangeText={form.changeEmail}
+          placeholder={F.EMAIL_PLACEHOLDER}
+          keyboardType="email-address"
+          error={form.emailError ?? fieldErrors.email}
+        />
+      </View>
+      <TextField
+        label={F.PASSWORD_LABEL}
+        testID="login-password"
+        value={form.password}
+        onChangeText={form.changePassword}
+        placeholder={F.PASSWORD_PLACEHOLDER}
+        secure
+        error={form.passwordError ?? fieldErrors.password}
+      />
+    </>
+  );
+}
+
+export function LoginScreen(): React.JSX.Element {
+  const navigation = useNavigation<Navigation>();
+  const {errors, clearErrors} = useErrors();
+  const runSafely = useRunSafely();
+  const {deviceId} = useRegistration();
+  const notices = useSetupNotices();
+  const showNotices = deviceId !== null && notices.length > 0;
+  const form = useLoginForm();
+
   return (
     <Screen>
       <ErrorAlert errors={errors} onDismiss={clearErrors} />
@@ -78,67 +164,30 @@ export function LoginScreen(): React.JSX.Element {
         <View style={styles.logo}>
           <Logo variant="auth" />
         </View>
-        <Text style={styles.title}>Welcome back</Text>
-        <Text style={styles.subtitle}>Sign in to reach your devices</Text>
-
-        <View style={styles.field}>
-          <TextField
-            label="Email"
-            testID="login-email"
-            value={email}
-            onChangeText={value => {
-              setEmail(value);
-              setEmailError(undefined);
-            }}
-            placeholder="you@example.com"
-            keyboardType="email-address"
-            error={emailError ?? fieldErrors.email}
-          />
-        </View>
-        <TextField
-          label="Password"
-          testID="login-password"
-          value={password}
-          onChangeText={value => {
-            setPassword(value);
-            setPasswordError(undefined);
-          }}
-          placeholder="••••••••"
-          secure
-          error={passwordError ?? fieldErrors.password}
-        />
-
+        <Text style={styles.title}>{T.TITLE}</Text>
+        <Text style={styles.subtitle}>{T.SUBTITLE}</Text>
+        <LoginFields form={form} />
         <Pressable
           accessibilityRole="link"
           onPress={() => navigation.navigate('ForgotPassword')}
           style={styles.forgot}>
-          <Text style={styles.link}>Forgot password?</Text>
+          <Text style={styles.link}>{T.FORGOT_LINK}</Text>
         </Pressable>
-
         <Button
-          label="Sign in"
-          onPress={() => runSafely(onSubmit)}
-          isLoading={isSubmitting}
+          label={T.SUBMIT}
+          onPress={() => runSafely(form.submit)}
+          isLoading={form.isSubmitting}
         />
-
-        <View style={styles.footer}>
-          <Text style={styles.footerText}>Don't have an account? </Text>
-          <Pressable
-            accessibilityRole="link"
-            onPress={() => navigation.navigate('Register')}>
-            <Text style={styles.link}>Sign up</Text>
-          </Pressable>
-        </View>
-
-        <View style={styles.footer}>
-          <Text style={styles.footerText}>{INVITE_STRINGS.LOGIN_PROMPT}</Text>
-          <Pressable
-            accessibilityRole="link"
-            onPress={() => navigation.navigate('JoinNetwork')}>
-            <Text style={styles.link}>{INVITE_STRINGS.LOGIN_LINK}</Text>
-          </Pressable>
-        </View>
-
+        <FooterLink
+          prompt={T.NO_ACCOUNT}
+          link={T.SIGN_UP}
+          onPress={() => navigation.navigate('Register')}
+        />
+        <FooterLink
+          prompt={INVITE_STRINGS.LOGIN_PROMPT}
+          link={INVITE_STRINGS.LOGIN_LINK}
+          onPress={() => navigation.navigate('JoinNetwork')}
+        />
         {showNotices ? (
           <View style={styles.notices} testID="login-guest-notices">
             <PermissionNotices notices={notices} />

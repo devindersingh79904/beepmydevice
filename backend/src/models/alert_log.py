@@ -9,7 +9,11 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.database import Base
 from src.models.checks import one_of
-from src.utils.constants import AlertStatus, DeliveryStatus
+from src.utils.constants import (
+    ENUM_COLUMN_LENGTH,
+    AlertStatus,
+    DeliveryStatus,
+)
 
 # The width of alert_deliveries.status and .error_code.
 DELIVERY_STATUS_MAX_LENGTH = 20
@@ -28,6 +32,9 @@ class AlertLog(Base):
     __tablename__ = "alert_logs"
     __table_args__ = (
         Index("ix_alert_logs_target_devices", "target_devices", postgresql_using="gin"),
+        # GET /alerts/logs: one sender's alerts, newest first, in one index scan (DB-010).
+        # It also serves the sender's foreign key, so that column needs no index of its own.
+        Index("ix_alert_logs_sender_created", "sender_user_id", text("created_at DESC")),
         one_of("status", AlertStatus, "ck_alert_logs_status"),
     )
 
@@ -39,7 +46,6 @@ class AlertLog(Base):
         UUID(as_uuid=True),
         ForeignKey("users.user_id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     wifi_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -48,7 +54,7 @@ class AlertLog(Base):
         index=True,
     )
     target_devices: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
-    status: Mapped[str] = mapped_column(String(50), nullable=False)
+    status: Mapped[str] = mapped_column(String(ENUM_COLUMN_LENGTH), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), index=True
     )

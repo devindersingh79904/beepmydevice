@@ -6,6 +6,7 @@
 import React, {useEffect, useRef} from 'react';
 import {Animated, Pressable, StyleSheet, Text, View} from 'react-native';
 
+import {COMMON_STRINGS} from '@/constants/strings';
 import {colors, sizes, spacing, typography} from '@styles/theme';
 import {BANNER_ANIMATION_MS, ERROR_AUTO_CLOSE_MS} from '@utils/constants';
 import type {ApiError} from '@/types/api';
@@ -66,7 +67,7 @@ export function ErrorAlert({
       </View>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel="Dismiss error"
+        accessibilityLabel={COMMON_STRINGS.DISMISS_ERROR}
         onPress={onDismiss}
         hitSlop={spacing.s8}>
         <Icon name="x" size={sizes.iconXs} color={colors.textInverse} />

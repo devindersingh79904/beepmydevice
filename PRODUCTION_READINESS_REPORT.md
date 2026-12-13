@@ -17,9 +17,17 @@ register; open items are listed in [`PENDING.md`](PENDING.md).
 > cross-tab session lock, and the mobile and web error-display fixes; see the
 > `fix/pending-items` entry in the AUDIT batch log. The release builds of the
 > dashboard now refuse to build while legal placeholders remain (R-003's code
-> half). Suites now: backend 530 (coverage 93.7%), mobile 485 (18 suites),
-> web 215 (26 files); lint, type checks and the Alembic cycle (head `0013`)
-> clean. **B1** (production behind HEAD), **B2** (the legal text itself) and
+> half). A second batch on the same branch (uncommitted on top of `2f96281`)
+> closed the rest of the code-fixable rows: the network record and rename in
+> the API and both apps (FEAT-009), the phone's discovered-devices screen
+> (FEAT-007), web device details (FEAT-013), the refresh reuse grace window
+> (FEAT-003), the per-session WebSocket cap with close code 4001 (BE-030),
+> `/health/ready` (DEP-013), the native ring fallback (REL-027, unit-tested
+> only), compose image tags, log rotation and limits (DEP-002, DEP-018), SEC-007,
+> SEC-020, BE-027, BE-028, DB-010, DB-014 and the code-quality refactors;
+> migrations `0014`–`0017`. Suites now: backend 656 (coverage 94.6%), mobile
+> 578 (20 suites, lint 0 warnings), web 299 (40 files); lint, type checks and
+> the Alembic round trip (head `0017`) clean. **B1** (production behind HEAD), **B2** (the legal text itself) and
 > **B5** (signing and Play Console) are owner work and still stand, so the
 > verdict is still **NO-GO**. `PENDING.md` lists what is open and
 > `docs/AUDIT.md` is current.

@@ -76,21 +76,32 @@ unchanged.
 
 | Service | Owns |
 |---|---|
-| `AuthService` | Accounts, bcrypt hashing, token verification, terms, preferences |
-| `SessionService` | Sign-in sessions (`auth_sessions`), refresh-token rotation and reuse detection |
-| `DeviceService` | The registry, heartbeats, derived status, the offline sweep |
-| `DeviceIdentity` | One install is one row: matching, replacing and retiring rows under an advisory lock |
-| `NetworkService` | Which network a BSSID and a user resolve to, BSSID adoption |
+| `AuthService` | Accounts, token verification, terms, preferences |
+| `PasswordService` (+ `passwords.py`) | Changing and resetting passwords, ending the sessions that knew the old one; bcrypt hashing |
+| `SessionService` | Sign-in sessions (`auth_sessions`), refresh-token rotation, reuse detection and the reuse grace window |
+| `DeviceService` | The registry: listing, access checks, heartbeats, derived status, the offline sweep, removal |
+| `DeviceRegistrar` (`device_registration.py`, + `DeviceDetails`) | Registration: one install is one row, in the network it belongs to |
+| `DeviceIdentity` | Matching, replacing and retiring rows under an advisory lock |
+| `device_tokens.py` | Guest device tokens, scoped to one device's own heartbeat |
+| `NetworkService` | Which network a BSSID and a user resolve to, BSSID adoption, the broadcast audience |
+| `NetworkRecordService` (`network_record.py`) | The caller's network as a record, and its rename (FEAT-009) |
 | `InviteService`, `MembershipService` | Invite codes, members, leaving and removal (D1, D10) |
-| `AlertService` | Authorization, the alert and its per-target deliveries, receipts, retention |
+| `AlertService` | Authorization (the three checks) and writing the alert with its per-target deliveries |
+| `AlertDispatcher` (`alert_dispatch.py`) | Sending end to end: authorise, record, push, settle |
+| `DeliveryLedger` (`alert_ledger.py`), `AlertReceiptService`, `AlertHistoryService` | Delivery outcomes and the stale sweep; receipts; history and retention |
 | `DiscoveryService` | What a phone reported seeing on the network |
-| `NotificationService` | Provider adapter -- FCM for Android, APNs for iOS |
-| `WebSocketManager` | Live connections, status broadcasting |
+| `NotificationService` (+ `fcm_sender.py`, `apns_sender.py`, `push_types.py`) | Provider adapter -- FCM for Android, APNs for iOS |
+| `WebSocketManager` | Live connections, the per-session socket cap, status broadcasting |
+| `readiness.py` | `/health/ready`: database reachable and schema at the code's Alembic head |
+| `factories.py` | Wiring: builds each service with its collaborators for one request's session |
 
 `AlertService` is the security-critical one. `NotificationService` exists so
 that alert logic never branches on platform: it hands over a target and a
-message, and provider choice is made in one place. `WebSocketManager` is the
-one service that imports a FastAPI type (`WebSocket`, AUDIT QUAL-008).
+message, and provider choice is made in one place. No service imports FastAPI
+or Starlette: `WebSocketManager` depends on a `StatusSocket` protocol
+(`send_json`, `close`) and the route passes the real socket in (QUAL-008).
+Routes raise every error through `src/utils/errors.py::api_error`, which builds
+the standard envelope (QUAL-006).
 
 ---
 
@@ -106,8 +117,13 @@ users --+--< wifi_networks --+--< devices --< alert_deliveries >--+
         +--< auth_sessions
 ```
 
-Ten tables, UUID primary keys throughout, all timestamps UTC. Thirteen Alembic
-revisions, `0001`-`0013`.
+Ten tables, UUID primary keys throughout, all timestamps UTC. Seventeen Alembic
+revisions, `0001`-`0017` (head `0017`).
+
+A network's name is `wifi_networks.display_name` when its admin has renamed it
+(`PATCH /networks/current`, migration `0014`), otherwise its SSID; the SSID
+itself (`network_name`) is never overwritten, because BSSID adoption matches on
+it. `devices.device_name` is NOT NULL (migration `0016`).
 
 A network is identified by its **admin plus its BSSID** --
 `UNIQUE (user_id, mac_address)` -- never by the BSSID alone, so two accounts on
@@ -293,6 +309,15 @@ connection that does not take its frame in time is closed with 1013 (try again
 later); the client reconnects and refetches, so one slow dashboard cannot stall
 a heartbeat.
 
+A session holds at most `WS_MAX_SOCKETS_PER_SESSION` (10) authenticated
+sockets. Registering one more evicts that session's oldest with the application
+close code 4001 `WS_SUPERSEDED` (BE-030). Neither client reconnects on 4001 --
+otherwise two tabs at the cap would evict each other in a loop -- so the web
+dashboard shows live updates as paused with a Reconnect button, and the phone
+reopens only on its next foreground or pull-to-refresh. A removed member, and
+the owner of a removed device, also receive `device_removed` although they are
+no longer in the audience (BE-027).
+
 **Known limit:** `WebSocketManager` holds connections in process memory. A
 multi-process deployment needs shared pub/sub (Redis) so a heartbeat handled by
 one worker reaches a dashboard connected to another. Single-worker deployment is
@@ -303,7 +328,13 @@ process, so N workers would allow N times each limit.
 **Sessions.** A sign-in is a row in `auth_sessions`. The access token (15
 minutes) names it and every request checks it still exists, so revocation is
 immediate and survives restarts; the refresh token (7 days unused, D5) rotates
-on each use, and a reused one ends the session. Sign-out, sign-out everywhere,
+on each use, and a reused one ends the session -- except a retry of the
+secret the last rotation superseded, within `REFRESH_REUSE_GRACE_SECONDS`
+(60), which is answered with the same pair that rotation issued (a client whose
+response was lost; FEAT-003). Successor secrets are HMAC-derived from their
+predecessor under a subkey of `SECRET_KEY`, so only hashes are stored
+(`refresh_token_hash`, `previous_token_hash`, `rotated_at`; migration `0015`); rotating
+`SECRET_KEY` turns any retry spanning the rotation into reuse. Sign-out, sign-out everywhere,
 password change and reset, and account deletion delete rows and close the
 sockets those sessions opened; a 30-second periodic check closes any other
 socket whose session ended. On the web the tokens stay in `localStorage`

@@ -56,15 +56,19 @@ export const ConsentContext = createContext<ConsentContextValue | undefined>(
   undefined,
 );
 
-export function ConsentProvider({
-  children,
-}: {
-  children: ReactNode;
-}): React.JSX.Element {
+interface StoredConsent {
+  isReady: boolean;
+  termsVersion: string | null;
+  setTermsVersion: (version: string) => void;
+  disclosure: DisclosureAnswer;
+  setDisclosure: (answer: DisclosureAnswer) => void;
+}
+
+/** The stored answers, read once on mount; isReady flips even if reading fails. */
+function useStoredConsent(): StoredConsent {
   const [isReady, setReady] = useState(false);
   const [termsVersion, setTermsVersion] = useState<string | null>(null);
   const [disclosure, setDisclosure] = useState<DisclosureAnswer>('unanswered');
-  const [isTermsDeferred, setTermsDeferred] = useState(false);
 
   useEffect(() => {
     const restore = async (): Promise<void> => {
@@ -80,17 +84,25 @@ export function ConsentProvider({
       .finally(() => setReady(true));
   }, []);
 
-  const acceptTerms = useCallback(async (): Promise<void> => {
-    await setItem(STORAGE_KEYS.TERMS_ACCEPTED_VERSION, TERMS_VERSION);
-    setTermsVersion(TERMS_VERSION);
-  }, []);
+  return {isReady, termsVersion, setTermsVersion, disclosure, setDisclosure};
+}
 
-  const deferTerms = useCallback((): void => setTermsDeferred(true), []);
+type DisclosureActions = Pick<
+  ConsentContextValue,
+  'acceptLocationDisclosure' | 'declineLocationDisclosure'
+>;
 
-  const answer = useCallback(async (value: DisclosureAnswer): Promise<void> => {
-    await setItem(STORAGE_KEYS.LOCATION_DISCLOSURE, value);
-    setDisclosure(value);
-  }, []);
+/** Records the answer to the location disclosure, then applies it. */
+function useDisclosureAnswers(
+  setDisclosure: (answer: DisclosureAnswer) => void,
+): DisclosureActions {
+  const answer = useCallback(
+    async (value: DisclosureAnswer): Promise<void> => {
+      await setItem(STORAGE_KEYS.LOCATION_DISCLOSURE, value);
+      setDisclosure(value);
+    },
+    [setDisclosure],
+  );
 
   const acceptLocationDisclosure =
     useCallback(async (): Promise<LocationPermission> => {
@@ -103,6 +115,28 @@ export function ConsentProvider({
     (): Promise<void> => answer('declined'),
     [answer],
   );
+
+  return {acceptLocationDisclosure, declineLocationDisclosure};
+}
+
+export function ConsentProvider({
+  children,
+}: {
+  children: ReactNode;
+}): React.JSX.Element {
+  const {isReady, termsVersion, setTermsVersion, disclosure, setDisclosure} =
+    useStoredConsent();
+  const [isTermsDeferred, setTermsDeferred] = useState(false);
+
+  const acceptTerms = useCallback(async (): Promise<void> => {
+    await setItem(STORAGE_KEYS.TERMS_ACCEPTED_VERSION, TERMS_VERSION);
+    setTermsVersion(TERMS_VERSION);
+  }, [setTermsVersion]);
+
+  const deferTerms = useCallback((): void => setTermsDeferred(true), []);
+
+  const {acceptLocationDisclosure, declineLocationDisclosure} =
+    useDisclosureAnswers(setDisclosure);
 
   const value = useMemo(
     (): ConsentContextValue => ({

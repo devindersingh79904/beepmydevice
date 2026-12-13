@@ -21,7 +21,10 @@ import {
 } from '@components/index';
 import type {FieldHintTone} from '@components/TextField';
 import {TERMS_VERSION} from '@/constants/legal';
-import {REGISTER_STRINGS as T} from '@/constants/strings';
+import {
+  AUTH_FORM_STRINGS as F,
+  REGISTER_STRINGS as T,
+} from '@/constants/strings';
 import {useAuth} from '@hooks/useAuth';
 import {useConsent} from '@hooks/useConsent';
 import {useErrors} from '@hooks/useErrors';
@@ -29,12 +32,13 @@ import {useRunSafely} from '@hooks/useRunSafely';
 import type {AuthStackParamList} from '@/navigation/AuthNavigator';
 import {colors, spacing, typography} from '@styles/theme';
 import {
+  MAX_PASSWORD_LENGTH,
   MIN_PASSWORD_LENGTH,
   PASSWORD_STRENGTH_LEVELS,
   STRONG_PASSWORD_LENGTH,
 } from '@utils/constants';
+import {isValidEmail, isValidPassword} from '@utils/validation';
 
-const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const BAR_INDEXES = Array.from(
   {length: PASSWORD_STRENGTH_LEVELS},
   (_unused, index) => index,
@@ -42,17 +46,22 @@ const BAR_INDEXES = Array.from(
 
 type Navigation = NativeStackNavigationProp<AuthStackParamList, 'Register'>;
 
-/** 0 for empty, then one level per length threshold. */
-function scorePassword(password: string): number {
+/**
+ * 0 for empty, 1 for anything the API would refuse (too short or longer
+ * than MAX_PASSWORD_LENGTH), then one level per length threshold. Validity
+ * comes first: a long password is not strong if it cannot be submitted.
+ */
+export function scorePassword(password: string): number {
   if (password.length === 0) {
     return 0;
+  }
+  if (!isValidPassword(password)) {
+    return 1;
   }
   if (password.length >= STRONG_PASSWORD_LENGTH) {
     return PASSWORD_STRENGTH_LEVELS;
   }
-  return password.length >= MIN_PASSWORD_LENGTH
-    ? PASSWORD_STRENGTH_LEVELS - 1
-    : 1;
+  return PASSWORD_STRENGTH_LEVELS - 1;
 }
 
 /** Three bars plus a word -- the word is what carries the meaning. */
@@ -72,13 +81,25 @@ function StrengthMeter({score}: {score: number}): React.JSX.Element {
   );
 }
 
-export function RegisterScreen(): React.JSX.Element {
-  const navigation = useNavigation<Navigation>();
-  const {register} = useAuth();
-  const {hasAcceptedTerms} = useConsent();
-  const {errors, fieldErrors, clearErrors} = useErrors();
-  const runSafely = useRunSafely();
+interface RegisterForm {
+  email: string;
+  setEmail: (value: string) => void;
+  password: string;
+  setPassword: (value: string) => void;
+  confirmation: string;
+  setConfirmation: (value: string) => void;
+  hasAgreed: boolean;
+  setAgreed: (value: boolean) => void;
+  emailValid: boolean;
+  score: number;
+  matches: boolean;
+  canSubmit: boolean;
+  isSubmitting: boolean;
+  submit: () => Promise<void>;
+}
 
+function useRegisterForm(hasAcceptedTerms: boolean): RegisterForm {
+  const {register} = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
@@ -86,25 +107,16 @@ export function RegisterScreen(): React.JSX.Element {
   // Local: the context's isLoading reports session restore, not this submit.
   const [isSubmitting, setSubmitting] = useState(false);
 
-  const emailValid = EMAIL_PATTERN.test(email.trim());
+  const emailValid = isValidEmail(email);
   const score = scorePassword(password);
   const matches = password === confirmation;
-  const termsAgreed = hasAcceptedTerms || hasAgreed;
   const canSubmit =
     emailValid &&
-    score >= PASSWORD_STRENGTH_LEVELS - 1 &&
+    isValidPassword(password) &&
     matches &&
-    termsAgreed;
+    (hasAcceptedTerms || hasAgreed);
 
-  const emailHint =
-    email.length === 0
-      ? undefined
-      : emailValid
-        ? T.EMAIL_VALID
-        : T.EMAIL_TYPING;
-  const emailHintTone: FieldHintTone = emailValid ? 'positive' : 'neutral';
-
-  const onSubmit = async (): Promise<void> => {
+  const submit = async (): Promise<void> => {
     if (!canSubmit) {
       return;
     }
@@ -120,63 +132,104 @@ export function RegisterScreen(): React.JSX.Element {
     }
   };
 
+  return {
+    email,
+    setEmail,
+    password,
+    setPassword,
+    confirmation,
+    setConfirmation,
+    hasAgreed,
+    setAgreed,
+    emailValid,
+    score,
+    matches,
+    canSubmit,
+    isSubmitting,
+    submit,
+  };
+}
+
+function emailHintFor(form: RegisterForm): string | undefined {
+  if (form.email.length === 0) {
+    return undefined;
+  }
+  return form.emailValid ? T.EMAIL_VALID : T.EMAIL_TYPING;
+}
+
+function matchHintFor(form: RegisterForm): string | undefined {
+  if (form.confirmation.length === 0) {
+    return undefined;
+  }
+  return form.matches ? F.PASSWORDS_MATCH : F.PASSWORDS_DIFFER;
+}
+
+function CredentialFields({form}: {form: RegisterForm}): React.JSX.Element {
+  const {fieldErrors} = useErrors();
+  const emailHintTone: FieldHintTone = form.emailValid ? 'positive' : 'neutral';
+  return (
+    <>
+      <View style={styles.field}>
+        <TextField
+          label={F.EMAIL_LABEL}
+          testID="register-email"
+          value={form.email}
+          onChangeText={form.setEmail}
+          placeholder={F.EMAIL_PLACEHOLDER}
+          keyboardType="email-address"
+          error={fieldErrors.email}
+          hint={emailHintFor(form)}
+          hintTone={emailHintTone}
+        />
+      </View>
+      <View style={styles.field}>
+        <TextField
+          label={F.PASSWORD_LABEL}
+          testID="register-password"
+          value={form.password}
+          onChangeText={form.setPassword}
+          placeholder={T.passwordPlaceholder(MIN_PASSWORD_LENGTH)}
+          maxLength={MAX_PASSWORD_LENGTH}
+          secure
+          error={fieldErrors.password}
+        />
+        {form.password.length > 0 ? <StrengthMeter score={form.score} /> : null}
+      </View>
+      <View style={styles.fieldWide}>
+        <TextField
+          label={T.CONFIRM_LABEL}
+          testID="register-confirmation"
+          value={form.confirmation}
+          onChangeText={form.setConfirmation}
+          placeholder={F.REPEAT_PLACEHOLDER}
+          maxLength={MAX_PASSWORD_LENGTH}
+          secure
+          hint={matchHintFor(form)}
+          hintTone={form.matches ? 'positive' : 'error'}
+        />
+      </View>
+    </>
+  );
+}
+
+export function RegisterScreen(): React.JSX.Element {
+  const navigation = useNavigation<Navigation>();
+  const {hasAcceptedTerms} = useConsent();
+  const {errors, fieldErrors, clearErrors} = useErrors();
+  const runSafely = useRunSafely();
+  const form = useRegisterForm(hasAcceptedTerms);
+
   return (
     <Screen>
       <ErrorAlert errors={errors} onDismiss={clearErrors} />
       <FormScrollView contentContainerStyle={styles.content}>
         <Text style={styles.title}>{T.TITLE}</Text>
         <Text style={styles.subtitle}>{T.SUBTITLE}</Text>
-
-        <View style={styles.field}>
-          <TextField
-            label={T.EMAIL_LABEL}
-            testID="register-email"
-            value={email}
-            onChangeText={setEmail}
-            placeholder={T.EMAIL_PLACEHOLDER}
-            keyboardType="email-address"
-            error={fieldErrors.email}
-            hint={emailHint}
-            hintTone={emailHintTone}
-          />
-        </View>
-
-        <View style={styles.field}>
-          <TextField
-            label={T.PASSWORD_LABEL}
-            testID="register-password"
-            value={password}
-            onChangeText={setPassword}
-            placeholder={T.passwordPlaceholder(MIN_PASSWORD_LENGTH)}
-            secure
-            error={fieldErrors.password}
-          />
-          {password.length > 0 ? <StrengthMeter score={score} /> : null}
-        </View>
-
-        <View style={styles.fieldWide}>
-          <TextField
-            label={T.CONFIRM_LABEL}
-            testID="register-confirmation"
-            value={confirmation}
-            onChangeText={setConfirmation}
-            placeholder={T.CONFIRM_PLACEHOLDER}
-            secure
-            hint={
-              confirmation.length === 0
-                ? undefined
-                : matches
-                  ? T.PASSWORDS_MATCH
-                  : T.PASSWORDS_DIFFER
-            }
-            hintTone={matches ? 'positive' : 'error'}
-          />
-        </View>
-
+        <CredentialFields form={form} />
         <View style={styles.consent}>
           <TermsConsent
-            checked={hasAgreed}
-            onChange={setAgreed}
+            checked={form.hasAgreed}
+            onChange={form.setAgreed}
             onOpenTerms={() =>
               navigation.navigate('Legal', {document: 'terms'})
             }
@@ -187,14 +240,12 @@ export function RegisterScreen(): React.JSX.Element {
             alreadyAccepted={hasAcceptedTerms}
           />
         </View>
-
         <Button
           label={T.SUBMIT}
-          onPress={() => runSafely(onSubmit)}
-          disabled={!canSubmit}
-          isLoading={isSubmitting}
+          onPress={() => runSafely(form.submit)}
+          disabled={!form.canSubmit}
+          isLoading={form.isSubmitting}
         />
-
         <View style={styles.footer}>
           <Text style={styles.footerText}>{T.HAVE_ACCOUNT}</Text>
           <Pressable

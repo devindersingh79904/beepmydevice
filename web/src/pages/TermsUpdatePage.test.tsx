@@ -5,6 +5,8 @@ import type {ReactElement, ReactNode} from 'react';
 import {MemoryRouter} from 'react-router-dom';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 
+import {TERMS_GATE_STRINGS, AUTH_PAGE_STRINGS} from '@/constants/strings';
+
 import {Gate} from '@/App';
 import {AuthProvider} from '@/contexts/AuthContext';
 import {TERMS_VERSION} from '@/legal/documents';
@@ -17,6 +19,9 @@ import {getJson, setItem, setJson} from '@/utils/storage';
 vi.mock('@/components/Layout', () => ({Layout: (): ReactElement => <p>dashboard</p>}));
 vi.mock('@/contexts/DeviceContext', () => ({
   DeviceProvider: ({children}: {children: ReactNode}): ReactNode => children,
+}));
+vi.mock('@/contexts/NetworkContext', () => ({
+  NetworkProvider: ({children}: {children: ReactNode}): ReactNode => children,
 }));
 
 function signIn(terms_version?: string | null): void {
@@ -58,9 +63,9 @@ describe('Terms gate', () => {
     signIn(version);
     renderGate();
 
-    expect(screen.getByRole('heading', {name: 'Updated Terms'})).toBeInTheDocument();
+    expect(screen.getByRole('heading', {name: TERMS_GATE_STRINGS.TITLE})).toBeInTheDocument();
     expect(screen.queryByText('dashboard')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', {name: 'Accept and continue'})).toBeDisabled();
+    expect(screen.getByRole('button', {name: TERMS_GATE_STRINGS.ACCEPT})).toBeDisabled();
   });
 
   it('records acceptance, updates the stored session and opens the dashboard', async () => {
@@ -73,7 +78,7 @@ describe('Terms gate', () => {
 
     fireEvent.click(screen.getByRole('checkbox', {name: /I have read and accept/}));
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', {name: 'Accept and continue'}));
+      fireEvent.click(screen.getByRole('button', {name: TERMS_GATE_STRINGS.ACCEPT}));
     });
 
     expect(requests).toEqual([
@@ -89,9 +94,9 @@ describe('Terms gate', () => {
     renderGate();
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', {name: 'Sign out'}));
+      fireEvent.click(screen.getByRole('button', {name: TERMS_GATE_STRINGS.SIGN_OUT}));
     });
 
-    expect(screen.getByRole('heading', {name: 'Sign in'})).toBeInTheDocument();
+    expect(screen.getByRole('heading', {name: AUTH_PAGE_STRINGS.LOGIN_TITLE})).toBeInTheDocument();
   });
 });

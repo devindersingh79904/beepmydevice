@@ -22,4 +22,10 @@
     <string name="alert_channel_name_silent">Device alerts (no sound)</string>
     <string name="alert_channel_name_no_vibration">%1$s, no vibration</string>
     <string name="alert_channel_description">Someone on your WiFi is trying to find this phone. Rings until you stop it.</string>
+
+    <!-- The native fallback ring (AlertMessagingService.kt, REL-027). Mirror ALERT_STRINGS in
+         src/constants/strings.ts, so a natively rung alert reads like a JS one. -->
+    <string name="alert_fallback_title">BeepMyDevice</string>
+    <string name="alert_fallback_body">Someone is looking for this device!</string>
+    <string name="alert_stop">Stop</string>
 </resources>

@@ -3,9 +3,20 @@
 import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 
+import {INVITE_STRINGS} from '@/constants/strings';
+
 import {InvitesSection} from '@/pages/InvitesSection';
-import {normalizeInviteCode} from '@/services/network.service';
+import {makeNetwork} from '@/test/fixtures';
+import type {NetworkRecord} from '@/types/models';
+import {normalizeInviteCode} from '@/utils/invites';
 import {API_ROUTES} from '@/utils/constants';
+
+/** The caller's network record; Create is drawn only while it says admin. */
+let network: NetworkRecord | null;
+
+vi.mock('@/contexts/NetworkContext', () => ({
+  useNetwork: () => ({network, loaded: true, errors: [], rename: vi.fn(), reload: vi.fn()}),
+}));
 
 vi.mock('@/utils/api-client', async () => {
   const actual = await vi.importActual<Record<string, unknown>>('@/utils/api-client');
@@ -28,6 +39,7 @@ const CREATED = {
 beforeEach(() => {
   vi.clearAllMocks();
   get.mockResolvedValue([]);
+  network = makeNetwork({is_admin: true});
 });
 
 describe('normalizeInviteCode', () => {
@@ -42,16 +54,16 @@ describe('InvitesSection', () => {
     del.mockResolvedValue({});
     render(<InvitesSection />);
     await waitFor(() => expect(get).toHaveBeenCalledWith(API_ROUTES.NETWORK_INVITES));
-    expect(screen.getByText('No open invites.')).toBeInTheDocument();
+    expect(screen.getByText(INVITE_STRINGS.NO_OPEN)).toBeInTheDocument();
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', {name: 'Create invite code'}));
+      fireEvent.click(screen.getByRole('button', {name: INVITE_STRINGS.CREATE_BUTTON}));
     });
     expect(post).toHaveBeenCalledWith(API_ROUTES.NETWORK_INVITES);
     expect(screen.getByText('ABCDE-FGHJK')).toBeInTheDocument();
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', {name: 'Revoke'}));
+      fireEvent.click(screen.getByRole('button', {name: INVITE_STRINGS.REVOKE_BUTTON}));
     });
     expect(del).toHaveBeenCalledWith(API_ROUTES.NETWORK_INVITE_DETAIL('invite-1'));
     expect(screen.queryByText('ABCDE-FGHJK')).not.toBeInTheDocument();
@@ -67,21 +79,39 @@ describe('InvitesSection', () => {
     render(<InvitesSection />);
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', {name: 'Create invite code'}));
+      fireEvent.click(screen.getByRole('button', {name: INVITE_STRINGS.CREATE_BUTTON}));
     });
 
     expect(screen.getByText(/do not administer a WiFi network yet/)).toBeInTheDocument();
     expect(screen.getByText(/INVITE_003/)).toBeInTheDocument();
   });
 
+  it('offers a member only Join: issuing codes is the admin\'s', () => {
+    network = makeNetwork({is_admin: false});
+    render(<InvitesSection />);
+
+    expect(screen.queryByRole('button', {name: INVITE_STRINGS.CREATE_BUTTON})).toBeNull();
+    expect(screen.queryByText(INVITE_STRINGS.OPEN_HEADING)).toBeNull();
+    expect(get).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', {name: INVITE_STRINGS.JOIN_BUTTON})).toBeInTheDocument();
+  });
+
+  it('offers no Create without a network to invite to', () => {
+    network = null;
+    render(<InvitesSection />);
+
+    expect(screen.queryByRole('button', {name: INVITE_STRINGS.CREATE_BUTTON})).toBeNull();
+    expect(screen.getByRole('button', {name: INVITE_STRINGS.JOIN_BUTTON})).toBeInTheDocument();
+  });
+
   it('checks the code length before calling the API', async () => {
     render(<InvitesSection />);
 
-    fireEvent.change(screen.getByLabelText('Invite code'), {
+    fireEvent.change(screen.getByLabelText(INVITE_STRINGS.CODE_LABEL), {
       target: {value: 'ABC'},
     });
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', {name: 'Join network'}));
+      fireEvent.click(screen.getByRole('button', {name: INVITE_STRINGS.JOIN_BUTTON}));
     });
 
     expect(post).not.toHaveBeenCalled();
@@ -98,16 +128,16 @@ describe('InvitesSection', () => {
   it('warns that the phones move before redeeming, and Cancel redeems nothing', async () => {
     render(<InvitesSection />);
 
-    fireEvent.change(screen.getByLabelText('Invite code'), {
+    fireEvent.change(screen.getByLabelText(INVITE_STRINGS.CODE_LABEL), {
       target: {value: 'ABCDE-FGHJK'},
     });
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', {name: 'Join network'}));
+      fireEvent.click(screen.getByRole('button', {name: INVITE_STRINGS.JOIN_BUTTON}));
     });
 
-    expect(screen.getByRole('dialog')).toHaveTextContent('Move your phones to this network?');
+    expect(screen.getByRole('dialog')).toHaveTextContent(INVITE_STRINGS.CONFIRM_JOIN_TITLE);
     expect(screen.getByRole('dialog')).toHaveTextContent(/leave the network they are on now/);
-    fireEvent.click(screen.getByRole('button', {name: 'Cancel'}));
+    fireEvent.click(screen.getByRole('button', {name: INVITE_STRINGS.CANCEL}));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(post).not.toHaveBeenCalled();
   });
@@ -116,20 +146,20 @@ describe('InvitesSection', () => {
     post.mockResolvedValue({wifi_id: 'wifi-1', network_name: 'Friends-WiFi'});
     render(<InvitesSection />);
 
-    fireEvent.change(screen.getByLabelText('Invite code'), {
+    fireEvent.change(screen.getByLabelText(INVITE_STRINGS.CODE_LABEL), {
       target: {value: ' abcde-fghjk '},
     });
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', {name: 'Join network'}));
+      fireEvent.click(screen.getByRole('button', {name: INVITE_STRINGS.JOIN_BUTTON}));
     });
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', {name: 'Yes, join'}));
+      fireEvent.click(screen.getByRole('button', {name: INVITE_STRINGS.CONFIRM_JOIN_BUTTON}));
     });
 
     expect(post).toHaveBeenCalledWith(API_ROUTES.NETWORK_JOIN, {
       code: 'abcde-fghjk',
     });
-    expect(screen.getByRole('status')).toHaveTextContent('You are now a member of Friends-WiFi');
+    expect(screen.getByRole('status')).toHaveTextContent(INVITE_STRINGS.joined('Friends-WiFi'));
   });
 
   it('shows an invalid-code error in the banner, since it is not VAL_*', async () => {
@@ -142,14 +172,14 @@ describe('InvitesSection', () => {
     ]);
     render(<InvitesSection />);
 
-    fireEvent.change(screen.getByLabelText('Invite code'), {
+    fireEvent.change(screen.getByLabelText(INVITE_STRINGS.CODE_LABEL), {
       target: {value: 'ABCDE-FGHJK'},
     });
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', {name: 'Join network'}));
+      fireEvent.click(screen.getByRole('button', {name: INVITE_STRINGS.JOIN_BUTTON}));
     });
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', {name: 'Yes, join'}));
+      fireEvent.click(screen.getByRole('button', {name: INVITE_STRINGS.CONFIRM_JOIN_BUTTON}));
     });
 
     expect(screen.getByRole('alert')).toHaveTextContent(
@@ -161,17 +191,17 @@ describe('InvitesSection', () => {
     post.mockRejectedValue([{code: 'VAL_002', message: 'Malformed code', field: 'code'}]);
     render(<InvitesSection />);
 
-    fireEvent.change(screen.getByLabelText('Invite code'), {
+    fireEvent.change(screen.getByLabelText(INVITE_STRINGS.CODE_LABEL), {
       target: {value: 'ABCDE-FGHJK'},
     });
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', {name: 'Join network'}));
+      fireEvent.click(screen.getByRole('button', {name: INVITE_STRINGS.JOIN_BUTTON}));
     });
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', {name: 'Yes, join'}));
+      fireEvent.click(screen.getByRole('button', {name: INVITE_STRINGS.CONFIRM_JOIN_BUTTON}));
     });
 
-    expect(screen.getByLabelText('Invite code')).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByLabelText(INVITE_STRINGS.CODE_LABEL)).toHaveAttribute('aria-invalid', 'true');
     expect(screen.queryByText(/\(VAL_002\)/)).toBeNull();
     expect(screen.getByText('Malformed code')).toBeInTheDocument();
   });

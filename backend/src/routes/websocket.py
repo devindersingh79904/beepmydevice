@@ -15,16 +15,17 @@ token at a time, each for WS_AUTH_TIMEOUT_SECONDS.
 
 import asyncio
 import uuid
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Collection, Iterable
 
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 from sqlalchemy.orm import Session
 
 from src.database import SessionScope, get_session_scope, session_scope
 from src.models.device import Device
-from src.services.alert_service import AlertService
-from src.services.auth_service import AuthService
-from src.services.device_service import DeviceService, effective_status
+from src.services.alert_history import AlertHistoryService
+from src.services.alert_ledger import DeliveryLedger
+from src.services.device_service import effective_status
+from src.services.factories import auth_service, device_service
 from src.services.network_service import network_audience
 from src.services.session_service import Principal, SessionService
 from src.services.websocket_manager import WS_POLICY_VIOLATION, WebSocketManager, device_frame
@@ -53,7 +54,7 @@ def _principal_for(scope: SessionScope, auth_token: str) -> Principal | None:
     """Who a token speaks for, if it is valid and its session still open."""
     with scope() as db:
         try:
-            return AuthService(db).verify_session(auth_token)
+            return auth_service(db).verify_session(auth_token)
         except PermissionError:
             return None
 
@@ -120,12 +121,19 @@ async def status_socket(
 
 
 async def announce(
-    db: Session, wifi_ids: Iterable[uuid.UUID | None], frame: dict[str, object]
+    db: Session,
+    wifi_ids: Iterable[uuid.UUID | None],
+    frame: dict[str, object],
+    also: Collection[uuid.UUID] = (),
 ) -> int:
     """Commit, then tell everyone who may see these networks.
 
     Committed first, so a dashboard that refetches on the frame reads the change.
     The commit expires loaded rows: read what the response needs beforehand.
+
+    Args:
+        also: Accounts to tell as well, though no longer in the audience: a
+            member the change itself removed (BE-027).
 
     Returns:
         How many connections received the frame.
@@ -135,7 +143,7 @@ async def announce(
         return 0
     await run_blocking(db.commit)
     audience = await run_blocking(network_audience, db, ids)
-    return await manager.send(frame, audience)
+    return await manager.send(frame, audience | set(also))
 
 
 async def announce_status(db: Session, device: Device) -> int:
@@ -165,7 +173,7 @@ async def push_offline_transitions(scope: SessionScope) -> int:
                     ),
                     network_audience(db, [device.wifi_id]),
                 )
-                for device in DeviceService(db).sweep_offline()
+                for device in device_service(db).sweep_offline()
             ]
 
     pushes = await run_blocking(sweep)
@@ -209,7 +217,7 @@ async def prune_alert_history(scope: SessionScope, gate: IntervalGate | None = N
 
     def prune() -> int:
         with scope() as db:
-            return AlertService(db).prune_expired_logs()
+            return AlertHistoryService(db).prune_expired_logs()
 
     # A failed prune raises before done(), so the next tick tries again.
     pruned = await run_blocking(prune)
@@ -233,7 +241,7 @@ async def fail_stale_deliveries(scope: SessionScope) -> int:
 
     def sweep() -> int:
         with scope() as db:
-            return AlertService(db).fail_stale_deliveries()
+            return DeliveryLedger(db).fail_stale_deliveries()
 
     return await run_blocking(sweep)
 

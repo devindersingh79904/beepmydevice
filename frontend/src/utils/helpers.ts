@@ -1,5 +1,6 @@
 /** Small pure helpers shared across screens and components. */
 
+import {DEVICE_STRINGS, TIME_STRINGS} from '@/constants/strings';
 import {colors} from '@styles/theme';
 import type {
   AlertDeliveryStatus,
@@ -15,6 +16,7 @@ import type {
 
 import {
   BATTERY_LOW_THRESHOLD,
+  DEVICE_NAME_MAX_LENGTH,
   HOURS_PER_DAY,
   MINUTES_PER_HOUR,
   MS_PER_SECOND,
@@ -31,44 +33,47 @@ export interface StatusPalette {
 const MAC_GROUP_SIZE = 2;
 const MAC_LENGTH = 12;
 
-/** E.g. "2 min ago". */
+/**
+ * E.g. "2 min ago". Mirrored in web/src/utils/format.ts (`relativeTime`):
+ * same thresholds, same words (QUAL-029; guarded by utils.test.ts).
+ */
 export function formatRelativeTime(isoTimestamp: string | null): string {
   if (isoTimestamp === null) {
-    return 'Never';
+    return TIME_STRINGS.NEVER;
   }
 
   const then = Date.parse(isoTimestamp);
   if (Number.isNaN(then)) {
-    return 'Unknown';
+    return TIME_STRINGS.UNKNOWN;
   }
 
+  // Also covers clock skew putting a timestamp slightly in the future.
   const seconds = Math.floor((Date.now() - then) / MS_PER_SECOND);
   if (seconds < SECONDS_PER_MINUTE) {
-    return 'Just now';
+    return TIME_STRINGS.JUST_NOW;
   }
 
   const minutes = Math.floor(seconds / SECONDS_PER_MINUTE);
   if (minutes < MINUTES_PER_HOUR) {
-    return `${minutes} min ago`;
+    return TIME_STRINGS.minutesAgo(minutes);
   }
 
   const hours = Math.floor(minutes / MINUTES_PER_HOUR);
   if (hours < HOURS_PER_DAY) {
-    return hours === 1 ? '1 hour ago' : `${hours} hours ago`;
+    return TIME_STRINGS.hoursAgo(hours);
   }
 
-  const days = Math.floor(hours / HOURS_PER_DAY);
-  return days === 1 ? '1 day ago' : `${days} days ago`;
+  return TIME_STRINGS.daysAgo(Math.floor(hours / HOURS_PER_DAY));
 }
 
 /** E.g. "Aug 30, 2026", in the device's locale. */
 export function formatDate(isoTimestamp: string | null): string {
   if (isoTimestamp === null) {
-    return 'Unknown';
+    return TIME_STRINGS.UNKNOWN;
   }
   const parsed = new Date(isoTimestamp);
   if (Number.isNaN(parsed.getTime())) {
-    return 'Unknown';
+    return TIME_STRINGS.UNKNOWN;
   }
   return parsed.toLocaleDateString(undefined, {
     year: 'numeric',
@@ -81,7 +86,7 @@ export function formatDate(isoTimestamp: string | null): string {
 export function formatLongDate(isoDate: string): string {
   const parsed = new Date(isoDate);
   if (Number.isNaN(parsed.getTime())) {
-    return 'Unknown';
+    return TIME_STRINGS.UNKNOWN;
   }
   return parsed.toLocaleDateString('en-GB', {
     year: 'numeric',
@@ -103,20 +108,17 @@ export function getDeviceIcon(deviceType: DeviceType): string {
 }
 
 export function getDeviceTypeLabel(deviceType: DeviceType): string {
-  switch (deviceType) {
-    case 'ios':
-      return 'iOS Phone';
-    case 'android':
-      return 'Android Phone';
-    case 'macos':
-      return 'Mac Computer';
-    case 'windows':
-      return 'Windows PC';
-  }
+  return DEVICE_STRINGS.TYPE_LABEL[deviceType];
 }
 
-export function getStatusColor(status: DeviceStatus): string {
-  return getStatusPalette(status).text;
+/** "Online", "Offline", "Off network": the web dashboard's words (QUAL-004). */
+export function getStatusLabel(status: DeviceStatus): string {
+  return DEVICE_STRINGS.STATUS_LABEL[status];
+}
+
+/** A device's display name: its own, else what kind of device it is. */
+export function getDeviceName(device: Device): string {
+  return device.device_name ?? getDeviceTypeLabel(device.device_type);
 }
 
 export function getStatusPalette(status: DeviceStatus): StatusPalette {
@@ -154,19 +156,35 @@ export function getBatteryColor(batteryLevel: number | null): string {
 /**
  * Only UNKNOWN (left this WiFi) blocks an alert; push still reaches an OFFLINE
  * phone. About the target only: anyone in the network may send (D12), and
- * whose device it is never matters. Must match is_alertable on the server and
- * in web/.
+ * whose device it is never matters -- guests and other members' phones are
+ * valid targets. Must match is_alertable on the server and `isAlertable` in
+ * web/src/utils/devices.ts (QUAL-023).
  */
-export function canReceiveAlert(status: DeviceStatus): boolean {
-  return status !== 'UNKNOWN';
+export function isAlertable(device: Pick<Device, 'status'>): boolean {
+  return device.status !== 'UNKNOWN';
+}
+
+/** The alert button's label: says why when the device cannot be beeped (QUAL-022). */
+export function alertButtonLabel(device: Pick<Device, 'status'>): string {
+  return isAlertable(device)
+    ? DEVICE_STRINGS.SEND_ALERT
+    : DEVICE_STRINGS.ON_ANOTHER_NETWORK;
 }
 
 /**
- * Guests and other members' phones are valid targets; sending needs only a
- * user token of someone in the network, which the server checks (D12).
+ * A device name for the register request (DB-014): never empty, at most
+ * DEVICE_NAME_MAX_LENGTH code points. A blank name from the OS falls back to the model,
+ * then to the kind of device.
  */
-export function canSendAlertTo(device: Device): boolean {
-  return canReceiveAlert(device.status);
+export function toRegisteredName(
+  reported: string,
+  model: string,
+  deviceType: DeviceType,
+): string {
+  const name =
+    reported.trim() || model.trim() || getDeviceTypeLabel(deviceType);
+  // By code point, as the API (Python len) counts: slice() splits surrogate pairs.
+  return Array.from(name).slice(0, DEVICE_NAME_MAX_LENGTH).join('');
 }
 
 /** Uppercase, colon-separated; matches the backend. */
@@ -251,7 +269,7 @@ export function parseStatusFrame(raw: unknown): DeviceStatusUpdate | null {
  * A status frame applied to the list in place, or null when only a refetch
  * can tell what changed: a registration, a removal, a move, a device the list
  * does not hold yet, or one that left the network (UNKNOWN is never listed).
- * Mirrored in web/src/services/device.service.ts.
+ * Mirrored in web/src/utils/devices.ts (`applyStatusFrame`).
  */
 export function applyStatusUpdate(
   devices: Device[],

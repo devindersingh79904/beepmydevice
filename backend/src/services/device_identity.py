@@ -17,13 +17,13 @@ client claim, can never be used to capture someone else's row.
 
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any
 
 from sqlalchemy import Select, func, or_, select
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
 from src.models.device import Device
+from src.services.device_details import DeviceDetails
 from src.utils.constants import (
     DEVICE_LOCK_HASH_SEED,
     DEVICE_LOCK_INSTALL_PREFIX,
@@ -31,7 +31,6 @@ from src.utils.constants import (
     DEVICE_RETIRE_AFTER_DAYS,
 )
 from src.utils.logger import get_logger
-from src.utils.validators import blank_to_none
 
 logger = get_logger("device_identity")
 
@@ -43,7 +42,7 @@ class DeviceIdentity:
         """Store the injected request-scoped session."""
         self._db = db
 
-    def lock(self, device_info: dict[str, Any]) -> None:
+    def lock(self, details: DeviceDetails) -> None:
         """Serialise registrations of this install and push token until commit.
 
         Keys are taken in sorted order, so two requests sharing one key cannot
@@ -52,8 +51,8 @@ class DeviceIdentity:
         keys = sorted(
             prefix + value
             for prefix, value in (
-                (DEVICE_LOCK_INSTALL_PREFIX, blank_to_none(device_info.get("install_id"))),
-                (DEVICE_LOCK_PUSH_PREFIX, blank_to_none(device_info.get("push_token"))),
+                (DEVICE_LOCK_INSTALL_PREFIX, details.install_key),
+                (DEVICE_LOCK_PUSH_PREFIX, details.push_key),
             )
             if value is not None
         )
@@ -67,7 +66,7 @@ class DeviceIdentity:
     def find(
         self,
         user_id: uuid.UUID | None,
-        device_info: dict[str, Any],
+        details: DeviceDetails,
         guest_device_id: uuid.UUID | None,
     ) -> Device | None:
         """Return the row this phone already has, whoever it belongs to.
@@ -82,12 +81,11 @@ class DeviceIdentity:
             row = self._db.get(Device, guest_device_id)
             if row is not None and row.is_guest:
                 return row
-        install_id = blank_to_none(device_info.get("install_id"))
-        if install_id is not None:
-            row = self._one(Device.install_id == install_id)
+        if details.install_key is not None:
+            row = self._one(Device.install_id == details.install_key)
             if row is not None:
                 return row
-        push_token = blank_to_none(device_info.get("push_token"))
+        push_token = details.push_key
         return self._one(Device.push_token == push_token) if push_token else None
 
     @staticmethod
@@ -108,7 +106,7 @@ class DeviceIdentity:
         self,
         keep: Device | None,
         found: Device | None,
-        device_info: dict[str, Any],
+        details: DeviceDetails,
     ) -> set[uuid.UUID]:
         """Delete every other row of this phone before ``keep`` is written.
 
@@ -119,7 +117,7 @@ class DeviceIdentity:
         Returns:
             The networks the deleted rows were on, whose dashboards must hear of it.
         """
-        conditions = self._identity_conditions(found, device_info)
+        conditions = self._identity_conditions(found, details)
         if not conditions:
             return set()
         query = select(Device).where(or_(*conditions))
@@ -155,18 +153,16 @@ class DeviceIdentity:
 
     @staticmethod
     def _identity_conditions(
-        found: Device | None, device_info: dict[str, Any]
+        found: Device | None, details: DeviceDetails
     ) -> list[ColumnElement[bool]]:
         """SQL conditions matching any row that is this phone."""
         conditions: list[ColumnElement[bool]] = []
         if found is not None:
             conditions.append(Device.device_id == found.device_id)
-        install_id = blank_to_none(device_info.get("install_id"))
-        if install_id is not None:
-            conditions.append(Device.install_id == install_id)
-        push_token = blank_to_none(device_info.get("push_token"))
-        if push_token is not None:
-            conditions.append(Device.push_token == push_token)
+        if details.install_key is not None:
+            conditions.append(Device.install_id == details.install_key)
+        if details.push_key is not None:
+            conditions.append(Device.push_token == details.push_key)
         return conditions
 
     def _one(self, condition: ColumnElement[bool]) -> Device | None:

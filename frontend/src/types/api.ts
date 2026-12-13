@@ -77,6 +77,10 @@ export const ALERT_ERROR_CODES = {
 /** Membership failures. Must match the NETWORK_* codes in `backend/src/utils/constants.py`. */
 export const NETWORK_ERROR_CODES = {
   MEMBER_NOT_FOUND: 'NETWORK_001',
+  /** The caller has no network yet (GET /networks/current): not a fault. */
+  NO_NETWORK: 'NETWORK_002',
+  /** Renaming needs the network's admin (PATCH /networks/current). */
+  NOT_NETWORK_ADMIN: 'NETWORK_003',
 } as const;
 
 /**

@@ -64,6 +64,13 @@ export const SESSION_ENDED_CODES: readonly string[] = ['AUTH_002', 'AUTH_003'];
 export const SESSION_EXPIRED_CODE = 'AUTH_002';
 
 /**
+ * GET /networks/current found no network for the caller (`ErrorCode.NO_NETWORK`
+ * in the backend). Only this code: NETWORK_001 and any later NETWORK_* mean
+ * something else and are reported.
+ */
+export const NO_NETWORK_CODE = 'NETWORK_002';
+
+/**
  * An error naming a `field` is about the request body, not the bearer token:
  * a stale password-reset link is AUTH_003 on `token`, and must not sign out
  * whoever happens to open it.

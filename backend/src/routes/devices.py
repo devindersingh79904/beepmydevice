@@ -16,6 +16,9 @@ from src.middleware.auth_middleware import (
 )
 from src.middleware.rate_limit import client_ip, enforce, limit_by_ip
 from src.models.device import Device
+from src.routes.auth import terms_not_accepted
+from src.utils.errors import api_error
+from src.routes.networks import invite_error
 from src.routes.websocket import announce, announce_status
 from src.schemas.device import (
     DeviceRegisterRequest,
@@ -24,14 +27,15 @@ from src.schemas.device import (
     HeartbeatRequest,
 )
 from src.schemas.discovery import DiscoveredDeviceResponse, ScanSubmission
-from src.routes.auth import terms_not_accepted
-from src.routes.networks import invite_error
 from src.services.auth_service import TermsNotAcceptedError
-from src.services.device_service import DeviceService, effective_status
-from src.services.websocket_manager import device_frame
+from src.services.device_details import DeviceDetails
+from src.services.device_registration import Registration
+from src.services.device_service import effective_status
 from src.services.discovery_service import DiscoveryService, UnknownScanNetworkError
+from src.services.factories import device_registrar, device_service
 from src.services.invite_service import InvalidInviteError, InviteRequiredError
 from src.services.network_service import current_network_id
+from src.services.websocket_manager import device_frame
 from src.utils.concurrency import run_blocking
 from src.utils.constants import (
     DEFAULT_PAGE_SIZE,
@@ -41,13 +45,23 @@ from src.utils.constants import (
     INVITE_REDEEM_IP_LIMIT,
     MAX_PAGE_SIZE,
     MIN_PAGE_NUMBER,
+    MSG_DEVICE_REGISTERED,
+    MSG_DEVICE_REMOVED,
+    MSG_DEVICE_RETRIEVED,
+    MSG_DEVICES_RETRIEVED,
+    MSG_DISCOVERED_IGNORED,
+    MSG_DISCOVERED_RETRIEVED,
+    MSG_HEARTBEAT_RECORDED,
+    MSG_NO_DEVICES,
+    MSG_NO_DISCOVERED,
+    MSG_SCAN_RECORDED,
     SCAN_IP_LIMIT,
     DeviceStatus,
     ErrorCode,
     WsEvent,
 )
 from src.utils.logger import get_logger
-from src.utils.responses import build_pagination, single_error_response, success_response
+from src.utils.responses import build_pagination, success_response
 
 logger = get_logger("device_routes")
 
@@ -63,32 +77,17 @@ def _serialize(device: Device) -> dict[str, Any]:
 
 def _unknown_network(message: str) -> HTTPException:
     """403 for both "no such network" and "not yours", so MACs cannot be probed."""
-    return HTTPException(
-        status_code=status.HTTP_403_FORBIDDEN,
-        detail=single_error_response(
-            ErrorCode.UNKNOWN_SCAN_NETWORK,
-            status.HTTP_403_FORBIDDEN,
-            message=message,
-        ),
-    )
+    return api_error(ErrorCode.UNKNOWN_SCAN_NETWORK, status.HTTP_403_FORBIDDEN, message=message)
 
 
 def _not_found() -> HTTPException:
     """404 for a device that does not exist."""
-    return HTTPException(
-        status_code=status.HTTP_404_NOT_FOUND,
-        detail=single_error_response(
-            ErrorCode.DEVICE_NOT_FOUND, status.HTTP_404_NOT_FOUND, field="device_id"
-        ),
-    )
+    return api_error(ErrorCode.DEVICE_NOT_FOUND, status.HTTP_404_NOT_FOUND, field="device_id")
 
 
 def _forbidden() -> HTTPException:
     """403 for a device on a network the caller may not see or manage."""
-    return HTTPException(
-        status_code=status.HTTP_403_FORBIDDEN,
-        detail=single_error_response(ErrorCode.UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
-    )
+    return api_error(ErrorCode.UNAUTHORIZED, status.HTTP_403_FORBIDDEN)
 
 
 def _limit_registration(
@@ -103,6 +102,40 @@ def _limit_registration(
         enforce(GUEST_REGISTER_IP_LIMIT, client_ip(request))
     if payload.invite_code:
         enforce(INVITE_REDEEM_IP_LIMIT, client_ip(request))
+
+
+async def _register(
+    db: Session, payload: DeviceRegisterRequest, registrant: Registrant
+) -> Registration:
+    """Run the registration, mapping its refusals to VAL_005 and INVITE_001/002."""
+    details = DeviceDetails(**payload.model_dump(mode="json"))
+    try:
+        return await run_blocking(
+            device_registrar(db).register_device,
+            registrant.user_id,
+            details,
+            registrant.guest_device_id,
+        )
+    except TermsNotAcceptedError as exc:
+        raise terms_not_accepted() from exc
+    except InviteRequiredError as exc:
+        raise invite_error(ErrorCode.INVITE_REQUIRED, status.HTTP_403_FORBIDDEN) from exc
+    except InvalidInviteError as exc:
+        raise invite_error(ErrorCode.INVITE_INVALID, status.HTTP_403_FORBIDDEN) from exc
+
+
+def _registered_body(registration: Registration, user_id: uuid.UUID | None) -> dict[str, Any]:
+    """The register response; read before announcing, whose commit expires the row."""
+    device = registration.device
+    return DeviceRegisterResponse(
+        device_id=device.device_id,
+        is_guest=user_id is None,
+        device_token=registration.device_token,
+        network_name=device.wifi_network.label,
+        status=DeviceStatus(device.status),
+        min_app_version=settings.MIN_APP_VERSION,
+        is_network_admin=user_id is not None and device.wifi_network.user_id == user_id,
+    ).model_dump(mode="json")
 
 
 @router.post(
@@ -123,39 +156,14 @@ async def register_device(
     device token.
     """
     _limit_registration(request, payload, registrant)
-    service = DeviceService(db)
-    try:
-        registration = await run_blocking(
-            service.register_device,
-            registrant.user_id,
-            payload.model_dump(mode="json"),
-            registrant.guest_device_id,
-        )
-    except TermsNotAcceptedError as exc:
-        raise terms_not_accepted() from exc
-    except InviteRequiredError as exc:
-        raise invite_error(ErrorCode.INVITE_REQUIRED, status.HTTP_403_FORBIDDEN) from exc
-    except InvalidInviteError as exc:
-        raise invite_error(ErrorCode.INVITE_INVALID, status.HTTP_403_FORBIDDEN) from exc
-
+    registration = await _register(db, payload, registrant)
     device = registration.device
-    # Read before announcing: the commit there expires the row.
-    registered = DeviceRegisterResponse(
-        device_id=device.device_id,
-        is_guest=registrant.user_id is None,
-        device_token=registration.device_token,
-        network_name=device.wifi_network.network_name,
-        status=DeviceStatus(device.status),
-        min_app_version=settings.MIN_APP_VERSION,
-        is_network_admin=(
-            registrant.user_id is not None and device.wifi_network.user_id == registrant.user_id
-        ),
-    ).model_dump(mode="json")
+    registered = _registered_body(registration, registrant.user_id)
     added = device_frame(WsEvent.DEVICE_ADDED, device.device_id)
     await announce(db, registration.vacated, device_frame(WsEvent.DEVICE_REMOVED))
     await announce(db, [device.wifi_id], added)
     return success_response(
-        registered, message="Device registered", status_code=status.HTTP_201_CREATED
+        registered, message=MSG_DEVICE_REGISTERED, status_code=status.HTTP_201_CREATED
     )
 
 
@@ -171,20 +179,17 @@ async def list_devices(
     The network the caller administers, else the one they were invited into
     (D12). Devices that left it (UNKNOWN) are not listed (D2).
     """
-    service = DeviceService(db)
+    service = device_service(db)
     try:
         wifi_id = await run_blocking(service.get_dashboard_wifi_id, user_id)
     except LookupError:
-        return success_response(
-            [],
-            message="No devices found",
-            pagination=build_pagination(0, page, limit),
-        )
+        empty = build_pagination(0, page, limit)
+        return success_response([], message=MSG_NO_DEVICES, pagination=empty)
 
     devices, total = await run_blocking(service.get_devices, user_id, wifi_id, page, limit)
     return success_response(
         [_serialize(device) for device in devices],
-        message="Devices retrieved",
+        message=MSG_DEVICES_RETRIEVED,
         pagination=build_pagination(total, page, limit),
     )
 
@@ -207,7 +212,7 @@ async def submit_scan(
     except UnknownScanNetworkError as exc:
         raise _unknown_network(str(exc)) from exc
 
-    return success_response({"recorded": recorded}, message="Scan recorded")
+    return success_response({"recorded": recorded}, message=MSG_SCAN_RECORDED)
 
 
 @router.get("/discovered")
@@ -218,7 +223,7 @@ async def list_discovered(
     """List what has been seen, but not registered, on the caller's network."""
     wifi_id = await run_blocking(current_network_id, db, user_id)
     if wifi_id is None:
-        return success_response([], message="No devices discovered")
+        return success_response([], message=MSG_NO_DISCOVERED)
 
     service = DiscoveryService(db)
     try:
@@ -228,7 +233,7 @@ async def list_discovered(
 
     return success_response(
         [DiscoveredDeviceResponse.model_validate(row).model_dump(mode="json") for row in rows],
-        message="Discovered devices retrieved",
+        message=MSG_DISCOVERED_RETRIEVED,
     )
 
 
@@ -245,7 +250,7 @@ async def ignore_discovered(
     except UnknownScanNetworkError as exc:
         raise _unknown_network(str(exc)) from exc
 
-    return success_response({}, message="Discovered device ignored")
+    return success_response({}, message=MSG_DISCOVERED_IGNORED)
 
 
 @router.get("/{device_id}")
@@ -255,16 +260,15 @@ async def get_device(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Return one device's details to anyone who belongs to its network (D12)."""
-    service = DeviceService(db)
     try:
-        device = await run_blocking(service.get_visible_device, user_id, device_id)
+        device = await run_blocking(device_service(db).get_visible_device, user_id, device_id)
     except LookupError as exc:
         raise _not_found() from exc
     except PermissionError as exc:
         logger.warning(f"User {user_id} read device {device_id} on another network")
         raise _forbidden() from exc
 
-    return success_response(_serialize(device), message="Device retrieved")
+    return success_response(_serialize(device), message=MSG_DEVICE_RETRIEVED)
 
 
 @router.put("/{device_id}/heartbeat")
@@ -281,7 +285,7 @@ async def heartbeat(
     use up a phone's allowance.
     """
     enforce(HEARTBEAT_DEVICE_LIMIT, str(device_id))
-    service = DeviceService(db)
+    service = device_service(db)
     try:
         await run_blocking(
             service.update_heartbeat, device_id, payload.battery_level, payload.wifi_mac
@@ -292,7 +296,7 @@ async def heartbeat(
 
     serialized = _serialize(device)
     await announce_status(db, device)
-    return success_response(serialized, message="Heartbeat recorded")
+    return success_response(serialized, message=MSG_HEARTBEAT_RECORDED)
 
 
 @router.delete("/{device_id}")
@@ -304,17 +308,19 @@ async def remove_device(
     """Unregister a device. The network admin may remove any device on it, guests included.
 
     Removing an invited member's device revokes their membership; rejoining
-    takes a new invite.
+    takes a new invite. The device's owner hears ``device_removed`` too
+    (BE-027), since a removed member is no longer in the network's audience.
     """
-    service = DeviceService(db)
+    service = device_service(db)
     try:
         device = await run_blocking(service.get_administered_device, user_id, device_id)
-        wifi_id = device.wifi_id
+        wifi_id, owner = device.wifi_id, device.user_id
         await run_blocking(service.remove_device, device_id)
     except LookupError as exc:
         raise _not_found() from exc
     except PermissionError as exc:
         raise _forbidden() from exc
 
-    await announce(db, [wifi_id], device_frame(WsEvent.DEVICE_REMOVED, device_id))
-    return success_response({}, message="Device removed")
+    also = {owner} if owner is not None else set()
+    await announce(db, [wifi_id], device_frame(WsEvent.DEVICE_REMOVED, device_id), also=also)
+    return success_response({}, message=MSG_DEVICE_REMOVED)

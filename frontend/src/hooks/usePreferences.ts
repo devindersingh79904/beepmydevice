@@ -1,6 +1,12 @@
 /** Notification preferences, loaded from and written back to the server. */
 
-import {useCallback, useContext, useEffect, useRef, useState} from 'react';
+import React, {
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import {ErrorContext} from '@context/ErrorContext';
 import {isApiErrorArray} from '@services/api';
@@ -36,6 +42,12 @@ type Key = keyof NotificationPreferences;
 /** One counter per key, so quick taps on one toggle never stall another. */
 type Sequence = Partial<Record<Key, number>>;
 
+interface Sequences {
+  latest: Sequence;
+  confirmed: Sequence;
+  settled: Sequence;
+}
+
 export interface UsePreferencesResult {
   preferences: NotificationPreferences;
   isLoading: boolean;
@@ -43,12 +55,19 @@ export interface UsePreferencesResult {
   setPreference: (key: Key, value: boolean) => Promise<SaveOutcome>;
 }
 
-export function usePreferences(): UsePreferencesResult {
-  const errorContext = useContext(ErrorContext);
+interface LoadedPreferences {
+  preferences: NotificationPreferences;
+  setPreferences: React.Dispatch<React.SetStateAction<NotificationPreferences>>;
+  isLoading: boolean;
+  /** What the server last confirmed, per key: the value a refusal reverts to. */
+  saved: React.MutableRefObject<NotificationPreferences>;
+}
+
+/** The preferences on screen, loaded once from the server. */
+function useLoadedPreferences(): LoadedPreferences {
   const [preferences, setPreferences] =
     useState<NotificationPreferences>(DEFAULTS);
   const [isLoading, setLoading] = useState(true);
-  // What the server last confirmed, per key: the value a refusal reverts to.
   const saved = useRef<NotificationPreferences>(DEFAULTS);
 
   useEffect(() => {
@@ -62,25 +81,36 @@ export function usePreferences(): UsePreferencesResult {
       .finally(() => setLoading(false));
   }, []);
 
+  return {preferences, setPreferences, isLoading, saved};
+}
+
+/**
+ * After an older request of `key` succeeds out of order: if the newest has
+ * already settled, the screen shows the revert value of its failure (a
+ * success would have confirmed a newer sequence and left `saved` alone), so
+ * show what the server now holds instead.
+ */
+function showConfirmedIfNewestSettled(
+  key: Key,
+  sequences: Sequences,
+  saved: NotificationPreferences,
+  setPreferences: LoadedPreferences['setPreferences'],
+): void {
+  if (sequences.settled[key] !== sequences.latest[key]) {
+    return;
+  }
+  const confirmed = saved[key];
+  setPreferences(current => ({...current, [key]: confirmed}));
+}
+
+export function usePreferences(): UsePreferencesResult {
+  const errorContext = useContext(ErrorContext);
+  const {preferences, setPreferences, isLoading, saved} =
+    useLoadedPreferences();
+
   // The newest request per key, the newest one the server confirmed, and the
   // newest request whose outcome is already on screen.
-  const latest = useRef<Sequence>({});
-  const latestConfirmed = useRef<Sequence>({});
-  const latestSettled = useRef<Sequence>({});
-
-  /**
-   * After an older request of `key` succeeds out of order: if the newest has
-   * already settled, the screen shows the revert value of its failure (a
-   * success would have confirmed a newer sequence and left `saved` alone), so
-   * show what the server now holds instead.
-   */
-  const showConfirmedIfNewestSettled = useCallback((key: Key): void => {
-    if (latestSettled.current[key] !== latest.current[key]) {
-      return;
-    }
-    const confirmed = saved.current[key];
-    setPreferences(current => ({...current, [key]: confirmed}));
-  }, []);
+  const sequences = useRef<Sequences>({latest: {}, confirmed: {}, settled: {}});
 
   /**
    * Every update is functional and touches only its own key: two quick toggles
@@ -93,23 +123,29 @@ export function usePreferences(): UsePreferencesResult {
    */
   const setPreference = useCallback(
     async (key: Key, value: boolean): Promise<SaveOutcome> => {
-      const sequence = (latest.current[key] ?? 0) + 1;
-      latest.current[key] = sequence;
-      const isLatest = (): boolean => latest.current[key] === sequence;
+      const sequence = (sequences.current.latest[key] ?? 0) + 1;
+      sequences.current.latest[key] = sequence;
+      const isLatest = (): boolean =>
+        sequences.current.latest[key] === sequence;
       const settle = (): void => {
-        latestSettled.current[key] = sequence;
+        sequences.current.settled[key] = sequence;
       };
       setPreferences(current => ({...current, [key]: value}));
 
       const changes: NotificationPreferencesUpdate = {[key]: value};
       try {
         const confirmed = await authService.updatePreferences(changes);
-        if (sequence > (latestConfirmed.current[key] ?? 0)) {
-          latestConfirmed.current[key] = sequence;
+        if (sequence > (sequences.current.confirmed[key] ?? 0)) {
+          sequences.current.confirmed[key] = sequence;
           saved.current = {...saved.current, [key]: confirmed[key]};
         }
         if (!isLatest()) {
-          showConfirmedIfNewestSettled(key);
+          showConfirmedIfNewestSettled(
+            key,
+            sequences.current,
+            saved.current,
+            setPreferences,
+          );
           return 'superseded';
         }
         settle();
@@ -130,7 +166,7 @@ export function usePreferences(): UsePreferencesResult {
         return 'failed';
       }
     },
-    [errorContext, showConfirmedIfNewestSettled],
+    [errorContext, saved, setPreferences],
   );
 
   return {preferences, isLoading, setPreference};

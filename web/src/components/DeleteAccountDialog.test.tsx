@@ -5,7 +5,7 @@ import type {ReactElement} from 'react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 
 import {DeleteAccountDialog} from '@/components/DeleteAccountDialog';
-import {AUTH_STRINGS} from '@/constants/strings';
+import {AUTH_STRINGS, DELETE_ACCOUNT_STRINGS} from '@/constants/strings';
 import {AuthProvider, useAuth} from '@/contexts/AuthContext';
 import {TERMS_VERSION} from '@/legal/documents';
 import {serveApi} from '@/test/api';
@@ -31,9 +31,9 @@ function renderDialog(): void {
 }
 
 async function confirmWith(password: string): Promise<void> {
-  fireEvent.change(screen.getByLabelText('Password'), {target: {value: password}});
+  fireEvent.change(screen.getByLabelText(DELETE_ACCOUNT_STRINGS.PASSWORD_LABEL), {target: {value: password}});
   await act(async () => {
-    fireEvent.click(screen.getByRole('button', {name: 'Delete account'}));
+    fireEvent.click(screen.getByRole('button', {name: DELETE_ACCOUNT_STRINGS.CONFIRM}));
   });
 }
 
@@ -53,10 +53,10 @@ describe('DeleteAccountDialog', () => {
     serveApi(() => ({status: 200}));
     renderDialog();
 
-    const dialog = screen.getByRole('dialog', {name: 'Delete your account?'});
+    const dialog = screen.getByRole('dialog', {name: DELETE_ACCOUNT_STRINGS.TITLE});
     expect(dialog).toHaveTextContent(/every network you own/);
     expect(dialog).toHaveTextContent(/cannot be undone/);
-    expect(screen.getByRole('button', {name: 'Delete account'})).toBeDisabled();
+    expect(screen.getByRole('button', {name: DELETE_ACCOUNT_STRINGS.CONFIRM})).toBeDisabled();
   });
 
   it('shows a wrong password in the banner, with its code, and stays signed in', async () => {

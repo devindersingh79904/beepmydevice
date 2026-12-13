@@ -3,6 +3,8 @@
 import {act, fireEvent, render, screen} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 
+import {COMMON_STRINGS} from '@/constants/strings';
+
 import {ErrorBanner, errorsSignature} from '@/components/primitives';
 import type {ApiError} from '@/types/api';
 import {BANNER_AUTO_DISMISS_MS} from '@/utils/constants';
@@ -54,7 +56,7 @@ describe('ErrorBanner', () => {
   it('can always be dismissed by hand', () => {
     render(<ErrorBanner errors={[FIRST]} />);
 
-    fireEvent.click(screen.getByRole('button', {name: 'Dismiss'}));
+    fireEvent.click(screen.getByRole('button', {name: COMMON_STRINGS.DISMISS}));
 
     expect(screen.queryByRole('alert')).toBeNull();
   });
@@ -89,7 +91,7 @@ describe('ErrorBanner', () => {
 
   it('shows the same errors again once the list was emptied in between', () => {
     const {rerender} = render(<ErrorBanner errors={[FIRST]} />);
-    fireEvent.click(screen.getByRole('button', {name: 'Dismiss'}));
+    fireEvent.click(screen.getByRole('button', {name: COMMON_STRINGS.DISMISS}));
     expect(screen.queryByRole('alert')).toBeNull();
 
     rerender(<ErrorBanner errors={[]} />);
@@ -100,7 +102,7 @@ describe('ErrorBanner', () => {
 
   it('shows different errors at once, even while closed', () => {
     const {rerender} = render(<ErrorBanner errors={[FIRST]} />);
-    fireEvent.click(screen.getByRole('button', {name: 'Dismiss'}));
+    fireEvent.click(screen.getByRole('button', {name: COMMON_STRINGS.DISMISS}));
 
     rerender(<ErrorBanner errors={[SECOND]} />);
 
@@ -137,7 +139,7 @@ describe('ErrorBanner', () => {
     const onDismiss = vi.fn();
     render(<ErrorBanner errors={[FIRST]} onDismiss={onDismiss} />);
 
-    fireEvent.click(screen.getByRole('button', {name: 'Dismiss'}));
+    fireEvent.click(screen.getByRole('button', {name: COMMON_STRINGS.DISMISS}));
     act(() => {
       vi.advanceTimersByTime(BANNER_AUTO_DISMISS_MS);
     });

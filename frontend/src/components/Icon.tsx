@@ -29,7 +29,9 @@ export type IconName =
   | 'eye'
   | 'eye-off'
   | 'shield'
-  | 'moon';
+  | 'moon'
+  | 'tv'
+  | 'edit-2';
 
 interface IconProps {
   name: IconName;

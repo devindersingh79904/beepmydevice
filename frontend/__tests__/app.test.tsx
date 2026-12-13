@@ -13,6 +13,7 @@ import {useToast} from '../src/hooks/useToast';
 import {RootNavigator} from '../src/navigation/RootNavigator';
 import {HEARTBEAT_INTERVAL_MS, STORAGE_KEYS} from '../src/utils/constants';
 import {TERMS_VERSION} from '../src/constants/legal';
+import {SPLASH_STRINGS} from '../src/constants/strings';
 
 jest.mock('../src/services/auth');
 jest.mock('../src/services/device');
@@ -1031,7 +1032,7 @@ describe('RootNavigator', () => {
 
     render(<RootNavigator />);
 
-    expect(screen.getByText('BeepMyDevice')).toBeTruthy();
+    expect(screen.getByText(SPLASH_STRINGS.TITLE)).toBeTruthy();
   });
 
   it('shows the auth stack when signed out', () => {
@@ -1147,7 +1148,7 @@ describe('RootNavigator', () => {
     render(<RootNavigator />);
 
     // The splash, not the terms, while the server is told.
-    expect(screen.getByText('BeepMyDevice')).toBeTruthy();
+    expect(screen.getByText(SPLASH_STRINGS.TITLE)).toBeTruthy();
     expect(screen.queryByText('CONSENT TermsAccept')).toBeNull();
     await waitFor(() => expect(acceptTerms).toHaveBeenCalledTimes(1));
   });

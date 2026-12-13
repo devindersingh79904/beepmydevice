@@ -26,6 +26,8 @@ import {
   STORAGE_KEYS,
   WS_MAX_RECONNECT_ATTEMPTS,
   WS_RECONNECT_BASE_DELAY_MS,
+  WS_RECONNECT_MAX_DELAY_MS,
+  WS_SUPERSEDED,
 } from '../src/utils/constants';
 import {
   getBatteryLevel,
@@ -59,10 +61,15 @@ function envelope<T>(content: T): ApiResponse<T> {
 
 /** Lets queued promise callbacks run, even under fake timers. */
 function flushPromises(): Promise<void> {
-  return new Promise(resolve => jest.requireActual('timers').setImmediate(resolve));
+  return new Promise(resolve =>
+    jest.requireActual('timers').setImmediate(resolve),
+  );
 }
 
-function issuedTokens(access: string, refresh = `${access}-refresh`): AuthToken {
+function issuedTokens(
+  access: string,
+  refresh = `${access}-refresh`,
+): AuthToken {
   return {
     user_id: 'user-1',
     token: access,
@@ -75,7 +82,10 @@ function issuedTokens(access: string, refresh = `${access}-refresh`): AuthToken 
 }
 
 /** A signed-in session whose access token expires `expiresInMs` from now. */
-async function storeSession(access: string, expiresInMs: number): Promise<void> {
+async function storeSession(
+  access: string,
+  expiresInMs: number,
+): Promise<void> {
   await credentials.saveSessionTokens({
     token: access,
     expires_at: new Date(Date.now() + expiresInMs).toISOString(),
@@ -119,7 +129,10 @@ function failWith(
   } as AxiosResponse);
 }
 
-function ok(config: InternalAxiosRequestConfig, content: unknown): AxiosResponse {
+function ok(
+  config: InternalAxiosRequestConfig,
+  content: unknown,
+): AxiosResponse {
   return {
     data: envelope(content),
     status: 200,
@@ -271,9 +284,7 @@ describe('api client', () => {
 
     await expect(client.get('/devices/list')).rejects.toBeTruthy();
 
-    await expect(
-      credentials.getAccessToken(),
-    ).resolves.toContain('jwt-123');
+    await expect(credentials.getAccessToken()).resolves.toContain('jwt-123');
   });
 
   it('clears the stored token when the session has genuinely ended', async () => {
@@ -425,7 +436,10 @@ describe('api client session refresh (FEAT-003, D4)', () => {
 
   it('ends the session when the refresh is refused', async () => {
     await storeSession('old-access', 3_600_000);
-    await AsyncStorage.setItem(STORAGE_KEYS.DEVICE_ID, JSON.stringify('device-1'));
+    await AsyncStorage.setItem(
+      STORAGE_KEYS.DEVICE_ID,
+      JSON.stringify('device-1'),
+    );
     const client = createApiClient();
     client.defaults.adapter = server('never', config =>
       failWith(config, 401, [INVALID]),
@@ -740,12 +754,15 @@ describe('alert service', () => {
 });
 
 describe('websocket service', () => {
+  /** What a dropped connection reports (RFC 6455 1006). */
+  const ABNORMAL_CLOSE = {code: 1006};
+
   class FakeSocket {
     static instances: FakeSocket[] = [];
     onopen: (() => void) | null = null;
     onmessage: ((event: {data: string}) => void) | null = null;
     onerror: (() => void) | null = null;
-    onclose: (() => void) | null = null;
+    onclose: ((event: {code: number}) => void) | null = null;
     sent: string[] = [];
 
     constructor(public url: string) {
@@ -757,7 +774,7 @@ describe('websocket service', () => {
     }
 
     close(): void {
-      this.onclose?.();
+      this.onclose?.(ABNORMAL_CLOSE);
     }
   }
 
@@ -823,12 +840,12 @@ describe('websocket service', () => {
   it('backs off exponentially between reconnect attempts', () => {
     websocketService.connect();
 
-    FakeSocket.instances[0].onclose?.();
+    FakeSocket.instances[0].onclose?.(ABNORMAL_CLOSE);
     jest.advanceTimersByTime(WS_RECONNECT_BASE_DELAY_MS);
     expect(FakeSocket.instances).toHaveLength(2);
 
     // The second wait is double the first.
-    FakeSocket.instances[1].onclose?.();
+    FakeSocket.instances[1].onclose?.(ABNORMAL_CLOSE);
     jest.advanceTimersByTime(WS_RECONNECT_BASE_DELAY_MS);
     expect(FakeSocket.instances).toHaveLength(2);
 
@@ -844,7 +861,9 @@ describe('websocket service', () => {
       attempt <= WS_MAX_RECONNECT_ATTEMPTS + 1;
       attempt += 1
     ) {
-      FakeSocket.instances[FakeSocket.instances.length - 1].onclose?.();
+      FakeSocket.instances[FakeSocket.instances.length - 1].onclose?.(
+        ABNORMAL_CLOSE,
+      );
       jest.runOnlyPendingTimers();
     }
 
@@ -860,7 +879,9 @@ describe('websocket service', () => {
       attempt <= WS_MAX_RECONNECT_ATTEMPTS + 1;
       attempt += 1
     ) {
-      FakeSocket.instances[FakeSocket.instances.length - 1].onclose?.();
+      FakeSocket.instances[FakeSocket.instances.length - 1].onclose?.(
+        ABNORMAL_CLOSE,
+      );
       jest.runOnlyPendingTimers();
     }
   }
@@ -876,7 +897,7 @@ describe('websocket service', () => {
 
     expect(FakeSocket.instances).toHaveLength(givenUp + 1);
     // And the backoff starts again from the first delay.
-    FakeSocket.instances[givenUp].onclose?.();
+    FakeSocket.instances[givenUp].onclose?.(ABNORMAL_CLOSE);
     jest.advanceTimersByTime(WS_RECONNECT_BASE_DELAY_MS);
     expect(FakeSocket.instances).toHaveLength(givenUp + 2);
   });
@@ -891,9 +912,39 @@ describe('websocket service', () => {
     expect(FakeSocket.instances).toHaveLength(1);
   });
 
+  it('does not reconnect on its own when superseded (BE-030)', () => {
+    websocketService.connect();
+    FakeSocket.instances[0].onopen?.();
+
+    FakeSocket.instances[0].onclose?.({code: WS_SUPERSEDED});
+    jest.advanceTimersByTime(WS_RECONNECT_MAX_DELAY_MS);
+
+    expect(FakeSocket.instances).toHaveLength(1);
+    expect(websocketService.isConnected()).toBe(false);
+  });
+
+  it('opens once on reconnectNow after being superseded', () => {
+    websocketService.connect();
+    FakeSocket.instances[0].onclose?.({code: WS_SUPERSEDED});
+
+    websocketService.reconnectNow();
+
+    expect(FakeSocket.instances).toHaveLength(2);
+    jest.advanceTimersByTime(WS_RECONNECT_MAX_DELAY_MS);
+    expect(FakeSocket.instances).toHaveLength(2);
+  });
+
+  it('still reconnects after an ordinary close code', () => {
+    websocketService.connect();
+    FakeSocket.instances[0].onclose?.(ABNORMAL_CLOSE);
+    jest.advanceTimersByTime(WS_RECONNECT_BASE_DELAY_MS);
+
+    expect(FakeSocket.instances).toHaveLength(2);
+  });
+
   it('cuts a pending backoff short on reconnectNow', () => {
     websocketService.connect();
-    FakeSocket.instances[0].onclose?.();
+    FakeSocket.instances[0].onclose?.(ABNORMAL_CLOSE);
 
     websocketService.reconnectNow();
     expect(FakeSocket.instances).toHaveLength(2);

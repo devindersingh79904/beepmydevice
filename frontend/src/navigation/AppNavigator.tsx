@@ -1,4 +1,4 @@
-/** Stack shown while signed in: dashboard, device detail, settings, profile, legal, help. */
+/** Stack shown while signed in: dashboard, device detail, discovered devices, settings, profile, legal, help. */
 
 import React from 'react';
 import {createNativeStackNavigator} from '@react-navigation/native-stack';
@@ -8,6 +8,7 @@ import type {LegalDocumentId} from '@/constants/legal';
 import {DashboardScreen} from '@screens/AppStack/DashboardScreen';
 import {DeleteAccountScreen} from '@screens/AppStack/DeleteAccountScreen';
 import {DeviceDetailScreen} from '@screens/AppStack/DeviceDetailScreen';
+import {DiscoveredScreen} from '@screens/AppStack/DiscoveredScreen';
 import {HelpScreen, type HelpTopicId} from '@screens/AppStack/HelpScreen';
 import {InviteScreen} from '@screens/AppStack/InviteScreen';
 import {MembersScreen} from '@screens/AppStack/MembersScreen';
@@ -20,6 +21,8 @@ import {SettingsScreen} from '@screens/AppStack/SettingsScreen';
 export type AppStackParamList = {
   Dashboard: undefined;
   DeviceDetail: {deviceId: string};
+  /** What scans found on this WiFi (FEAT-007); admin only. */
+  Discovered: undefined;
   Settings: undefined;
   NotificationSettings: undefined;
   Profile: undefined;
@@ -40,6 +43,7 @@ export function AppNavigator(): React.JSX.Element {
       screenOptions={{headerShown: false}}>
       <Stack.Screen name="Dashboard" component={DashboardScreen} />
       <Stack.Screen name="DeviceDetail" component={DeviceDetailScreen} />
+      <Stack.Screen name="Discovered" component={DiscoveredScreen} />
       <Stack.Screen name="Settings" component={SettingsScreen} />
       <Stack.Screen
         name="NotificationSettings"

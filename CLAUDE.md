@@ -9,21 +9,21 @@ it is signed in to. Apple Find My and Google Find My Device group devices by
 **account**; this groups them by **network**. That one substitution is both the
 product differentiator and the security model.
 
-**Phase 1 is all but complete.** The backend serves thirty-two HTTP endpoints
-(auth 12, devices 8, alerts 4, networks 8) plus `GET`/`HEAD /health` and the
-status WebSocket; the frontend has every screen from the design canvas wired to
+**Phase 1 is all but complete.** The backend serves thirty-four HTTP endpoints
+(auth 12, devices 8, alerts 4, networks 10) plus `GET`/`HEAD /health`, the
+readiness probe `/health/ready` and the status WebSocket; the frontend has every screen from the design canvas wired to
 real services, contexts and hooks, with both native projects generated and
 configured. What remains is owner work (legal text, deploy, Play Console),
-checks on physical devices, design decisions, and smaller engineering items and
-refactors, all listed in `PENDING.md`.
+checks on physical devices, design decisions and the Phase 2 limits, all listed
+in `PENDING.md`; no code-fixable audit row is open.
 
 Last run on 2026-12-13 (Windows, Python 3.12, Node, PostgreSQL 17), all green:
 
 | Suite | Result |
 |---|---|
-| Backend | 530 passed · coverage 93.7% · `mypy` clean (53 files) · `pylint` 10.00 · `black --check` clean · `alembic upgrade head` / `check` / `downgrade base` / `upgrade head` clean |
-| Frontend | 485 passed (18 suites) · coverage 90.7% statements, thresholds met · `tsc` clean · `eslint` 0 errors, 17 `max-lines-per-function` warnings |
-| Web | 215 passed (26 files) · `tsc` clean · `eslint --max-warnings 0` clean · `npm run build` clean |
+| Backend | 656 passed · coverage 94.6% · `mypy` clean (69 files) · `pylint` 10.00 · `black --check` clean · `alembic upgrade head` / `check` / `downgrade base` / `upgrade head` clean |
+| Frontend | 578 passed (20 suites) · coverage 91.4% statements, thresholds met · `tsc` clean · `eslint` 0 errors, 0 warnings |
+| Web | 299 passed (40 files) · `tsc` clean · `eslint --max-warnings 0` clean · `npm run build` clean |
 
 [`docs/FEATURES.md`](docs/FEATURES.md) lists every feature as done / partial /
 missing with evidence; [`docs/AUDIT.md`](docs/AUDIT.md) is the single register
@@ -58,22 +58,27 @@ backend/
   src/main.py            app, CORS, logging middleware, validation→envelope mapping, /health
   src/config.py          pydantic settings from backend/.env (SECRET_KEY guard)
   src/routes/            auth.py, devices.py, alerts.py, networks.py, websocket.py   (HTTP only)
-  src/services/          auth, session, device, device_identity, network, invite, membership,
-                         alert, discovery, notification (FCM/APNs), websocket_manager
+  src/services/          auth, password(s), session, device, device_registration, device_details,
+                         device_identity, device_tokens, network, network_record, invite,
+                         membership, alert (checks + records), alert_dispatch (send end to end),
+                         alert_ledger, alert_receipts, alert_history, discovery,
+                         notification + fcm_sender/apns_sender/push_types, websocket_manager,
+                         readiness (/health/ready), factories (service wiring)
   src/models/            user, auth_session, wifi_network, network_bssid, network_member,
                          network_invite, device, discovered_device, alert_log (+ AlertDelivery),
                          checks (CHECK constraints from the enums)
   src/schemas/           pydantic request/response models
   src/middleware/        auth_middleware.py (user/device/guest tokens), logging_middleware.py,
                          rate_limit.py
-  src/utils/             constants (+ ErrorCode), responses, concurrency, validators, logger, email,
-                         rate_limit
-  migrations/versions/   thirteen Alembic revisions, 0001–0013, head 0013
-  tests/                 conftest.py + 21 test_*.py files
+  src/utils/             constants (+ ErrorCode, MSG_*), responses, errors (api_error), concurrency,
+                         validators, logger, email, rate_limit
+  migrations/versions/   seventeen Alembic revisions, 0001–0017, head 0017
+  tests/                 conftest.py + 23 test_*.py files (test_code_size.py enforces the size rules)
   docker/                docker-compose.yml (db + api + web), entrypoint.sh
   Dockerfile, scripts/   image; init_db.py (create_all), seed_data.py (one admin + network + devices, random password); dev/test only
 frontend/
-  src/screens/{AuthStack,AppStack,Consent}/   navigation/ Root/Consent/Auth/App navigators
+  src/screens/{AuthStack,AppStack,Consent}/   navigation/ Root/Consent/Auth/App navigators;
+                                      AppStack/settings/ holds Settings sections (NetworkSection)
   src/hooks/ context/ services/       layers below screens; services/discovery.ts is the WiFi scan
   src/utils/api-client.ts             the one axios instance; utils/constants.ts holds API_ROUTES
   src/styles/colors.ts                palette mirrored by web/src/styles/tokens.css
@@ -82,7 +87,8 @@ frontend/
   web/                                Vite config + shims for the review-only browser build
   docs/design/                        the design canvas (authority for every screen)
 web/
-  src/pages/ contexts/ hooks/ services/ components/ utils/ styles/
+  src/pages/ contexts/ hooks/ services/ components/ utils/ styles/ constants/
+  src/utils/devices.ts, alerts.ts     pure selectors (isAlertable, status frames, filters); services do I/O only
   templates/default.conf.template     nginx: serves dist/, proxies /api/v1/ and /ws/ to the API
 docs/                    working docs (index: docs/README.md) plus original planning specs
 design/                  design-decision notes
@@ -123,8 +129,8 @@ npm test                                # jest
 npm run test:coverage                   # jest --coverage, enforces thresholds
 npm test -- hooks.test.ts               # one file
 npm test -- -t "auto-clears errors"     # one test
-npm run typecheck && npm run lint       # type-aware eslint src/; errors fail it, the 17
-                                        # max-lines-per-function warnings do not
+npm run typecheck && npm run lint       # type-aware eslint src/; errors fail it (0 warnings today;
+                                        # max-lines-per-function is a warning here, an error on web)
 # npm run windows / npm run macos exist but cannot succeed: there is no native project.
 
 # Web dashboard (from web/)
@@ -149,7 +155,11 @@ Things about the test setup that are easy to miss:
   it creates itself. Migrations are only exercised by running `alembic`.
 - **If PostgreSQL is unreachable the whole suite is skipped, not failed**
   (`conftest.py`, `pytest.skip(..., allow_module_level=True)`). "No failures"
-  is not "passed" — check the count says 530 passed.
+  is not "passed" — check the count says 656 passed.
+- Every test has a `pytest-timeout` limit (120 s, `pyproject.toml`), and
+  WebSocket frames are read through `conftest.receive_frame`, which fails after
+  10 s: a missing frame is a failure, not a hung run (BE-028). Install from
+  `requirements.txt` so `pytest-timeout` is there.
 - `TEST_DATABASE_URL` overrides the derived test URL. Use it when port 5432 is
   taken by another project's PostgreSQL, e.g. run a throwaway
   `postgres:17-alpine` on 5433 and point `TEST_DATABASE_URL` (and
@@ -190,10 +200,11 @@ register a device or receive an alert** — no browser exposes a WiFi BSSID, and
 the BSSID is the alert group's identity. It is for reviewing the mobile screens
 on a desktop, not for use. The dashboard is the supported browser experience.
 
-Nothing calls upward. Backend services import no FastAPI symbols (one known
-exception: `websocket_manager` types its sockets with FastAPI's `WebSocket`,
-AUDIT QUAL-008) and raise domain exceptions (`LookupError`, `PermissionError`, `ValueError`) that routes
-translate into error codes — that is what keeps the domain reusable and
+Nothing calls upward. Backend services import no FastAPI or Starlette symbols
+(`websocket_manager` takes any object matching its `StatusSocket` protocol) and
+raise domain exceptions (`LookupError`, `PermissionError`, `ValueError`, and
+subclasses) that routes translate into error codes through
+`src/utils/errors.py::api_error` — that is what keeps the domain reusable and
 testable without an HTTP client. On the frontend, a screen never imports axios.
 
 Tables: `users` → `wifi_networks` → `devices`, plus `alert_logs` (with one
@@ -232,7 +243,8 @@ sweep finds only what answers on a port. Neither sees a phone or a laptop.
 
 ## The rules that are easy to break
 
-**The WiFi MAC is the trust boundary.** `POST /alerts/send` first runs
+**The WiFi MAC is the trust boundary.** `POST /alerts/send` hands the request
+to `AlertDispatcher` (`services/alert_dispatch.py`), which first runs
 `AlertService.resolve_targets`, three checks in order — all targets share one
 `wifi_id`, the sender is that network's admin or a member of it (decision D12),
 no target has left the network. Any failure aborts the whole request before
@@ -262,7 +274,7 @@ within `OFFLINE_THRESHOLD_SECONDS` of being put down. Requiring `ONLINE` meant
 a device could only be beeped while somebody was already holding it — the one
 case where nobody needs to. Liveness and membership are different questions and
 only membership is a security one. `is_alertable` is mirrored in
-`web/src/services/device.service.ts` and `frontend/src/utils/helpers.ts`; all
+`web/src/utils/devices.ts` and `frontend/src/utils/helpers.ts`; all
 three change together.
 
 Note the check that is deliberately absent: targets need **not** be owned by
@@ -301,6 +313,13 @@ already rotated, and records on each request whose session it was made under
 else is never sent or replayed, and its refresh never writes tokens over the
 new session.
 
+A refresh token is single-use, with one exception: a retry of the secret the
+last rotation superseded, within `REFRESH_REUSE_GRACE_SECONDS` (60), gets the
+same pair back, because its response was lost (FEAT-003). Successors are
+HMAC-derived under a subkey of `SECRET_KEY`, so rotating `SECRET_KEY` turns any
+retry spanning the rotation into reuse, which ends that session; any other
+reuse ends the session too.
+
 Within either app there is exactly one. A second instance or a bare `fetch`
 bypasses the interceptors and sends requests with no auth token and no
 correlation ID. Every path comes from `API_ROUTES` in `utils/constants.ts` —
@@ -327,6 +346,14 @@ password `AUTH_001`, a refused `AUTH_004`) is an ordinary banner. `VAL_*` on a
 field the screen draws highlights that field; everything else is a banner that
 auto-closes after 5 seconds. Render every entry in the array, not just the
 first.
+
+**WebSocket close 4001 means stop.** A session holds at most
+`WS_MAX_SOCKETS_PER_SESSION` (10) sockets; one more evicts its oldest with
+`WS_SUPERSEDED` = 4001 (mirrored in both apps' `utils/constants.ts`). Neither
+client may reconnect on it, or two tabs at the cap evict each other forever:
+the web shows live updates paused with a Reconnect button, the phone reopens
+only on foreground or pull-to-refresh. Every other close is reconnected with
+backoff.
 
 **Correlation IDs.** One UUID per client session in `X-Correlation-ID`; the
 backend binds it to a `ContextVar` so every log line carries it. Never pass one

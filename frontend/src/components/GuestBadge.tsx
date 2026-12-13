@@ -3,6 +3,7 @@
 import React from 'react';
 import {StyleSheet, Text} from 'react-native';
 
+import {DEVICE_STRINGS} from '@/constants/strings';
 import {borderWidth, colors, radius, spacing, typography} from '@styles/theme';
 
 interface GuestBadgeProps {
@@ -17,12 +18,13 @@ export function GuestBadge({
     return null;
   }
 
-  return <Text style={styles.badge}>GUEST</Text>;
+  return <Text style={styles.badge}>{DEVICE_STRINGS.GUEST}</Text>;
 }
 
 const styles = StyleSheet.create({
   badge: {
     ...typography.badge,
+    textTransform: 'uppercase',
     color: colors.guestText,
     backgroundColor: colors.guestBackground,
     borderWidth: borderWidth.hairline,

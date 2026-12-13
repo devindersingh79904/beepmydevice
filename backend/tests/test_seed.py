@@ -14,7 +14,7 @@ from src.config import settings
 from src.models.device import Device
 from src.models.user import User
 from src.models.wifi_network import WiFiNetwork
-from src.services.auth_service import AuthService
+from src.services.passwords import verify_password
 from src.utils.constants import MIN_PASSWORD_LENGTH, DeviceType, Environment
 from src.utils.validators import is_placeholder_mac
 from tests.conftest import shared_scope
@@ -122,7 +122,7 @@ class TestSeed:
         assert first != second
         assert len(first) >= MIN_PASSWORD_LENGTH
         user = seeded_into.execute(select(User).where(User.email == first_email)).scalar_one()
-        assert AuthService.verify_password(first, user.password_hash)
+        assert verify_password(first, user.password_hash)
 
     def test_the_seeded_admin_can_sign_in(
         self, seeded_into: Session, client: TestClient, capsys: pytest.CaptureFixture[str]

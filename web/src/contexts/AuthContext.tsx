@@ -1,7 +1,7 @@
 /** The signed-in session: the one source of truth for "is anyone signed in". */
 
 import {createContext, useCallback, useContext, useEffect, useMemo, useState} from 'react';
-import type {ReactElement, ReactNode} from 'react';
+import type {Dispatch, ReactElement, ReactNode, SetStateAction} from 'react';
 
 import {AUTH_STRINGS} from '@/constants/strings';
 import * as authService from '@/services/auth.service';
@@ -35,25 +35,16 @@ function sameAccount(a: Session | null, b: Session | null): boolean {
   return a.user_id === b.user_id && a.email === b.email && a.terms_version === b.terms_version;
 }
 
-export function AuthProvider({children}: {children: ReactNode}): ReactElement {
-  const [session, setSession] = useState<Session | null>(null);
-  const [restoring, setRestoring] = useState(true);
-  const [notice, setNotice] = useState<string | null>(null);
-
-  useEffect(() => {
-    setSession(authService.restoreSession());
-    setRestoring(false);
-  }, []);
-
+/**
+ * Keeps `setSession` in step with everything outside this tab's own calls:
+ * the stored session on mount, the interceptor ending it, and other tabs.
+ */
+function useSessionSync(setSession: Dispatch<SetStateAction<Session | null>>): void {
   // The server rejected the token, so unlike signOut there is no logout call.
-  const handleUnauthorized = useCallback(() => {
-    setSession(null);
-  }, []);
-
   useEffect(() => {
-    setUnauthorizedHandler(handleUnauthorized);
+    setUnauthorizedHandler(() => setSession(null));
     return () => setUnauthorizedHandler(null);
-  }, [handleUnauthorized]);
+  }, [setSession]);
 
   // Tabs share one stored session (R-007): follow another tab's sign-in,
   // sign-out, Terms acceptance or refresh rather than acting on a stale copy.
@@ -68,7 +59,20 @@ export function AuthProvider({children}: {children: ReactNode}): ReactElement {
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
+  }, [setSession]);
+}
+
+export function AuthProvider({children}: {children: ReactNode}): ReactElement {
+  const [session, setSession] = useState<Session | null>(null);
+  const [restoring, setRestoring] = useState(true);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSession(authService.restoreSession());
+    setRestoring(false);
   }, []);
+
+  useSessionSync(setSession);
 
   const signIn = useCallback(async (email: string, password: string) => {
     setSession(await authService.login(email, password));

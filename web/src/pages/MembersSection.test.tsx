@@ -3,6 +3,7 @@
 import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 
+import {MEMBER_STRINGS as T} from '@/constants/strings';
 import {MembersSection} from '@/pages/MembersSection';
 import * as networkService from '@/services/network.service';
 import {API_ROUTES} from '@/utils/constants';
@@ -13,7 +14,10 @@ vi.mock('@/utils/api-client', async () => {
 });
 
 const refresh = vi.fn();
-vi.mock('@/contexts/DeviceContext', () => ({useDevices: () => ({refresh})}));
+const devices = vi.hoisted(() => ({revision: 0}));
+vi.mock('@/contexts/DeviceContext', () => ({
+  useDevices: () => ({refresh, revision: devices.revision}),
+}));
 
 const client = await import('@/utils/api-client');
 const get = vi.mocked(client.get);
@@ -42,6 +46,7 @@ async function confirmIn(dialogName: RegExp, button: string): Promise<void> {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  devices.revision = 0;
   serve([], []);
 });
 
@@ -64,8 +69,8 @@ describe('MembersSection', () => {
   it('says so when there is nobody to list', async () => {
     render(<MembersSection />);
 
-    expect(await screen.findByText('No members yet.')).toBeInTheDocument();
-    expect(screen.getByText("You haven't joined anyone else's network.")).toBeInTheDocument();
+    expect(await screen.findByText(T.NO_MEMBERS)).toBeInTheDocument();
+    expect(screen.getByText(T.NO_JOINED)).toBeInTheDocument();
   });
 
   it('removes a member after confirming, and refreshes the device list', async () => {
@@ -73,11 +78,11 @@ describe('MembersSection', () => {
     del.mockResolvedValue({devices_removed: 2});
     render(<MembersSection />);
     expect(await screen.findByText('kid@example.com')).toBeInTheDocument();
-    expect(screen.getByText('2 devices')).toBeInTheDocument();
+    expect(screen.getByText(T.deviceCount(2))).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', {name: 'Remove'}));
+    fireEvent.click(screen.getByRole('button', {name: T.REMOVE_BUTTON}));
     expect(del).not.toHaveBeenCalled();
-    await confirmIn(/Remove kid@example.com/, 'Remove');
+    await confirmIn(/Remove kid@example.com/, T.REMOVE_BUTTON);
 
     expect(del).toHaveBeenCalledWith(API_ROUTES.NETWORK_MEMBER_DETAIL('user-2'));
     expect(refresh).toHaveBeenCalled();
@@ -90,8 +95,8 @@ describe('MembersSection', () => {
     render(<MembersSection />);
     expect(await screen.findByText('Grandma-WiFi')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', {name: 'Leave'}));
-    await confirmIn(/Leave Grandma-WiFi/, 'Leave');
+    fireEvent.click(screen.getByRole('button', {name: T.LEAVE_BUTTON}));
+    await confirmIn(/Leave Grandma-WiFi/, T.LEAVE_BUTTON);
 
     expect(del).toHaveBeenCalledWith(API_ROUTES.NETWORK_MEMBERSHIP_DETAIL('wifi-9'));
     expect(screen.queryByText('Grandma-WiFi')).not.toBeInTheDocument();
@@ -104,8 +109,8 @@ describe('MembersSection', () => {
     render(<MembersSection />);
     await screen.findByText('kid@example.com');
 
-    fireEvent.click(screen.getByRole('button', {name: 'Remove'}));
-    await confirmIn(/Remove kid@example.com/, 'Remove');
+    fireEvent.click(screen.getByRole('button', {name: T.REMOVE_BUTTON}));
+    await confirmIn(/Remove kid@example.com/, T.REMOVE_BUTTON);
 
     await waitFor(() =>
       expect(screen.getByText(/Not a member of this network/)).toBeInTheDocument(),
@@ -119,10 +124,24 @@ describe('MembersSection', () => {
     render(<MembersSection />);
     await screen.findByText('kid@example.com');
 
-    fireEvent.click(screen.getByRole('button', {name: 'Remove'}));
-    fireEvent.click(screen.getByRole('button', {name: 'Cancel'}));
+    fireEvent.click(screen.getByRole('button', {name: T.REMOVE_BUTTON}));
+    fireEvent.click(screen.getByRole('button', {name: T.CANCEL}));
 
     expect(del).not.toHaveBeenCalled();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('reloads both lists when the device context reports a structural change (BE-027)', async () => {
+    serve([], [JOINED]);
+    const {rerender} = render(<MembersSection />);
+    expect(await screen.findByText('Grandma-WiFi')).toBeInTheDocument();
+
+    // Grandma's admin removed this account: the frame bumps the revision.
+    serve([], []);
+    devices.revision += 1;
+    rerender(<MembersSection />);
+
+    await waitFor(() => expect(screen.queryByText('Grandma-WiFi')).not.toBeInTheDocument());
+    expect(screen.getByText(T.NO_JOINED)).toBeInTheDocument();
   });
 });

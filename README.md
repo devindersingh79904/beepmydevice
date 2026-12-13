@@ -46,8 +46,10 @@ as the proximity check: you can only ring devices that are already within earsho
   alerts; guests can only receive them. Joining needs a one-time invite code, and
   network membership is verified server-side on every request
 - **WiFi discovery** — the phone scans for TVs, printers and speakers that advertise on
-  the network and the web dashboard lists them (partial by nature: phones and laptops
-  stay hidden)
+  the network, and both the phone and the web dashboard list them (partial by nature:
+  phones and laptops stay hidden)
+- **Your network, named** — both apps show the network (SSID, router BSSIDs, members),
+  and its admin can rename it
 - **Push-based delivery** — Firebase Cloud Messaging (Android) and APNs (iOS); no local
   network daemon required
 - **Alert history** — every alert is logged with each device's outcome: sent, failed,
@@ -94,7 +96,7 @@ beepmydevice/
 │   │   ├── services/     All business logic (auth, device, alert, push, ws)
 │   │   ├── routes/       HTTP + WebSocket endpoints (thin)
 │   │   ├── middleware/   Auth and request/response logging
-│   │   └── utils/        Logger, response envelope, validators, constants
+│   │   └── utils/        Logger, response envelope, errors, validators, constants
 │   ├── tests/            pytest suite
 │   ├── migrations/       Alembic versions
 │   ├── docker/           Dockerfile + docker-compose

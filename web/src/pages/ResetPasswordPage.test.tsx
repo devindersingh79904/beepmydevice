@@ -4,6 +4,8 @@ import {act, fireEvent, render, screen} from '@testing-library/react';
 import {MemoryRouter, Route, Routes} from 'react-router-dom';
 import {beforeEach, describe, expect, it} from 'vitest';
 
+import {RESET_PASSWORD_STRINGS} from '@/constants/strings';
+
 import {ResetPasswordPage} from '@/pages/ResetPasswordPage';
 import {serveApi} from '@/test/api';
 import {API_ROUTES, ROUTES, STORAGE_KEYS} from '@/utils/constants';
@@ -20,10 +22,10 @@ function renderAt(url: string): void {
 }
 
 async function choose(password: string, confirm = password): Promise<void> {
-  fireEvent.change(screen.getByLabelText('New password'), {target: {value: password}});
-  fireEvent.change(screen.getByLabelText('Confirm password'), {target: {value: confirm}});
+  fireEvent.change(screen.getByLabelText(RESET_PASSWORD_STRINGS.NEW_LABEL), {target: {value: password}});
+  fireEvent.change(screen.getByLabelText(RESET_PASSWORD_STRINGS.CONFIRM_LABEL), {target: {value: confirm}});
   await act(async () => {
-    fireEvent.click(screen.getByRole('button', {name: 'Set password'}));
+    fireEvent.click(screen.getByRole('button', {name: RESET_PASSWORD_STRINGS.SUBMIT}));
   });
 }
 
@@ -36,8 +38,8 @@ describe('ResetPasswordPage', () => {
     renderAt(ROUTES.RESET_PASSWORD);
 
     expect(screen.getByRole('alert')).toHaveTextContent(/link is incomplete/);
-    expect(screen.queryByLabelText('New password')).not.toBeInTheDocument();
-    expect(screen.getByRole('link', {name: 'Go to sign in'})).toHaveAttribute('href', ROUTES.LOGIN);
+    expect(screen.queryByLabelText(RESET_PASSWORD_STRINGS.NEW_LABEL)).not.toBeInTheDocument();
+    expect(screen.getByRole('link', {name: RESET_PASSWORD_STRINGS.TO_SIGN_IN})).toHaveAttribute('href', ROUTES.LOGIN);
   });
 
   it('sets the password and confirms', async () => {
@@ -54,7 +56,7 @@ describe('ResetPasswordPage', () => {
       },
     ]);
     expect(screen.getByRole('status')).toHaveTextContent(/password was changed/);
-    expect(screen.getByRole('link', {name: 'Go to sign in'})).toBeInTheDocument();
+    expect(screen.getByRole('link', {name: RESET_PASSWORD_STRINGS.TO_SIGN_IN})).toBeInTheDocument();
   });
 
   it('checks length and confirmation before spending the link', async () => {
@@ -62,10 +64,10 @@ describe('ResetPasswordPage', () => {
     renderAt(`${ROUTES.RESET_PASSWORD}?token=abc`);
 
     await choose('short');
-    expect(screen.getByRole('alert')).toHaveTextContent('Use at least 8 characters.');
+    expect(screen.getByRole('alert')).toHaveTextContent(RESET_PASSWORD_STRINGS.tooShort(8));
 
     await choose('long-enough-1', 'long-enough-2');
-    expect(screen.getByRole('alert')).toHaveTextContent('The two passwords do not match.');
+    expect(screen.getByRole('alert')).toHaveTextContent(RESET_PASSWORD_STRINGS.MISMATCH);
 
     expect(requests).toHaveLength(0);
   });
@@ -81,7 +83,7 @@ describe('ResetPasswordPage', () => {
     await choose('new-password-1');
 
     expect(screen.getByRole('alert')).toHaveTextContent('This reset link has expired.');
-    expect(screen.queryByLabelText('New password')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(RESET_PASSWORD_STRINGS.NEW_LABEL)).not.toBeInTheDocument();
     expect(getItem(STORAGE_KEYS.AUTH_TOKEN)).toBe('jwt');
   });
 
@@ -95,6 +97,6 @@ describe('ResetPasswordPage', () => {
     await choose('new-password-1');
 
     expect(screen.getByRole('alert')).toHaveTextContent('Password too weak');
-    expect(screen.getByLabelText('New password')).toBeInTheDocument();
+    expect(screen.getByLabelText(RESET_PASSWORD_STRINGS.NEW_LABEL)).toBeInTheDocument();
   });
 });

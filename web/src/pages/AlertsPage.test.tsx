@@ -3,6 +3,8 @@
 import {fireEvent, render, screen, within} from '@testing-library/react';
 import {describe, expect, it, vi} from 'vitest';
 
+import {ALERT_STRINGS, ALERTS_PAGE_STRINGS, DELIVERY_STATUS_LABEL} from '@/constants/strings';
+
 import {AlertsPage} from '@/pages/AlertsPage';
 import type {AlertLog, Device} from '@/types/models';
 
@@ -56,31 +58,31 @@ vi.mock('@/hooks/useAlerts', () => ({
 
 function openDetails(index: number): HTMLElement {
   render(<AlertsPage />);
-  const view = screen.getAllByRole('button', {name: 'View'})[index];
+  const view = screen.getAllByRole('button', {name: ALERTS_PAGE_STRINGS.VIEW})[index];
   if (view === undefined) {
     throw new Error('no View button');
   }
   fireEvent.click(view);
-  return screen.getByRole('dialog', {name: 'Alert details'});
+  return screen.getByRole('dialog', {name: ALERTS_PAGE_STRINGS.DETAIL_TITLE});
 }
 
 describe('AlertsPage details', () => {
   it('shows received, notifications off and failed per device', () => {
     const dialog = openDetails(0);
-    const list = within(dialog).getByRole('list', {name: 'Sent to'});
+    const list = within(dialog).getByRole('list', {name: ALERT_STRINGS.SENT_TO});
 
     const row = (name: string): HTMLElement =>
       within(list).getByText(name).closest('li') as HTMLElement;
-    expect(row('Pixel 8')).toHaveTextContent('Received');
-    expect(row('Kitchen iPad')).toHaveTextContent('Notifications off');
-    expect(row('Work laptop')).toHaveTextContent('Failed (ALERT_004)');
+    expect(row('Pixel 8')).toHaveTextContent(DELIVERY_STATUS_LABEL.RECEIVED);
+    expect(row('Kitchen iPad')).toHaveTextContent(DELIVERY_STATUS_LABEL.SUPPRESSED);
+    expect(row('Work laptop')).toHaveTextContent(`${DELIVERY_STATUS_LABEL.FAILED} (ALERT_004)`);
     expect(dialog).not.toHaveTextContent(/Phase 1/);
   });
 
   it('says when an alert predates per-device records', () => {
     const dialog = openDetails(1);
 
-    expect(dialog).toHaveTextContent('Not recorded');
+    expect(dialog).toHaveTextContent(ALERT_STRINGS.LEGACY_DELIVERY);
     expect(dialog).toHaveTextContent(/predates per-device records/);
   });
 });
@@ -88,7 +90,7 @@ describe('AlertsPage details', () => {
 describe('AlertsPage outcome filter', () => {
   function filterBy(label: string): void {
     render(<AlertsPage />);
-    fireEvent.change(screen.getByLabelText('Target outcome'), {
+    fireEvent.change(screen.getByLabelText(ALERT_STRINGS.OUTCOME_FILTER_LABEL), {
       target: {value: (screen.getByRole('option', {name: label}) as HTMLOptionElement).value},
     });
   }
@@ -96,19 +98,19 @@ describe('AlertsPage outcome filter', () => {
   it('finds alerts with a target that had notifications off', () => {
     filterBy('Notifications off');
 
-    expect(screen.getAllByRole('button', {name: 'View'})).toHaveLength(1);
+    expect(screen.getAllByRole('button', {name: ALERTS_PAGE_STRINGS.VIEW})).toHaveLength(1);
     expect(screen.getByText('Pixel 8, Kitchen iPad, Work laptop')).toBeInTheDocument();
   });
 
   it('finds received alerts from deliveries, and older alerts by their status', () => {
     filterBy('Received');
-    expect(screen.getAllByRole('button', {name: 'View'})).toHaveLength(1);
+    expect(screen.getAllByRole('button', {name: ALERTS_PAGE_STRINGS.VIEW})).toHaveLength(1);
   });
 
   it('keeps an older SENT alert under Sent', () => {
     filterBy('Sent');
     // RECEIVED has no SENT delivery; LEGACY is SENT overall.
-    expect(screen.getAllByRole('button', {name: 'View'})).toHaveLength(1);
+    expect(screen.getAllByRole('button', {name: ALERTS_PAGE_STRINGS.VIEW})).toHaveLength(1);
     expect(screen.getByRole('cell', {name: 'Pixel 8'})).toBeInTheDocument();
   });
 });

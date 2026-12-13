@@ -3,6 +3,7 @@
 import React from 'react';
 import {Image, StyleSheet, View} from 'react-native';
 
+import {COMMON_STRINGS} from '@/constants/strings';
 import {borderWidth, colors, radius, sizes} from '@styles/theme';
 
 // Metro picks the @2x/@3x variant for the device automatically.
@@ -22,7 +23,7 @@ export function Logo({variant = 'splash'}: LogoProps): React.JSX.Element {
     <View
       accessible
       accessibilityRole="image"
-      accessibilityLabel="BeepMyDevice"
+      accessibilityLabel={COMMON_STRINGS.APP_NAME}
       style={[
         styles.tile,
         {width: tile, height: tile},

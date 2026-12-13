@@ -3,9 +3,7 @@
  * mobile app are marked, and change in every place at once.
  */
 
-import type {AlertStatus, DeliveryStatus, DeviceStatus, DeviceType} from '@/types/models';
-
-/** API paths. Canvas features with no endpoint (profile, network rename) are not drawn. */
+/** API paths. Canvas features with no endpoint (profile, custom message) are not drawn. */
 export const API_ROUTES = {
   REGISTER: '/auth/register',
   LOGIN: '/auth/login',
@@ -31,7 +29,11 @@ export const API_ROUTES = {
   NETWORK_MEMBER_DETAIL: (userId: string): string => `/networks/members/${userId}`,
   NETWORK_MEMBERSHIPS: '/networks/memberships',
   NETWORK_MEMBERSHIP_DETAIL: (wifiId: string): string => `/networks/memberships/${wifiId}`,
+  NETWORK_CURRENT: '/networks/current',
 } as const;
+
+/** Longest network name PATCH /networks/current accepts. Shared with the backend. */
+export const NETWORK_NAME_MAX_LENGTH = 64;
 
 /** Symbols in an invite code, separators excluded. Must match INVITE_CODE_LENGTH on the backend. */
 export const INVITE_CODE_LENGTH = 10;
@@ -85,9 +87,28 @@ export const MAX_ALERT_TARGETS = MAX_PAGE_SIZE;
 
 export const BANNER_AUTO_DISMISS_MS = 5_000;
 
+/** Rows of one device's alert history per page in its details (FEAT-013). */
+export const DEVICE_HISTORY_PAGE_SIZE = 10;
+
+/**
+ * What GET /devices/{id} answers once the caller may no longer see a device:
+ * DEVICE_001 it was removed, AUTH_004 it, or the caller, left the network.
+ */
+export const DEVICE_GONE_CODES: readonly string[] = ['DEVICE_001', 'AUTH_004'];
+
 /** Status-socket reconnect backoff: doubles from the floor up to the cap. */
 export const WS_RECONNECT_MIN_MS = 1_000;
 export const WS_RECONNECT_MAX_MS = 30_000;
+
+/**
+ * The application close code the server sends a status socket it evicted
+ * because the same session opened too many (BE-030, the per-session cap): the
+ * session is live in another tab or window. Not reconnected automatically,
+ * or two tabs would evict each other forever. Mirrored in
+ * `backend/src/utils/constants.py` and `frontend/src/utils/constants.ts`;
+ * change all three together.
+ */
+export const WS_SUPERSEDED = 4001;
 
 /**
  * The `type` of a /ws/status frame. Shared with the backend (`WsEvent`) and the
@@ -106,6 +127,9 @@ export const BATTERY_LOW_THRESHOLD = 20;
 
 export const ACTIVITY_WINDOW_DAYS = 7;
 
+/** Rows of the alert-activity sample the Activity screen lists as recent. */
+export const RECENT_ACTIVITY_ROWS = 8;
+
 /** Alert rows the Activity screen aggregates over; there is no statistics endpoint. */
 export const ACTIVITY_SAMPLE_SIZE = MAX_PAGE_SIZE;
 
@@ -123,34 +147,6 @@ export const STORAGE_KEYS = {
   REFRESH_LEASE: 'bmd.auth.refresh.lease',
   CORRELATION_ID: 'bmd.correlation.id',
 } as const;
-
-export const DEVICE_TYPE_LABEL: Record<DeviceType, string> = {
-  ios: 'iOS',
-  android: 'Android',
-  windows: 'Windows',
-  macos: 'macOS',
-};
-
-export const DEVICE_STATUS_LABEL: Record<DeviceStatus, string> = {
-  ONLINE: 'Online',
-  OFFLINE: 'Offline',
-  UNKNOWN: 'Off network',
-};
-
-export const ALERT_STATUS_LABEL: Record<AlertStatus, string> = {
-  SENT: 'Sent',
-  RECEIVED: 'Received',
-  FAILED: 'Failed',
-};
-
-/** One target's outcome. SUPPRESSED is worded as the reason: it is not a failure. */
-export const DELIVERY_STATUS_LABEL: Record<DeliveryStatus, string> = {
-  PENDING: 'Pending',
-  SENT: 'Sent',
-  RECEIVED: 'Received',
-  FAILED: 'Failed',
-  SUPPRESSED: 'Notifications off',
-};
 
 /* --- time ---------------------------------------------------------------- */
 

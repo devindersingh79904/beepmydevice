@@ -26,11 +26,17 @@ import {
   SkeletonCard,
   Toast,
 } from '@components/index';
-import {ALERT_OUTCOME_TOASTS, DASHBOARD_STRINGS} from '@/constants/strings';
+import {
+  ALERT_OUTCOME_TOASTS,
+  DASHBOARD_STRINGS,
+  DISCOVERED_STRINGS,
+  OFFLINE_STRINGS,
+} from '@/constants/strings';
 import {useAlerts} from '@hooks/useAlerts';
 import {useAuth} from '@hooks/useAuth';
 import {useDevices} from '@hooks/useDevices';
 import {useErrors} from '@hooks/useErrors';
+import {useIsOnline} from '@hooks/useIsOnline';
 import {useNetworkScan} from '@hooks/useNetworkScan';
 import {useRegistration} from '@hooks/useRegistration';
 import {useRunSafely} from '@hooks/useRunSafely';
@@ -45,6 +51,17 @@ const SKELETON_KEYS = ['a', 'b', 'c'] as const;
 
 type Navigation = NativeStackNavigationProp<AppStackParamList, 'Dashboard'>;
 
+/**
+ * The header's network line. Offline it says so, as the banner does, rather
+ * than naming the network the phone was last on: it may have left it.
+ */
+function networkLine(networkName: string | null, isOnline: boolean): string {
+  if (!isOnline) {
+    return OFFLINE_STRINGS.TITLE;
+  }
+  return networkName ?? DASHBOARD_STRINGS.FINDING_NETWORK;
+}
+
 function NetworkSummary({
   networkName,
   online,
@@ -56,12 +73,17 @@ function NetworkSummary({
   total: number;
   isConnected: boolean;
 }): React.JSX.Element {
+  const isOnline = useIsOnline();
   return (
     <View style={styles.summary}>
-      <Icon name="wifi" size={sizes.iconSm} color={colors.primary} />
+      <Icon
+        name={isOnline ? 'wifi' : 'wifi-off'}
+        size={sizes.iconSm}
+        color={colors.primary}
+      />
       <View>
         <Text style={styles.networkName}>
-          {networkName ?? DASHBOARD_STRINGS.FINDING_NETWORK}
+          {networkLine(networkName, isOnline)}
         </Text>
         {/* A dropped socket is routine, so it is a status, not an error. */}
         <Text style={styles.deviceCount}>
@@ -73,23 +95,18 @@ function NetworkSummary({
   );
 }
 
-export function DashboardScreen(): React.JSX.Element {
-  const navigation = useNavigation<Navigation>();
-  const {user} = useAuth();
-  const {devices, networkName, isLoading, isRefreshing, refresh} = useDevices();
-  const {errors, clearErrors} = useErrors();
-  const {isSending, sendAlert} = useAlerts();
-  const {toast, showToast, dismissToast} = useToast();
-  const {isConnected} = useWebSocket(true);
-  const notices = useSetupNotices();
+type ShowToast = ReturnType<typeof useToast>['showToast'];
 
-  const [target, setTarget] = useState<Device | null>(null);
+/** Scan this WiFi, say how many were found, and link to the list (FEAT-007). */
+function ScanFooter({
+  showToast,
+  onOpenDiscovered,
+}: {
+  showToast: ShowToast;
+  onOpenDiscovered: () => void;
+}): React.JSX.Element {
   const {isScanning, scan} = useNetworkScan();
-  // Only an admin's scan is accepted; unknown (an older API) still shows it.
-  const {isNetworkAdmin} = useRegistration();
-  const canScan = isNetworkAdmin !== false;
   const runSafely = useRunSafely();
-  const onRefresh = (): void => runSafely(refresh);
 
   const onScan = async (): Promise<void> => {
     const found = await scan();
@@ -97,25 +114,50 @@ export function DashboardScreen(): React.JSX.Element {
       showToast('error', DASHBOARD_STRINGS.SCAN_FAILED);
       return;
     }
-    showToast(
-      'success',
-      found === 1 ? 'Found 1 device' : `Found ${found} devices`,
-    );
+    showToast('success', DASHBOARD_STRINGS.found(found));
   };
 
-  const onlineCount = devices.filter(
-    device => device.status === 'ONLINE',
-  ).length;
+  return (
+    <View style={styles.scan}>
+      <Button
+        label={isScanning ? DASHBOARD_STRINGS.SCANNING : DASHBOARD_STRINGS.SCAN}
+        variant="secondary"
+        disabled={isScanning}
+        onPress={() => runSafely(onScan)}
+      />
+      <Button
+        label={DISCOVERED_STRINGS.DASHBOARD_LINK}
+        variant="ghost"
+        onPress={onOpenDiscovered}
+      />
+      <Text style={styles.scanNote}>{DASHBOARD_STRINGS.SCAN_NOTE}</Text>
+    </View>
+  );
+}
 
-  const onSendAlert = (deviceId: string): void => {
+interface DashboardAlert {
+  target: Device | null;
+  open: (deviceId: string) => void;
+  close: () => void;
+  confirm: () => Promise<void>;
+}
+
+/** The device being confirmed for an alert, and sending it. */
+function useDashboardAlert(
+  devices: Device[],
+  showToast: ShowToast,
+): DashboardAlert {
+  const {sendAlert} = useAlerts();
+  const [target, setTarget] = useState<Device | null>(null);
+
+  const open = (deviceId: string): void => {
     const device = devices.find(item => item.device_id === deviceId);
-    if (device === undefined) {
-      return;
+    if (device !== undefined) {
+      setTarget(device);
     }
-    setTarget(device);
   };
 
-  const onConfirmAlert = async (): Promise<void> => {
+  const confirm = async (): Promise<void> => {
     if (target === null) {
       return;
     }
@@ -124,93 +166,139 @@ export function DashboardScreen(): React.JSX.Element {
     showToast(outcome.tone, outcome.text);
   };
 
+  return {target, open, close: () => setTarget(null), confirm};
+}
+
+function DashboardHeader({
+  navigation,
+}: {
+  navigation: Navigation;
+}): React.JSX.Element {
+  const {user} = useAuth();
+  const {devices, networkName} = useDevices();
+  const {isConnected} = useWebSocket(true);
+  const online = devices.filter(device => device.status === 'ONLINE').length;
+
+  return (
+    <ScreenHeader
+      leading={
+        <NetworkSummary
+          networkName={networkName}
+          online={online}
+          total={devices.length}
+          isConnected={isConnected}
+        />
+      }
+      trailing={
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={DASHBOARD_STRINGS.OPEN_SETTINGS}
+          onPress={() => navigation.navigate('Settings')}>
+          <Avatar name={user?.email ?? DASHBOARD_STRINGS.AVATAR_FALLBACK} />
+        </Pressable>
+      }
+    />
+  );
+}
+
+interface DeviceListProps {
+  navigation: Navigation;
+  onSendAlert: (deviceId: string) => void;
+  footer: React.ReactElement | undefined;
+}
+
+function DeviceList({
+  navigation,
+  onSendAlert,
+  footer,
+}: DeviceListProps): React.JSX.Element {
+  const {devices, isLoading, isRefreshing, refresh} = useDevices();
+  const runSafely = useRunSafely();
+  const onRefresh = (): void => runSafely(refresh);
+
+  if (isLoading) {
+    return (
+      <View style={styles.list}>
+        {SKELETON_KEYS.map(key => (
+          <SkeletonCard key={key} />
+        ))}
+      </View>
+    );
+  }
+  return (
+    <FlatList
+      data={devices}
+      keyExtractor={device => device.device_id}
+      contentContainerStyle={
+        devices.length === 0 ? styles.emptyList : styles.list
+      }
+      refreshControl={
+        <RefreshControl
+          refreshing={isRefreshing}
+          onRefresh={onRefresh}
+          tintColor={colors.primary}
+        />
+      }
+      ListEmptyComponent={
+        <EmptyState
+          icon="smartphone"
+          title={DASHBOARD_STRINGS.EMPTY_TITLE}
+          message={DASHBOARD_STRINGS.EMPTY_MESSAGE}
+          actionLabel={DASHBOARD_STRINGS.REFRESH}
+          onAction={onRefresh}
+        />
+      }
+      renderItem={({item}) => (
+        <DeviceCard
+          device={item}
+          onPress={deviceId => navigation.navigate('DeviceDetail', {deviceId})}
+          onSendAlert={onSendAlert}
+        />
+      )}
+      ListFooterComponent={footer}
+    />
+  );
+}
+
+export function DashboardScreen(): React.JSX.Element {
+  const navigation = useNavigation<Navigation>();
+  const {devices, networkName} = useDevices();
+  const {errors, clearErrors} = useErrors();
+  const {isSending} = useAlerts();
+  const {toast, showToast, dismissToast} = useToast();
+  const notices = useSetupNotices();
+  const alert = useDashboardAlert(devices, showToast);
+  // Only an admin's scan is accepted; unknown (an older API) still shows it.
+  const {isNetworkAdmin} = useRegistration();
+  const runSafely = useRunSafely();
+
   return (
     <Screen>
-      <ScreenHeader
-        leading={
-          <NetworkSummary
-            networkName={networkName}
-            online={onlineCount}
-            total={devices.length}
-            isConnected={isConnected}
-          />
-        }
-        trailing={
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Open settings"
-            onPress={() => navigation.navigate('Settings')}>
-            <Avatar name={user?.email ?? 'Account'} />
-          </Pressable>
-        }
-      />
+      <DashboardHeader navigation={navigation} />
       <View style={styles.body}>
         <ErrorAlert errors={errors} onDismiss={clearErrors} />
         <PermissionNotices notices={notices} />
-        {isLoading ? (
-          <View style={styles.list}>
-            {SKELETON_KEYS.map(key => (
-              <SkeletonCard key={key} />
-            ))}
-          </View>
-        ) : (
-          <FlatList
-            data={devices}
-            keyExtractor={device => device.device_id}
-            contentContainerStyle={
-              devices.length === 0 ? styles.emptyList : styles.list
-            }
-            refreshControl={
-              <RefreshControl
-                refreshing={isRefreshing}
-                onRefresh={onRefresh}
-                tintColor={colors.primary}
+        <DeviceList
+          navigation={navigation}
+          onSendAlert={alert.open}
+          footer={
+            isNetworkAdmin === false ? undefined : (
+              <ScanFooter
+                showToast={showToast}
+                onOpenDiscovered={() => navigation.navigate('Discovered')}
               />
-            }
-            ListEmptyComponent={
-              <EmptyState
-                icon="smartphone"
-                title="No devices found"
-                message="Make sure your devices are connected to the same WiFi network."
-                actionLabel="Refresh"
-                onAction={onRefresh}
-              />
-            }
-            renderItem={({item}) => (
-              <DeviceCard
-                device={item}
-                onPress={deviceId =>
-                  navigation.navigate('DeviceDetail', {deviceId})
-                }
-                onSendAlert={onSendAlert}
-              />
-            )}
-            ListFooterComponent={
-              canScan ? (
-                <View style={styles.scan}>
-                  <Button
-                    label={isScanning ? 'Scanning…' : 'Scan this WiFi'}
-                    variant="secondary"
-                    disabled={isScanning}
-                    onPress={() => runSafely(onScan)}
-                  />
-                  <Text style={styles.scanNote}>
-                    {DASHBOARD_STRINGS.SCAN_NOTE}
-                  </Text>
-                </View>
-              ) : undefined
-            }
-          />
-        )}
+            )
+          }
+        />
         <Toast toast={toast} onDismiss={dismissToast} />
       </View>
       <AlertModal
-        device={target}
-        visible={target !== null}
+        device={alert.target}
+        visible={alert.target !== null}
         isSending={isSending}
         networkName={networkName ?? undefined}
-        onConfirm={() => runSafely(onConfirmAlert)}
-        onCancel={() => setTarget(null)}
+        onConfirm={() => runSafely(alert.confirm)}
+        onCancel={alert.close}
       />
     </Screen>
   );

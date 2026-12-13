@@ -8,7 +8,9 @@ import React, {
   useMemo,
   useRef,
   useState,
+  type Dispatch,
   type ReactNode,
+  type SetStateAction,
 } from 'react';
 
 import {TERMS_VERSION} from '@/constants/legal';
@@ -19,6 +21,7 @@ import type {
   RegisterRequest,
   User,
 } from '@/types/user';
+import {useAsyncAction} from '@hooks/useAsyncAction';
 import * as authService from '@services/auth';
 import {isApiErrorArray} from '@services/api';
 import {setUnauthorizedHandler} from '@utils/api-client';
@@ -46,13 +49,25 @@ interface AuthProviderProps {
   children: ReactNode;
 }
 
-export function AuthProvider({children}: AuthProviderProps): React.JSX.Element {
-  const errorContext = useContext(ErrorContext);
+interface StoredSession {
+  user: User | null;
+  setUser: Dispatch<SetStateAction<User | null>>;
+  token: string | null;
+  setToken: (token: string | null) => void;
+  isLoading: boolean;
+  /** Storage is cleared by the caller. */
+  forgetSession: () => void;
+}
+
+/**
+ * The session in React state: restored from storage on mount, and torn down
+ * when the api-client reports AUTH_002/AUTH_003.
+ */
+function useStoredSession(): StoredSession {
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [isLoading, setLoading] = useState(true);
 
-  /** Storage is cleared by the caller. */
   const forgetSession = useCallback((): void => {
     setUser(null);
     setToken(null);
@@ -86,21 +101,43 @@ export function AuthProvider({children}: AuthProviderProps): React.JSX.Element {
     return (): void => setUnauthorizedHandler(null);
   }, [forgetSession]);
 
-  const attempt = useCallback(
-    async (action: () => Promise<void>): Promise<void> => {
-      try {
-        await action();
-      } catch (error) {
-        if (isApiErrorArray(error)) {
-          errorContext?.showErrors(error);
-          return;
-        }
-        throw error;
+  return {user, setUser, token, setToken, isLoading, forgetSession};
+}
+
+type Attempt = (action: () => Promise<void>) => Promise<void>;
+
+/**
+ * Runs an account call: an ApiError[] goes to the banner (when there is one)
+ * and resolves; anything else is a bug and rejects (QUAL-019).
+ */
+function useAttempt(): Attempt {
+  const errorContext = useContext(ErrorContext);
+  const report = useCallback(
+    (error: unknown): void => {
+      if (isApiErrorArray(error)) {
+        errorContext?.showErrors(error);
+        return;
       }
+      throw error;
     },
     [errorContext],
   );
+  const {run} = useAsyncAction(report);
+  return useCallback(
+    async (action: () => Promise<void>): Promise<void> => {
+      await run(action);
+    },
+    [run],
+  );
+}
 
+type SessionActions = Pick<AuthContextValue, 'login' | 'register' | 'logout'>;
+
+function useSessionActions(
+  session: StoredSession,
+  attempt: Attempt,
+): SessionActions {
+  const {setToken, setUser, forgetSession} = session;
   /**
    * Token and user land in one render. Set apart, one render had a session
    * with no user, read as unaccepted terms, so a new account was asked to
@@ -114,7 +151,7 @@ export function AuthProvider({children}: AuthProviderProps): React.JSX.Element {
         setToken(issued.token);
         setUser(signedIn);
       }),
-    [attempt],
+    [attempt, setToken, setUser],
   );
 
   const login = useCallback(
@@ -134,6 +171,16 @@ export function AuthProvider({children}: AuthProviderProps): React.JSX.Element {
     forgetSession();
   }, [forgetSession]);
 
+  return {login, register, logout};
+}
+
+type AccountActions = Pick<AuthContextValue, 'acceptTerms' | 'deleteAccount'>;
+
+function useAccountActions(
+  session: StoredSession,
+  attempt: Attempt,
+): AccountActions {
+  const {user, setUser, forgetSession} = session;
   // Read by acceptTerms when its request returns, which may be after a switch.
   const userRef = useRef(user);
   useEffect(() => {
@@ -156,7 +203,7 @@ export function AuthProvider({children}: AuthProviderProps): React.JSX.Element {
             : (updated ?? {...current, terms_version: TERMS_VERSION}),
         );
       }),
-    [attempt],
+    [attempt, setUser],
   );
 
   const deleteAccount = useCallback(
@@ -167,6 +214,16 @@ export function AuthProvider({children}: AuthProviderProps): React.JSX.Element {
       }),
     [attempt, forgetSession],
   );
+
+  return {acceptTerms, deleteAccount};
+}
+
+export function AuthProvider({children}: AuthProviderProps): React.JSX.Element {
+  const session = useStoredSession();
+  const attempt = useAttempt();
+  const {login, register, logout} = useSessionActions(session, attempt);
+  const {acceptTerms, deleteAccount} = useAccountActions(session, attempt);
+  const {user, token, isLoading} = session;
 
   const value = useMemo(
     (): AuthContextValue => ({

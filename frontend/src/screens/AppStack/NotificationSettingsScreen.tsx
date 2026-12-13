@@ -38,21 +38,20 @@ type Navigation = NativeStackNavigationProp<
   'NotificationSettings'
 >;
 
-export function NotificationSettingsScreen(): React.JSX.Element {
-  const navigation = useNavigation<Navigation>();
-  const {preferences, isLoading, setPreference} = usePreferences();
-  const {errors, clearErrors} = useErrors();
-  const {toast, showToast, dismissToast} = useToast();
-  const runSafely = useRunSafely();
-  const {
-    notificationStatus,
-    fixNotifications,
-    deliveryChecks,
-    fixPausing,
-    allowDnd,
-  } = useRegistration();
-  const isSystemOn = notificationStatus === 'granted';
+interface SilentDraft {
+  alertOnSilent: boolean;
+  isDirty: boolean;
+  isSaving: boolean;
+  isLoading: boolean;
+  onToggle: (value: boolean) => void;
+  onSave: () => Promise<void>;
+}
 
+/** The "Alert even on silent mode" edit, held until Save. */
+function useSilentDraft(
+  showToast: ReturnType<typeof useToast>['showToast'],
+): SilentDraft {
+  const {preferences, isLoading, setPreference} = usePreferences();
   const [alertOnSilent, setAlertOnSilent] = useState(
     preferences.alert_on_silent,
   );
@@ -89,27 +88,95 @@ export function NotificationSettingsScreen(): React.JSX.Element {
     }
   };
 
+  return {alertOnSilent, isDirty, isSaving, isLoading, onToggle, onSave};
+}
+
+function SystemNotificationsRow({
+  isSystemOn,
+  onFix,
+}: {
+  isSystemOn: boolean;
+  onFix: () => void;
+}): React.JSX.Element {
+  return (
+    <SettingsRow
+      label={SETUP_STRINGS.SYSTEM_NOTIFICATIONS}
+      subLabel={isSystemOn ? undefined : SETUP_STRINGS.SYSTEM_OFF_SUB}
+      value={isSystemOn ? SETUP_STRINGS.SYSTEM_ON : SETUP_STRINGS.SYSTEM_OFF}
+      icon="bell"
+      onPress={isSystemOn ? undefined : onFix}
+    />
+  );
+}
+
+function AlertBehaviorSection({
+  draft,
+  onSave,
+}: {
+  draft: SilentDraft;
+  onSave: () => void;
+}): React.JSX.Element {
+  const {alertOnSilent, isDirty, isSaving, isLoading, onToggle} = draft;
+  return (
+    <>
+      <SettingsSectionHeader>{N.SECTION_BEHAVIOR}</SettingsSectionHeader>
+      <SettingsRow
+        label={N.ON_SILENT_LABEL}
+        subLabel={N.ON_SILENT_SUB}
+        onPress={() => onToggle(!alertOnSilent)}
+        accessory={
+          <Checkbox
+            checked={alertOnSilent}
+            onChange={onToggle}
+            accessibilityLabel={N.ON_SILENT_LABEL}
+          />
+        }
+      />
+      {alertOnSilent ? (
+        <View style={styles.info}>
+          <Text style={styles.infoText}>{N.ON_SILENT_INFO}</Text>
+        </View>
+      ) : null}
+      <View style={styles.save}>
+        <Button
+          label={isSaving ? N.SAVING : N.SAVE}
+          variant="primary"
+          onPress={onSave}
+          disabled={!isDirty || isSaving || isLoading}
+        />
+      </View>
+    </>
+  );
+}
+
+export function NotificationSettingsScreen(): React.JSX.Element {
+  const navigation = useNavigation<Navigation>();
+  const {errors, clearErrors} = useErrors();
+  const {toast, showToast, dismissToast} = useToast();
+  const runSafely = useRunSafely();
+  const {
+    notificationStatus,
+    fixNotifications,
+    deliveryChecks,
+    fixPausing,
+    allowDnd,
+  } = useRegistration();
+  const draft = useSilentDraft(showToast);
+
   return (
     <Screen>
       <ScreenHeader title={N.TITLE} onBack={navigation.goBack} />
       <View style={styles.body}>
         <ErrorAlert errors={errors} onDismiss={clearErrors} />
         <ScrollView contentContainerStyle={styles.scroll}>
-          <SettingsRow
-            label={SETUP_STRINGS.SYSTEM_NOTIFICATIONS}
-            subLabel={isSystemOn ? undefined : SETUP_STRINGS.SYSTEM_OFF_SUB}
-            value={
-              isSystemOn ? SETUP_STRINGS.SYSTEM_ON : SETUP_STRINGS.SYSTEM_OFF
-            }
-            icon="bell"
-            onPress={
-              isSystemOn ? undefined : (): void => runSafely(fixNotifications)
-            }
+          <SystemNotificationsRow
+            isSystemOn={notificationStatus === 'granted'}
+            onFix={() => runSafely(fixNotifications)}
           />
           {deliveryChecks !== null ? (
             <DeliveryRows
               checks={deliveryChecks}
-              showDnd={alertOnSilent}
+              showDnd={draft.alertOnSilent}
               onFixPausing={() => runSafely(fixPausing)}
               onAllowDnd={() => runSafely(allowDnd)}
               onOpenBatteryHelp={() =>
@@ -117,34 +184,10 @@ export function NotificationSettingsScreen(): React.JSX.Element {
               }
             />
           ) : null}
-          <SettingsSectionHeader>{N.SECTION_BEHAVIOR}</SettingsSectionHeader>
-          <SettingsRow
-            label={N.ON_SILENT_LABEL}
-            subLabel={N.ON_SILENT_SUB}
-            onPress={() => onToggle(!alertOnSilent)}
-            accessory={
-              <Checkbox
-                checked={alertOnSilent}
-                onChange={onToggle}
-                accessibilityLabel={N.ON_SILENT_LABEL}
-              />
-            }
+          <AlertBehaviorSection
+            draft={draft}
+            onSave={() => runSafely(draft.onSave)}
           />
-
-          {alertOnSilent ? (
-            <View style={styles.info}>
-              <Text style={styles.infoText}>{N.ON_SILENT_INFO}</Text>
-            </View>
-          ) : null}
-
-          <View style={styles.save}>
-            <Button
-              label={isSaving ? N.SAVING : N.SAVE}
-              variant="primary"
-              onPress={() => runSafely(onSave)}
-              disabled={!isDirty || isSaving || isLoading}
-            />
-          </View>
         </ScrollView>
         <Toast toast={toast} onDismiss={dismissToast} />
       </View>

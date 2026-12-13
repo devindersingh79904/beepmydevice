@@ -69,6 +69,7 @@ jest.mock('react-native-device-info', () => ({
   __esModule: true,
   default: {
     getDeviceName: jest.fn(async () => 'Test Device'),
+    getModel: jest.fn(() => 'Pixel 8'),
     getSystemVersion: jest.fn(() => '17.0'),
     getBatteryLevel: jest.fn(async () => 0.85),
     // ANDROID_ID / identifierForVendor: the stable identity the backend

@@ -7,7 +7,10 @@ import type {Device} from '@/types/device';
 
 export interface UseDevicesResult {
   devices: Device[];
-  /** Null until resolved, or while location permission is denied. */
+  /**
+   * Null until resolved, while location permission is denied, and while the
+   * phone is offline (the last read may name a network it has left).
+   */
   networkName: string | null;
   isLoading: boolean;
   isRefreshing: boolean;

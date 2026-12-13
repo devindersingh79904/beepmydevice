@@ -23,43 +23,46 @@ from src.schemas.alert import (
     SendAlertResponse,
 )
 from src.middleware.rate_limit import limit_by_ip
+from src.utils.errors import api_error
+from src.services.alert_history import AlertHistoryService
+from src.services.alert_ledger import SettledAlert, StoredDelivery
+from src.services.alert_receipts import AlertReceiptService
 from src.services.alert_service import (
-    AlertService,
     DifferentNetworksError,
+    NoReachableTargetsError,
     NotNetworkMemberError,
-    SettledAlert,
-    StoredDelivery,
 )
-from src.services.notification_service import NotificationService, PushOutcome, PushTarget
-from src.utils.concurrency import gather_with_limit, run_blocking
+from src.services.factories import alert_dispatcher
+from src.services.notification_service import PushTarget
+from src.utils.concurrency import run_blocking
 from src.utils.constants import (
     ALERT_RECEIPT_IP_LIMIT,
     DEFAULT_PAGE_SIZE,
     ERROR_MESSAGES,
     MAX_PAGE_SIZE,
     MIN_PAGE_NUMBER,
+    MSG_ALERT_HISTORY_RETRIEVED,
     MSG_ALERT_NOT_DELIVERED,
     MSG_ALERT_RECEIVED,
     MSG_ALERT_SENT,
-    PUSH_MAX_CONCURRENT_SENDS,
+    MSG_DEVICE_ALERT_HISTORY_RETRIEVED,
     AlertStatus,
     DeliveryStatus,
     ErrorCode,
 )
 from src.utils.logger import get_logger
-from src.utils.responses import build_pagination, single_error_response, success_response
+from src.utils.responses import build_pagination, success_response
 
 logger = get_logger("alert_routes")
 
 router = APIRouter(prefix="/alerts", tags=["Alerts"])
 
 
-def _alert_error(code: ErrorCode, status_code: int, message: str) -> HTTPException:
-    """Build an alert failure carrying the standard error envelope."""
-    return HTTPException(
-        status_code=status_code,
-        detail=single_error_response(code, status_code, message=message),
-    )
+def _alert_error(
+    code: ErrorCode, status_code: int, cause: Exception | None = None
+) -> HTTPException:
+    """An alert failure: a domain refusal's own text, else the code's default message."""
+    return api_error(code, status_code, message=str(cause) if cause is not None else None)
 
 
 @router.post("/send")
@@ -70,36 +73,26 @@ async def send_alert(
 ) -> dict[str, Any]:
     """Beep the target devices; authorization is all-or-nothing, delivery per-device.
 
-    The alert and a PENDING delivery per target are written and committed
-    before any push, so each push carries the ``alert_id`` and a phone that
-    answers at once finds its row (FEAT-004). The push fan-out runs in worker
-    threads, so it gets plain ``PushTarget`` values and a session-less
-    notifier: a Session is not thread-safe (R-005), and no connection is held
-    across the network calls (each target takes up to
-    ``PUSH_TARGET_WORST_CASE_SECONDS``).
+    The work is ``AlertDispatcher.send``; this maps its refusals to ALERT_001
+    (targets on several networks), ALERT_003 (sender not in the network) and
+    ALERT_002 (nothing alertable), and reports each target as stored.
     """
-    service = AlertService(db)
-    alert_id, targets = await _authorize_and_open(service, user_id, payload.device_ids)
-    await run_blocking(db.commit)
-
-    sender = NotificationService()  # no session: it runs in the fan-out threads
-    results = await gather_with_limit(
-        [partial(sender.send_alert_to, target, alert_id) for target in targets],
-        PUSH_MAX_CONCURRENT_SENDS,
-    )
-    await _clear_disowned_tokens(NotificationService(db), targets, results)
-    settled = await run_blocking(
-        service.record_outcomes,
-        alert_id,
-        {target.device_id: outcome for target, outcome in zip(targets, results)},
-    )
-
+    try:
+        result = await alert_dispatcher(db).send(user_id, payload.device_ids)
+    except DifferentNetworksError as exc:
+        raise _alert_error(
+            ErrorCode.DIFFERENT_WIFI_NETWORKS, status.HTTP_400_BAD_REQUEST, exc
+        ) from exc
+    except NotNetworkMemberError as exc:
+        raise _alert_error(ErrorCode.PERMISSION_DENIED, status.HTTP_403_FORBIDDEN, exc) from exc
+    except NoReachableTargetsError as exc:
+        raise _alert_error(ErrorCode.NO_TARGET_DEVICES, status.HTTP_400_BAD_REQUEST, exc) from exc
     response = SendAlertResponse(
-        alert_id=alert_id,
-        status=settled.status,
-        delivery_status=_deliveries(targets, settled),
+        alert_id=result.alert_id,
+        status=result.settled.status,
+        delivery_status=_deliveries(result.targets, result.settled),
     )
-    return success_response(response.model_dump(mode="json"), message=_send_message(settled))
+    return success_response(response.model_dump(mode="json"), message=_send_message(result.settled))
 
 
 def _send_message(settled: SettledAlert) -> str:
@@ -110,41 +103,6 @@ def _send_message(settled: SettledAlert) -> str:
     if statuses and all(status_ is DeliveryStatus.SUPPRESSED for status_ in statuses):
         return ERROR_MESSAGES[ErrorCode.NOTIFICATIONS_OFF]
     return MSG_ALERT_NOT_DELIVERED
-
-
-async def _authorize_and_open(
-    service: AlertService, user_id: uuid.UUID, device_ids: list[uuid.UUID]
-) -> tuple[uuid.UUID, list[PushTarget]]:
-    """Run the three checks, write the alert, and snapshot each target for the fan-out."""
-
-    def resolve() -> tuple[uuid.UUID, list[PushTarget]]:
-        wifi_id, devices = service.resolve_targets(user_id, device_ids)
-        alert_id = service.open_alert(user_id, wifi_id, [device.device_id for device in devices])
-        return alert_id, [PushTarget.for_device(device) for device in devices]
-
-    try:
-        return await run_blocking(resolve)
-    except DifferentNetworksError as exc:
-        raise _alert_error(
-            ErrorCode.DIFFERENT_WIFI_NETWORKS, status.HTTP_400_BAD_REQUEST, str(exc)
-        ) from exc
-    except NotNetworkMemberError as exc:
-        raise _alert_error(
-            ErrorCode.PERMISSION_DENIED, status.HTTP_403_FORBIDDEN, str(exc)
-        ) from exc
-    except ValueError as exc:
-        raise _alert_error(
-            ErrorCode.NO_TARGET_DEVICES, status.HTTP_400_BAD_REQUEST, str(exc)
-        ) from exc
-
-
-async def _clear_disowned_tokens(
-    notifier: NotificationService, targets: list[PushTarget], results: list[PushOutcome]
-) -> None:
-    """Clear tokens the provider disowned, one at a time; they can never work again."""
-    for target, outcome in zip(targets, results):
-        if outcome is PushOutcome.TOKEN_INVALID and target.push_token:
-            await run_blocking(notifier.handle_notification_failure, target.device_id)
 
 
 def _deliveries(targets: list[PushTarget], settled: SettledAlert) -> list[AlertDeliveryStatus]:
@@ -187,7 +145,7 @@ async def acknowledge_alert(
     Idempotent: a repeat answers 200 with ``recorded`` false. Counted per
     address (ALERT_RECEIPT_IP_LIMIT) before the token is checked.
     """
-    recorded = await _record_receipt(AlertService(db), alert_id, payload.device_id, caller)
+    recorded = await _record_receipt(AlertReceiptService(db), alert_id, payload.device_id, caller)
     receipt = AlertReceiptResponse(
         alert_id=alert_id, device_id=payload.device_id, recorded=recorded
     )
@@ -195,7 +153,10 @@ async def acknowledge_alert(
 
 
 async def _record_receipt(
-    service: AlertService, alert_id: uuid.UUID, device_id: uuid.UUID, caller: DeviceCaller
+    service: AlertReceiptService,
+    alert_id: uuid.UUID,
+    device_id: uuid.UUID,
+    caller: DeviceCaller,
 ) -> bool:
     """Acknowledge the alert for this device, mapping refusals to ALERT_007 / ALERT_008."""
     acknowledge = partial(
@@ -208,17 +169,9 @@ async def _record_receipt(
     try:
         return await run_blocking(acknowledge)
     except LookupError as exc:
-        raise _alert_error(
-            ErrorCode.ALERT_NOT_FOUND,
-            status.HTTP_404_NOT_FOUND,
-            ERROR_MESSAGES[ErrorCode.ALERT_NOT_FOUND],
-        ) from exc
+        raise _alert_error(ErrorCode.ALERT_NOT_FOUND, status.HTTP_404_NOT_FOUND) from exc
     except ValueError as exc:
-        raise _alert_error(
-            ErrorCode.ALERT_NOT_DELIVERED,
-            status.HTTP_409_CONFLICT,
-            ERROR_MESSAGES[ErrorCode.ALERT_NOT_DELIVERED],
-        ) from exc
+        raise _alert_error(ErrorCode.ALERT_NOT_DELIVERED, status.HTTP_409_CONFLICT) from exc
 
 
 @router.get("/logs")
@@ -229,12 +182,12 @@ async def get_alert_logs(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """List the caller past alerts, newest first."""
-    service = AlertService(db)
+    service = AlertHistoryService(db)
     alerts, total = await run_blocking(service.get_alert_logs, user_id, page, limit)
 
     return success_response(
         [AlertLogResponse.model_validate(alert).model_dump(mode="json") for alert in alerts],
-        message="Alert history retrieved",
+        message=MSG_ALERT_HISTORY_RETRIEVED,
         pagination=build_pagination(total, page, limit),
     )
 
@@ -248,20 +201,18 @@ async def get_device_alert_logs(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """List the alerts that targeted one device; scoped by network membership, so guests work."""
-    service = AlertService(db)
+    service = AlertHistoryService(db)
     try:
         alerts, total = await run_blocking(
             service.get_device_alert_logs, user_id, device_id, page, limit
         )
     except LookupError as exc:
-        raise _alert_error(
-            ErrorCode.DEVICE_NOT_FOUND, status.HTTP_404_NOT_FOUND, "Device not found"
-        ) from exc
+        raise _alert_error(ErrorCode.DEVICE_NOT_FOUND, status.HTTP_404_NOT_FOUND) from exc
     except PermissionError as exc:
-        raise _alert_error(ErrorCode.UNAUTHORIZED, status.HTTP_403_FORBIDDEN, str(exc)) from exc
+        raise _alert_error(ErrorCode.UNAUTHORIZED, status.HTTP_403_FORBIDDEN, exc) from exc
 
     return success_response(
         [AlertLogResponse.model_validate(alert).model_dump(mode="json") for alert in alerts],
-        message="Device alert history retrieved",
+        message=MSG_DEVICE_ALERT_HISTORY_RETRIEVED,
         pagination=build_pagination(total, page, limit),
     )

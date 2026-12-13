@@ -1,8 +1,8 @@
 """/ws/status: who may subscribe, and which changes reach whom (BE-012, PLAY-054, D12).
 
-A test only waits for a frame it knows is coming: the test client's receive
-has no timeout. That a frame did *not* arrive is shown by the next one being
-something else.
+Every frame is read through ``receive_frame``, which fails the test after
+FRAME_TIMEOUT_SECONDS rather than hanging the run (BE-028). That a frame did
+*not* arrive is shown by the next one being something else.
 """
 
 import asyncio
@@ -27,10 +27,17 @@ from src.services.websocket_manager import (
     WebSocketManager,
     device_frame,
 )
-from src.utils.constants import OFFLINE_THRESHOLD_SECONDS, DeviceStatus, WsEvent
+from src.utils.constants import (
+    OFFLINE_THRESHOLD_SECONDS,
+    WS_SUPERSEDED,
+    DeviceStatus,
+    WsEvent,
+)
+from tests import conftest
 from tests.conftest import (
     VALID_MAC,
     create_invite,
+    receive_frame,
     register_device,
     register_guest,
     register_user,
@@ -49,13 +56,12 @@ def _token(headers: dict[str, str]) -> str:
 def _subscribe(socket: WebSocketTestSession, headers: dict[str, str]) -> None:
     """Authenticate a socket and wait until it is registered."""
     socket.send_text(_token(headers))
-    assert socket.receive_json()["type"] == WsEvent.SUBSCRIBED.value
+    assert receive_frame(socket)["type"] == WsEvent.SUBSCRIBED.value
 
 
 def _next(socket: WebSocketTestSession) -> dict[str, Any]:
-    """The next frame."""
-    frame: dict[str, Any] = socket.receive_json()
-    return frame
+    """The next frame, or a failure after FRAME_TIMEOUT_SECONDS."""
+    return receive_frame(socket)
 
 
 def _join(client: TestClient, admin: dict[str, str]) -> dict[str, str]:
@@ -90,7 +96,7 @@ class TestSubscribe:
         with client.websocket_connect(STATUS_PATH) as socket:
             socket.send_text("not-a-jwt")
             with pytest.raises(WebSocketDisconnect) as closed:
-                socket.receive_json()
+                receive_frame(socket)
         assert closed.value.code == WS_POLICY_VIOLATION
 
     def test_a_deleted_accounts_token_is_refused(self, client: TestClient) -> None:
@@ -105,7 +111,7 @@ class TestSubscribe:
         with client.websocket_connect(STATUS_PATH) as socket:
             socket.send_text(_token(other_session))
             with pytest.raises(WebSocketDisconnect) as closed:
-                socket.receive_json()
+                receive_frame(socket)
         assert closed.value.code == WS_POLICY_VIOLATION
 
     def test_deleting_the_account_closes_its_open_sockets(self, client: TestClient) -> None:
@@ -116,7 +122,7 @@ class TestSubscribe:
             client.request("DELETE", "/auth/account", json={"password": PASSWORD}, headers=doomed)
 
             with pytest.raises(WebSocketDisconnect) as closed:
-                socket.receive_json()
+                receive_frame(socket)
         assert closed.value.code == WS_POLICY_VIOLATION
 
 
@@ -252,6 +258,7 @@ class _FakeSocket:
 
     def __init__(self) -> None:
         self.delay = 0.0
+        self.close_delay = 0.0
         self.frames: list[dict[str, object]] = []
         self.closed_with: int | None = None
 
@@ -260,6 +267,7 @@ class _FakeSocket:
         self.frames.append(frame)
 
     async def close(self, code: int) -> None:
+        await asyncio.sleep(self.close_delay)
         self.closed_with = code
 
 
@@ -292,3 +300,148 @@ class TestSlowClient:
         assert [frame["type"] for frame in fast.frames][-1] == WsEvent.DEVICE_REMOVED.value
         assert slow.closed_with == WS_TRY_AGAIN_LATER
         assert len(manager.session_ids()) == 1
+
+
+class TestRemovedMember:
+    """BE-027: a member the admin removes hears the removal, though no longer in the audience."""
+
+    def test_removing_the_member_tells_their_dashboard(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        register_device(client, auth_headers)
+        member = _join(client, auth_headers)
+        member_id = client.get("/networks/members", headers=auth_headers).json()["data"]["content"][
+            0
+        ]["user_id"]
+
+        with client.websocket_connect(STATUS_PATH) as socket:
+            _subscribe(socket, member)
+            response = client.delete(f"/networks/members/{member_id}", headers=auth_headers)
+            assert response.status_code == 200, response.text
+
+            frame = _next(socket)
+
+        assert frame["type"] == WsEvent.DEVICE_REMOVED.value
+
+    def test_removing_the_members_device_tells_their_dashboard(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        """Removing a member's device revokes the membership; the member still hears it."""
+        register_device(client, auth_headers)
+        member = _join(client, auth_headers)
+        phone = register_device(client, member, install_id="member-phone")
+
+        with client.websocket_connect(STATUS_PATH) as socket:
+            _subscribe(socket, member)
+            response = client.delete(f"/devices/{phone['device_id']}", headers=auth_headers)
+            assert response.status_code == 200, response.text
+
+            frame = _next(socket)
+
+        assert frame["type"] == WsEvent.DEVICE_REMOVED.value
+        assert frame["device_id"] == phone["device_id"]
+
+
+class TestSocketCapPerSession:
+    """BE-030: one session holds at most WS_MAX_SOCKETS_PER_SESSION sockets; the oldest go."""
+
+    def test_the_oldest_socket_of_a_full_session_is_closed(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(websocket_manager, "WS_MAX_SOCKETS_PER_SESSION", 2)
+        manager = WebSocketManager()
+        session = Principal(uuid.uuid4(), uuid.uuid4())
+        sockets = [_FakeSocket() for _ in range(3)]
+
+        async def scenario() -> None:
+            for index, socket in enumerate(sockets):
+                await manager.register(f"s{index}", socket, session)  # type: ignore[arg-type]
+
+        asyncio.run(scenario())
+
+        assert sockets[0].closed_with == WS_SUPERSEDED
+        assert [socket.closed_with for socket in sockets[1:]] == [None, None]
+        delivered = asyncio.run(manager.send(device_frame(WsEvent.DEVICE_ADDED), {session.user_id}))
+        assert delivered == 2
+
+    def test_other_sessions_of_the_account_are_not_counted(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(websocket_manager, "WS_MAX_SOCKETS_PER_SESSION", 1)
+        manager = WebSocketManager()
+        user = uuid.uuid4()
+        first, second = _FakeSocket(), _FakeSocket()
+
+        async def scenario() -> None:
+            await manager.register("a", first, Principal(user, uuid.uuid4()))  # type: ignore[arg-type]
+            await manager.register("b", second, Principal(user, uuid.uuid4()))  # type: ignore[arg-type]
+
+        asyncio.run(scenario())
+
+        assert (first.closed_with, second.closed_with) == (None, None)
+        assert len(manager.session_ids()) == 2
+
+    def test_a_real_session_past_the_cap_loses_its_oldest_socket(
+        self, client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(websocket_manager, "WS_MAX_SOCKETS_PER_SESSION", 1)
+
+        with client.websocket_connect(STATUS_PATH) as oldest:
+            _subscribe(oldest, auth_headers)
+            with client.websocket_connect(STATUS_PATH) as newest:
+                _subscribe(newest, auth_headers)
+
+                with pytest.raises(WebSocketDisconnect) as closed:
+                    _next(oldest)
+
+        assert closed.value.code == WS_SUPERSEDED
+
+    def test_the_eviction_code_is_the_application_code_4001(self) -> None:
+        """The value is mirrored by both apps, which stop reconnecting on it."""
+        assert WS_SUPERSEDED == 4001
+
+    def test_racing_registrations_of_one_session_keep_the_cap(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Two sockets registering while an eviction's close is still pending.
+
+        Had eviction awaited the close before adding the newcomer, the second
+        registration would see the slot already free and both would stay.
+        """
+        monkeypatch.setattr(websocket_manager, "WS_MAX_SOCKETS_PER_SESSION", 1)
+        manager = WebSocketManager()
+        session = Principal(uuid.uuid4(), uuid.uuid4())
+        oldest, first, second = _FakeSocket(), _FakeSocket(), _FakeSocket()
+        oldest.close_delay = first.close_delay = 0.05
+
+        async def scenario() -> int:
+            await manager.register("oldest", oldest, session)  # type: ignore[arg-type]
+            await asyncio.gather(
+                manager.register("first", first, session),  # type: ignore[arg-type]
+                manager.register("second", second, session),  # type: ignore[arg-type]
+            )
+            return await manager.send(device_frame(WsEvent.DEVICE_ADDED), {session.user_id})
+
+        delivered = asyncio.run(scenario())
+
+        assert delivered == 1
+        assert (oldest.closed_with, first.closed_with) == (WS_SUPERSEDED, WS_SUPERSEDED)
+        assert second.closed_with is None
+        assert second.frames[-1]["type"] == WsEvent.DEVICE_ADDED.value
+
+
+class TestFrameDeadline:
+    """BE-028: a frame that never comes fails the test instead of hanging the run."""
+
+    def test_waiting_for_a_frame_that_never_comes_fails(
+        self, client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(conftest, "FRAME_TIMEOUT_SECONDS", 0.2)
+
+        with client.websocket_connect(STATUS_PATH) as socket:
+            _subscribe(socket, auth_headers)
+            started = time.monotonic()
+            with pytest.raises(pytest.fail.Exception, match="No WebSocket frame"):
+                _next(socket)
+
+        assert time.monotonic() - started < 5

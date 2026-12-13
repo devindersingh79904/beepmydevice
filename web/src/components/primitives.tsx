@@ -5,17 +5,16 @@ import type {ButtonHTMLAttributes, ReactElement, ReactNode} from 'react';
 
 import {Icon} from '@/components/Icon';
 import type {IconName} from '@/components/Icon';
-import type {ApiError} from '@/types/api';
-import type {AlertStatus, DeliveryStatus, Device, DeviceStatus} from '@/types/models';
 import {
   ALERT_STATUS_LABEL,
-  BANNER_AUTO_DISMISS_MS,
+  COMMON_STRINGS,
   DELIVERY_STATUS_LABEL,
   DEVICE_STATUS_LABEL,
-  ICON_SIZE,
-  SKELETON_ROWS,
-} from '@/utils/constants';
-import {batteryLabel, isBatteryLow} from '@/utils/format';
+} from '@/constants/strings';
+import type {ApiError} from '@/types/api';
+import type {AlertStatus, DeliveryStatus, Device, DeviceStatus} from '@/types/models';
+import {BANNER_AUTO_DISMISS_MS, ICON_SIZE, SKELETON_ROWS} from '@/utils/constants';
+import {batteryLabel, deviceLabel, isBatteryLow} from '@/utils/format';
 
 /* --- button ------------------------------------------------------------- */
 
@@ -112,7 +111,7 @@ export function PasswordInput({
         type="button"
         className="input-reveal"
         onClick={() => setRevealed(current => !current)}
-        aria-label={revealed ? 'Hide password' : 'Show password'}
+        aria-label={revealed ? COMMON_STRINGS.HIDE_PASSWORD : COMMON_STRINGS.SHOW_PASSWORD}
         aria-pressed={revealed}
         // Tab goes from the password straight to Submit.
         tabIndex={-1}
@@ -200,7 +199,12 @@ export function ErrorBanner({
           </li>
         ))}
       </ul>
-      <button type="button" className="btn btn-ghost btn-sm" onClick={dismiss} aria-label="Dismiss">
+      <button
+        type="button"
+        className="btn btn-ghost btn-sm"
+        onClick={dismiss}
+        aria-label={COMMON_STRINGS.DISMISS}
+      >
         <Icon name="x" size={ICON_SIZE.small} />
       </button>
     </div>
@@ -218,7 +222,7 @@ export function StatusTag({status}: {status: DeviceStatus}): ReactElement {
     <span className={className}>
       {DEVICE_STATUS_LABEL[status]}
       {status === 'UNKNOWN' && (
-        <span className="sr-only"> — this device answered from a different WiFi network</span>
+        <span className="sr-only">{COMMON_STRINGS.UNKNOWN_STATUS_NOTE}</span>
       )}
     </span>
   );
@@ -250,7 +254,7 @@ export function DeliveryStatusTag({status}: {status: DeliveryStatus}): ReactElem
 
 /** Accent, not warning: a guest is a normal participant on the network. */
 export function GuestTag(): ReactElement {
-  return <span className="tag tag-accent">Guest</span>;
+  return <span className="tag tag-accent">{COMMON_STRINGS.GUEST}</span>;
 }
 
 /* --- battery ------------------------------------------------------------ */
@@ -371,7 +375,7 @@ export function SkeletonRows({
         <tr key={row}>
           {Array.from({length: columns}, (__, column) => (
             <td key={column}>
-              <div className="skeleton" style={{height: 14, width: column === 0 ? '60%' : '40%'}} />
+              <div className={column === 0 ? 'skeleton skeleton-cell is-wide' : 'skeleton skeleton-cell'} />
             </td>
           ))}
         </tr>
@@ -415,16 +419,26 @@ export function Stat({
 
 /** A device's name over its platform. */
 export function DeviceCell({device}: {device: Device}): ReactElement {
-  const name = device.device_name?.trim();
   return (
     <div>
       <div className="row-title">
-        {name !== undefined && name !== '' ? name : 'Unnamed device'}{' '}
-        {device.is_guest && <GuestTag />}
+        {deviceLabel(device)} {device.is_guest && <GuestTag />}
       </div>
       {device.device_os_version !== null && (
         <div className="row-sub">{device.device_os_version}</div>
       )}
+    </div>
+  );
+}
+
+/* --- detail row ------------------------------------------------------------ */
+
+/** One "name: value" line of a details panel. */
+export function DetailRow({label, children}: {label: string; children: ReactNode}): ReactElement {
+  return (
+    <div className="setting-row">
+      <span className="setting-name">{label}</span>
+      <span className="detail-value">{children}</span>
     </div>
   );
 }

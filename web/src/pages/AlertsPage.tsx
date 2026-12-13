@@ -8,268 +8,250 @@ import {useMemo, useState} from 'react';
 import type {ReactElement} from 'react';
 
 import {Dialog} from '@/components/Dialog';
+import {FilterSelect, optionsFrom} from '@/components/FilterSelect';
+import type {FilterOption} from '@/components/FilterSelect';
+import {Pager} from '@/components/Pager';
 import {
   AlertStatusTag,
   Button,
   DeliveryStatusTag,
+  DetailRow,
   EmptyState,
   ErrorBanner,
   SkeletonRows,
 } from '@/components/primitives';
-import {useDevices} from '@/contexts/DeviceContext';
-import {useAlerts} from '@/hooks/useAlerts';
-import {ALERT_STRINGS} from '@/constants/strings';
 import {
-  matchesOutcome,
-  targetDeliveries,
-  targetKind,
-  targetNames,
-} from '@/services/alert.service';
-import type {OutcomeFilter} from '@/services/alert.service';
-import type {AlertLog} from '@/types/models';
-import {DAY_MS, DEFAULT_PAGE_SIZE, DELIVERY_STATUS_LABEL} from '@/utils/constants';
-import {count, timestamp} from '@/utils/format';
-
-type RangeFilter = 'all' | '7' | '30';
+  ALERT_KIND_LABEL,
+  ALERT_STRINGS,
+  ALERTS_PAGE_STRINGS as T,
+  COMMON_STRINGS,
+  DELIVERY_STATUS_LABEL,
+  NOUNS,
+} from '@/constants/strings';
+import {useDevices} from '@/contexts/DeviceContext';
+import {useAlertFilters} from '@/hooks/useAlertFilters';
+import type {AlertFilterState} from '@/hooks/useAlertFilters';
+import {useAlerts} from '@/hooks/useAlerts';
+import type {AlertLog, Device} from '@/types/models';
+import {targetDeliveries, targetKind, targetNames} from '@/utils/alerts';
+import type {OutcomeFilter, RangeFilter} from '@/utils/alerts';
+import {DEFAULT_PAGE_SIZE} from '@/utils/constants';
+import {count, deviceLabel, timestamp} from '@/utils/format';
 
 const COLUMNS = 6;
 
+const RANGE_OPTIONS: FilterOption<RangeFilter>[] = [
+  {value: 'all', label: T.RANGE_ALL},
+  {value: '7', label: T.RANGE_7},
+  {value: '30', label: T.RANGE_30},
+];
+
 /** The outcomes the filter offers; PENDING is transient and not worth filtering on. */
-const OUTCOME_OPTIONS = ['SENT', 'RECEIVED', 'FAILED', 'SUPPRESSED'] as const;
+const OUTCOME_OPTIONS: FilterOption<OutcomeFilter>[] = [
+  {value: 'all', label: ALERT_STRINGS.OUTCOME_ALL},
+  ...optionsFrom(DELIVERY_STATUS_LABEL, ['SENT', 'RECEIVED', 'FAILED', 'SUPPRESSED'] as const),
+];
 
 export function AlertsPage(): ReactElement {
   const {devices} = useDevices();
   const {alerts, pagination, loading, loaded, errors, page, setPage} =
     useAlerts(DEFAULT_PAGE_SIZE);
-
-  const [status, setStatus] = useState<OutcomeFilter>('all');
-  const [range, setRange] = useState<RangeFilter>('all');
-  const [deviceId, setDeviceId] = useState<string>('all');
+  const filters = useAlertFilters(alerts);
   const [detail, setDetail] = useState<AlertLog | null>(null);
-
-  // Client-side over the current page only; the endpoint takes no filters.
-  const visible = useMemo(() => {
-    const earliest = range === 'all' ? 0 : Date.now() - Number(range) * DAY_MS;
-
-    return alerts.filter(alert => {
-      if (!matchesOutcome(alert, status)) {
-        return false;
-      }
-      if (deviceId !== 'all' && !alert.target_devices.includes(deviceId)) {
-        return false;
-      }
-      return Date.parse(alert.created_at) >= earliest;
-    });
-  }, [alerts, status, range, deviceId]);
-
-  const filtersApplied = status !== 'all' || range !== 'all' || deviceId !== 'all';
 
   return (
     <>
       <ErrorBanner errors={errors} />
-
-      <div className="toolbar">
-        <label className="sr-only" htmlFor="range-filter">
-          Date range
-        </label>
-        <select
-          id="range-filter"
-          className="select"
-          value={range}
-          onChange={event => setRange(event.target.value as RangeFilter)}
-        >
-          <option value="all">All time</option>
-          <option value="7">Last 7 days</option>
-          <option value="30">Last 30 days</option>
-        </select>
-
-        <label className="sr-only" htmlFor="device-filter">
-          Device
-        </label>
-        <select
-          id="device-filter"
-          className="select"
-          value={deviceId}
-          onChange={event => setDeviceId(event.target.value)}
-        >
-          <option value="all">All devices</option>
-          {devices.map(device => (
-            <option key={device.device_id} value={device.device_id}>
-              {device.device_name ?? 'Unnamed device'}
-            </option>
-          ))}
-        </select>
-
-        <label className="sr-only" htmlFor="alert-status-filter">
-          {ALERT_STRINGS.OUTCOME_FILTER_LABEL}
-        </label>
-        <select
-          id="alert-status-filter"
-          className="select"
-          value={status}
-          onChange={event => setStatus(event.target.value as OutcomeFilter)}
-        >
-          <option value="all">{ALERT_STRINGS.OUTCOME_ALL}</option>
-          {OUTCOME_OPTIONS.map(outcome => (
-            <option key={outcome} value={outcome}>
-              {DELIVERY_STATUS_LABEL[outcome]}
-            </option>
-          ))}
-        </select>
-      </div>
+      <AlertToolbar filters={filters} devices={devices} />
 
       <section className="panel">
         <div className="panel-head">
-          <h2 className="panel-title">Full alert history</h2>
+          <h2 className="panel-title">{T.HISTORY_TITLE}</h2>
           {pagination !== null && (
-            <span className="row-sub">
-              {count(pagination.total_count, 'alert')} in total
-            </span>
+            <span className="row-sub">{T.inTotal(count(pagination.total_count, NOUNS.ALERT))}</span>
           )}
         </div>
-
-        <div className="table-scroll">
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Timestamp</th>
-                <th>Sent by</th>
-                <th>Devices</th>
-                <th>Type</th>
-                <th>Status</th>
-                <th>Action</th>
-              </tr>
-            </thead>
-
-            {loading && !loaded ? (
-              <SkeletonRows columns={COLUMNS} />
-            ) : (
-              <tbody>
-                {visible.map(alert => (
-                  <tr key={alert.alert_id}>
-                    <td>{timestamp(alert.created_at)}</td>
-                    {/* This endpoint only returns the admin's own alerts. */}
-                    <td>You</td>
-                    <td>{targetNames(alert, devices).join(', ')}</td>
-                    <td>{targetKind(alert)}</td>
-                    <td>
-                      <AlertStatusTag status={alert.status} />
-                    </td>
-                    <td>
-                      <Button small onClick={() => setDetail(alert)}>
-                        View
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            )}
-          </table>
-        </div>
-
-        {loaded && visible.length === 0 && (
-          <EmptyState
-            title="No alerts found"
-            body={
-              filtersApplied
-                ? 'No alert on this page matches these filters.'
-                : 'Alerts you send will be listed here, newest first.'
-            }
-            action={
-              filtersApplied ? (
-                <Button
-                  onClick={() => {
-                    setStatus('all');
-                    setRange('all');
-                    setDeviceId('all');
-                  }}
-                >
-                  Clear filters
-                </Button>
-              ) : undefined
-            }
+        <AlertTable
+          alerts={filters.visible}
+          devices={devices}
+          loading={loading && !loaded}
+          onView={setDetail}
+        />
+        {loaded && filters.visible.length === 0 && <NoAlerts filters={filters} />}
+        <div className="pager-foot">
+          <Pager
+            pagination={pagination}
+            page={page}
+            onPage={setPage}
+            note={filters.filtersApplied ? T.FILTERS_THIS_PAGE : undefined}
           />
-        )}
-
-        {pagination !== null && pagination.total_pages > 1 && (
-          <div
-            className="panel-head"
-            style={{borderBottom: 0, borderTop: 'var(--rule-section) solid var(--color-divider)'}}
-          >
-            <span className="row-sub">
-              Page {pagination.current_page} of {pagination.total_pages}
-              {filtersApplied && ' — filters apply to this page only'}
-            </span>
-            <div style={{display: 'flex', gap: 'var(--space-2)'}}>
-              <Button small disabled={!pagination.has_prev} onClick={() => setPage(page - 1)}>
-                Previous
-              </Button>
-              <Button small disabled={!pagination.has_next} onClick={() => setPage(page + 1)}>
-                Next
-              </Button>
-            </div>
-          </div>
-        )}
+        </div>
       </section>
 
       {detail !== null && (
-        <Dialog
-          title="Alert details"
-          onClose={() => setDetail(null)}
-          actions={
-            <Button variant="primary" onClick={() => setDetail(null)}>
-              Close
-            </Button>
-          }
-        >
-          <div className="setting-row">
-            <span className="setting-name">Alert ID</span>
-            <code>{detail.alert_id}</code>
-          </div>
-          <div className="setting-row">
-            <span className="setting-name">Timestamp</span>
-            <span>{timestamp(detail.created_at)}</span>
-          </div>
-          <div className="setting-row">
-            <span className="setting-name">Status</span>
-            <AlertStatusTag status={detail.status} />
-          </div>
-
-          <p className="card-kicker" style={{marginTop: 'var(--space-3)'}}>
-            {ALERT_STRINGS.SENT_TO}
-          </p>
-          <ul className="delivery-list" aria-label={ALERT_STRINGS.SENT_TO}>
-            {targetDeliveries(detail, devices).map(target => (
-              <li key={target.deviceId} className="setting-row">
-                <span>
-                  <span className="setting-name">{target.name}</span>
-                  {target.receivedAt !== null && (
-                    <span className="setting-note">
-                      {ALERT_STRINGS.receivedAt(timestamp(target.receivedAt))}
-                    </span>
-                  )}
-                </span>
-                <span>
-                  {target.status === null ? (
-                    <span className="row-sub">{ALERT_STRINGS.LEGACY_DELIVERY}</span>
-                  ) : (
-                    <DeliveryStatusTag status={target.status} />
-                  )}
-                  {target.errorCode !== null && (
-                    <span className="banner-code"> ({target.errorCode})</span>
-                  )}
-                </span>
-              </li>
-            ))}
-          </ul>
-
-          <p className="setting-note" style={{marginTop: 'var(--space-3)'}}>
-            {(detail.deliveries ?? []).length === 0
-              ? ALERT_STRINGS.LEGACY_NOTE
-              : ALERT_STRINGS.STATUS_NOTE}
-          </p>
-        </Dialog>
+        <AlertDetail alert={detail} devices={devices} onClose={() => setDetail(null)} />
       )}
     </>
+  );
+}
+
+function AlertToolbar({filters, devices}: {filters: AlertFilterState; devices: Device[]}): ReactElement {
+  const deviceOptions = useMemo<FilterOption<string>[]>(
+    () => [
+      {value: 'all', label: T.DEVICE_ALL},
+      ...devices.map(device => ({value: device.device_id, label: deviceLabel(device)})),
+    ],
+    [devices],
+  );
+
+  return (
+    <div className="toolbar">
+      <FilterSelect
+        id="range-filter"
+        label={T.RANGE_LABEL}
+        value={filters.filters.range}
+        options={RANGE_OPTIONS}
+        onChange={value => filters.set('range', value)}
+      />
+      <FilterSelect
+        id="device-filter"
+        label={T.DEVICE_LABEL}
+        value={filters.filters.deviceId}
+        options={deviceOptions}
+        onChange={value => filters.set('deviceId', value)}
+      />
+      <FilterSelect
+        id="alert-status-filter"
+        label={ALERT_STRINGS.OUTCOME_FILTER_LABEL}
+        value={filters.filters.status}
+        options={OUTCOME_OPTIONS}
+        onChange={value => filters.set('status', value)}
+      />
+    </div>
+  );
+}
+
+function AlertTable({
+  alerts,
+  devices,
+  loading,
+  onView,
+}: {
+  alerts: AlertLog[];
+  devices: Device[];
+  loading: boolean;
+  onView: (alert: AlertLog) => void;
+}): ReactElement {
+  return (
+    <div className="table-scroll">
+      <table className="table">
+        <thead>
+          <tr>
+            <th>{T.COLUMN_TIMESTAMP}</th>
+            <th>{T.COLUMN_SENT_BY}</th>
+            <th>{T.COLUMN_DEVICES}</th>
+            <th>{T.COLUMN_TYPE}</th>
+            <th>{T.COLUMN_STATUS}</th>
+            <th>{T.COLUMN_ACTION}</th>
+          </tr>
+        </thead>
+        {loading ? (
+          <SkeletonRows columns={COLUMNS} />
+        ) : (
+          <tbody>
+            {alerts.map(alert => (
+              <tr key={alert.alert_id}>
+                <td>{timestamp(alert.created_at)}</td>
+                <td>{T.SENT_BY_YOU}</td>
+                <td>{targetNames(alert, devices).join(', ')}</td>
+                <td>{ALERT_KIND_LABEL[targetKind(alert)]}</td>
+                <td>
+                  <AlertStatusTag status={alert.status} />
+                </td>
+                <td>
+                  <Button small onClick={() => onView(alert)}>
+                    {T.VIEW}
+                  </Button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        )}
+      </table>
+    </div>
+  );
+}
+
+function NoAlerts({filters}: {filters: AlertFilterState}): ReactElement {
+  return (
+    <EmptyState
+      title={T.NO_ALERTS_TITLE}
+      body={filters.filtersApplied ? T.NO_MATCH : T.NO_ALERTS_BODY}
+      action={
+        filters.filtersApplied ? (
+          <Button onClick={filters.clear}>{COMMON_STRINGS.CLEAR_FILTERS}</Button>
+        ) : undefined
+      }
+    />
+  );
+}
+
+/** The canvas's alert details slide-out: every target with its own outcome. */
+function AlertDetail({
+  alert,
+  devices,
+  onClose,
+}: {
+  alert: AlertLog;
+  devices: Device[];
+  onClose: () => void;
+}): ReactElement {
+  return (
+    <Dialog
+      title={T.DETAIL_TITLE}
+      onClose={onClose}
+      placement="side"
+      actions={
+        <Button variant="primary" onClick={onClose}>
+          {COMMON_STRINGS.CLOSE}
+        </Button>
+      }
+    >
+      <DetailRow label={T.ALERT_ID}>
+        <code>{alert.alert_id}</code>
+      </DetailRow>
+      <DetailRow label={T.TIMESTAMP}>{timestamp(alert.created_at)}</DetailRow>
+      <DetailRow label={T.STATUS}>
+        <AlertStatusTag status={alert.status} />
+      </DetailRow>
+
+      <p className="card-kicker detail-kicker">{ALERT_STRINGS.SENT_TO}</p>
+      <ul className="delivery-list" aria-label={ALERT_STRINGS.SENT_TO}>
+        {targetDeliveries(alert, devices).map(target => (
+          <li key={target.deviceId} className="setting-row">
+            <span>
+              <span className="setting-name">{target.name}</span>
+              {target.receivedAt !== null && (
+                <span className="setting-note">
+                  {ALERT_STRINGS.receivedAt(timestamp(target.receivedAt))}
+                </span>
+              )}
+            </span>
+            <span>
+              {target.status === null ? (
+                <span className="row-sub">{ALERT_STRINGS.LEGACY_DELIVERY}</span>
+              ) : (
+                <DeliveryStatusTag status={target.status} />
+              )}
+              {target.errorCode !== null && <span className="banner-code"> ({target.errorCode})</span>}
+            </span>
+          </li>
+        ))}
+      </ul>
+
+      <p className="setting-note detail-kicker">
+        {(alert.deliveries ?? []).length === 0 ? ALERT_STRINGS.LEGACY_NOTE : ALERT_STRINGS.STATUS_NOTE}
+      </p>
+    </Dialog>
   );
 }

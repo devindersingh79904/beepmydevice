@@ -8,10 +8,10 @@ from collections.abc import Awaitable, Callable
 
 from fastapi import HTTPException, Request, status
 
+from src.utils.errors import api_error
 from src.utils.constants import IPV6_RATE_LIMIT_PREFIX, RETRY_AFTER_HEADER, ErrorCode, RateLimit
 from src.utils.logger import get_logger
 from src.utils.rate_limit import RateLimiter
-from src.utils.responses import single_error_response
 
 logger = get_logger("rate_limit")
 
@@ -50,11 +50,9 @@ def rate_limit_key(host: str) -> str:
 
 def too_many_requests(retry_after: int) -> HTTPException:
     """429 RATE_001 telling the client how many seconds to wait."""
-    return HTTPException(
-        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-        detail=single_error_response(
-            ErrorCode.TOO_MANY_REQUESTS, status.HTTP_429_TOO_MANY_REQUESTS
-        ),
+    return api_error(
+        ErrorCode.TOO_MANY_REQUESTS,
+        status.HTTP_429_TOO_MANY_REQUESTS,
         headers={RETRY_AFTER_HEADER: str(retry_after)},
     )
 

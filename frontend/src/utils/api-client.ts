@@ -199,7 +199,7 @@ function networkError(message: string): ApiError[] {
  */
 export const SUPERSEDED_ERROR: ApiError = {
   code: 'AUTH_003',
-  message: 'The session changed while the request was out, so it was dropped.',
+  message: API_STRINGS.SESSION_CHANGED,
 };
 
 /**

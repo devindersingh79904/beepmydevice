@@ -3,6 +3,7 @@
 import React, {useEffect, useRef} from 'react';
 import {Animated, StyleSheet} from 'react-native';
 
+import {DEVICE_STRINGS} from '@/constants/strings';
 import {
   borderWidth,
   colors,
@@ -41,7 +42,7 @@ export function SkeletonCard(): React.JSX.Element {
   return (
     <Animated.View
       accessibilityRole="progressbar"
-      accessibilityLabel="Loading devices"
+      accessibilityLabel={DEVICE_STRINGS.LOADING_DEVICES}
       style={[styles.card, {opacity: pulse}]}>
       <Animated.View style={[styles.bar, styles.title]} />
       <Animated.View style={[styles.bar, styles.meta]} />

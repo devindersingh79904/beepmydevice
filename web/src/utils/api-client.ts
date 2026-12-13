@@ -27,6 +27,7 @@ import {SESSION_EXPIRED_CODE, isAuthError} from '@/types/api';
 import type {Session} from '@/types/models';
 
 import {env} from '@/config/env';
+import {API_ERROR_STRINGS} from '@/constants/strings';
 
 import {
   API_ROUTES,
@@ -75,8 +76,6 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
   unauthorizedHandler = handler;
 }
 
-const UNREACHABLE_MESSAGE = 'Could not reach the server.';
-
 function transportError(message: string): ApiError[] {
   return [{code: 'SYS_001', message}];
 }
@@ -90,16 +89,14 @@ function toApiErrors(error: AxiosError<ApiResponse<unknown>>): ApiError[] {
   }
 
   if (error.response) {
-    return transportError(
-      `The server returned ${error.response.status} without an error body.`,
-    );
+    return transportError(API_ERROR_STRINGS.noErrorBody(error.response.status));
   }
 
   if (error.code === 'ECONNABORTED') {
-    return transportError('The server took too long to respond.');
+    return transportError(API_ERROR_STRINGS.TIMEOUT);
   }
 
-  return transportError(`${UNREACHABLE_MESSAGE} Check that the API is running.`);
+  return transportError(API_ERROR_STRINGS.UNREACHABLE);
 }
 
 /** The signed-in user, or null. Read from storage, so it reflects every tab. */
@@ -251,7 +248,7 @@ async function retryAfterRefresh(
 function unrecoveredErrors(outcome: RefreshOutcome, errors: ApiError[]): ApiError[] {
   // Unreachable is not refused: keep the session for the next try, and say why
   // it failed rather than show nothing (the AUTH_002 is hidden from the user).
-  return outcome === 'unavailable' ? transportError(UNREACHABLE_MESSAGE) : errors;
+  return outcome === 'unavailable' ? transportError(API_ERROR_STRINGS.REFRESH_UNREACHABLE) : errors;
 }
 
 /**
@@ -273,7 +270,7 @@ class RequestSuperseded extends Error {
  */
 const SUPERSEDED_ERROR: ApiError = {
   code: 'AUTH_003',
-  message: 'Another tab signed in as someone else, so the request was not sent.',
+  message: API_ERROR_STRINGS.SUPERSEDED,
 };
 
 function withCorrelationId(config: InternalAxiosRequestConfig): InternalAxiosRequestConfig {
@@ -351,7 +348,7 @@ export const apiClient = createApiClient();
 function unwrap<T>(response: AxiosResponse<ApiResponse<T>>): T {
   const {data} = response.data;
   if (data === null || data === undefined) {
-    throw transportError('The server returned an empty response body.');
+    throw transportError(API_ERROR_STRINGS.EMPTY_BODY);
   }
   return data.content;
 }
@@ -368,7 +365,7 @@ export async function getPaged<T>(
   const response = await apiClient.get<ApiResponse<T[]>>(url, {params});
   const {data} = response.data;
   if (data === null || data === undefined) {
-    throw transportError('The server returned an empty response body.');
+    throw transportError(API_ERROR_STRINGS.EMPTY_BODY);
   }
   return {
     items: data.content,
@@ -383,6 +380,11 @@ export async function post<T>(url: string, body?: unknown): Promise<T> {
 
 export async function put<T>(url: string, body?: unknown): Promise<T> {
   const response = await apiClient.put<ApiResponse<T>>(url, body);
+  return unwrap(response);
+}
+
+export async function patch<T>(url: string, body?: unknown): Promise<T> {
+  const response = await apiClient.patch<ApiResponse<T>>(url, body);
   return unwrap(response);
 }
 
@@ -412,7 +414,7 @@ export function toDisplayErrors(value: unknown): ApiError[] {
   if (isApiErrorArray(value)) {
     return value;
   }
-  const message = value instanceof Error ? value.message : 'Something went wrong.';
+  const message = value instanceof Error ? value.message : API_ERROR_STRINGS.GENERIC;
   return transportError(message);
 }
 

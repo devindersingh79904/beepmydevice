@@ -3,21 +3,24 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import {coalesce, createMutex} from '../src/utils/serial';
 
 import {colors} from '../src/styles/theme';
+import {DEVICE_STRINGS, TIME_STRINGS} from '../src/constants/strings';
 import type {Device} from '../src/types/device';
 import {
   BATTERY_LOW_THRESHOLD,
+  DEVICE_NAME_MAX_LENGTH,
   MS_PER_SECOND,
   STORAGE_KEYS,
 } from '../src/utils/constants';
 import {
-  canReceiveAlert,
-  canSendAlertTo,
+  alertButtonLabel,
+  isAlertable,
   formatDate,
   formatRelativeTime,
   getBatteryColor,
   getDeviceIcon,
   getDeviceTypeLabel,
-  getStatusColor,
+  getStatusLabel,
+  toRegisteredName,
   getStatusPalette,
   isVersionBelow,
   normalizeMacAddress,
@@ -66,7 +69,7 @@ describe('formatRelativeTime', () => {
     [2 * MINUTE, '2 min ago'],
     [HOUR, '1 hour ago'],
     [3 * HOUR, '3 hours ago'],
-    [DAY, '1 day ago'],
+    [DAY, 'Yesterday'],
     [3 * DAY, '3 days ago'],
   ])('formats %i seconds ago as "%s"', (seconds, expected) => {
     expect(formatRelativeTime(ago(seconds))).toBe(expected);
@@ -105,8 +108,10 @@ describe('getStatusPalette', () => {
     expect(new Set([online, offline, unknown]).size).toBe(3);
   });
 
-  it('getStatusColor returns the palette foreground', () => {
-    expect(getStatusColor('ONLINE')).toBe(getStatusPalette('ONLINE').text);
+  it("labels each status with the web dashboard's words (QUAL-004)", () => {
+    expect(getStatusLabel('ONLINE')).toBe('Online');
+    expect(getStatusLabel('OFFLINE')).toBe('Offline');
+    expect(getStatusLabel('UNKNOWN')).toBe('Off network');
   });
 });
 
@@ -125,34 +130,34 @@ describe('getBatteryColor', () => {
 
 describe('alert eligibility', () => {
   it('excludes only devices that moved to another network', () => {
-    expect(canReceiveAlert('ONLINE')).toBe(true);
+    expect(isAlertable({status: 'ONLINE'})).toBe(true);
     // OFFLINE: a push still reaches a phone that stopped heartbeating.
-    expect(canReceiveAlert('OFFLINE')).toBe(true);
+    expect(isAlertable({status: 'OFFLINE'})).toBe(true);
     // UNKNOWN: it answered from a different WiFi MAC.
-    expect(canReceiveAlert('UNKNOWN')).toBe(false);
+    expect(isAlertable({status: 'UNKNOWN'})).toBe(false);
   });
 
   it('an ONLINE guest is alertable, exactly like an owned device', () => {
     const guest = buildDevice({is_guest: true, status: 'ONLINE'});
 
-    expect(canReceiveAlert(guest.status)).toBe(true);
-    expect(canSendAlertTo(guest)).toBe(true);
+    expect(isAlertable(guest)).toBe(true);
+    expect(isAlertable(guest)).toBe(true);
   });
 
   it('an OFFLINE guest is still alertable, for the usual reason', () => {
-    expect(
-      canSendAlertTo(buildDevice({is_guest: true, status: 'OFFLINE'})),
-    ).toBe(true);
+    expect(isAlertable(buildDevice({is_guest: true, status: 'OFFLINE'}))).toBe(
+      true,
+    );
   });
 
   it('a guest that moved to another network is not', () => {
-    expect(
-      canSendAlertTo(buildDevice({is_guest: true, status: 'UNKNOWN'})),
-    ).toBe(false);
+    expect(isAlertable(buildDevice({is_guest: true, status: 'UNKNOWN'}))).toBe(
+      false,
+    );
   });
 
   it('an owned ONLINE device can be alerted', () => {
-    expect(canSendAlertTo(buildDevice({status: 'ONLINE'}))).toBe(true);
+    expect(isAlertable(buildDevice({status: 'ONLINE'}))).toBe(true);
   });
 
   it.each([
@@ -163,10 +168,112 @@ describe('alert eligibility', () => {
     'decides a %s target by status alone, whoever owns it (D12)',
     (status, expected) => {
       for (const is_guest of [true, false]) {
-        expect(canSendAlertTo(buildDevice({is_guest, status}))).toBe(expected);
+        expect(isAlertable(buildDevice({is_guest, status}))).toBe(expected);
       }
     },
   );
+});
+
+describe('alertButtonLabel (QUAL-022)', () => {
+  it('says Send alert for a device that can be beeped', () => {
+    expect(alertButtonLabel({status: 'OFFLINE'})).toBe(
+      DEVICE_STRINGS.SEND_ALERT,
+    );
+  });
+
+  it('says why when it cannot', () => {
+    expect(alertButtonLabel({status: 'UNKNOWN'})).toBe(
+      DEVICE_STRINGS.ON_ANOTHER_NETWORK,
+    );
+  });
+});
+
+describe('toRegisteredName (DB-014)', () => {
+  it('keeps the name the OS reports, trimmed', () => {
+    expect(toRegisteredName('  Kitchen phone ', 'Pixel 8', 'android')).toBe(
+      'Kitchen phone',
+    );
+  });
+
+  it('falls back to the model, then to the kind of device', () => {
+    expect(toRegisteredName('  ', 'Pixel 8', 'android')).toBe('Pixel 8');
+    expect(toRegisteredName('', '', 'android')).toBe(
+      DEVICE_STRINGS.TYPE_LABEL.android,
+    );
+  });
+
+  it('cuts a name to the column length', () => {
+    expect(
+      toRegisteredName('x'.repeat(DEVICE_NAME_MAX_LENGTH + 10), '', 'ios'),
+    ).toHaveLength(DEVICE_NAME_MAX_LENGTH);
+  });
+
+  it('cuts by code point, never splitting an emoji at the boundary', () => {
+    const emoji = '\u{1F4F1}';
+    const reported = 'x'.repeat(DEVICE_NAME_MAX_LENGTH - 1) + emoji + emoji;
+
+    const name = toRegisteredName(reported, '', 'ios');
+
+    expect(Array.from(name)).toHaveLength(DEVICE_NAME_MAX_LENGTH);
+    expect(name.endsWith(emoji)).toBe(true);
+    expect(name).not.toMatch(/[\uD800-\uDBFF]$/);
+  });
+});
+
+/**
+ * QUAL-029: relative time and status words are mirrored in the web
+ * dashboard. The web may keep them in utils or in its strings module, so the
+ * guard reads both and checks every mobile word is there.
+ */
+describe('mirrored copy (QUAL-029)', () => {
+  const fs = require('fs') as typeof import('fs');
+  const path = require('path') as typeof import('path');
+  const webSource = [
+    'src/utils/format.ts',
+    'src/utils/constants.ts',
+    'src/constants/strings.ts',
+  ]
+    .map(file => path.join(__dirname, '..', '..', 'web', file))
+    .filter(file => fs.existsSync(file))
+    .map(file => fs.readFileSync(file, 'utf8'))
+    .join('\n');
+
+  it.each([
+    TIME_STRINGS.NEVER,
+    TIME_STRINGS.JUST_NOW,
+    'min ago',
+    TIME_STRINGS.hoursAgo(1),
+    'hours ago',
+    TIME_STRINGS.daysAgo(1),
+    'days ago',
+    ...Object.values(DEVICE_STRINGS.STATUS_LABEL),
+  ])('the web says "%s" too', word => {
+    expect(webSource).toContain(word);
+  });
+
+  it.each([
+    // DeviceType, DeviceStatus, DeliveryStatus, DiscoverySource.
+    'ios',
+    'android',
+    'windows',
+    'macos',
+    'ONLINE',
+    'OFFLINE',
+    'UNKNOWN',
+    'PENDING',
+    'SENT',
+    'RECEIVED',
+    'FAILED',
+    'SUPPRESSED',
+    'MDNS',
+    'SWEEP',
+  ])('the web types hold %s too', value => {
+    const models = fs.readFileSync(
+      path.join(__dirname, '..', '..', 'web', 'src', 'types', 'models.ts'),
+      'utf8',
+    );
+    expect(models).toContain(`'${value}'`);
+  });
 });
 
 describe('normalizeMacAddress', () => {
@@ -288,7 +395,10 @@ describe('parseStatusFrame (PLAY-027)', () => {
     ['null', null],
     ['an array', [{type: 'device_status'}]],
     ['an unknown type', {type: 'hello', device_id: 'd1'}],
-    ['a status frame with no device', {type: 'device_status', status: 'ONLINE'}],
+    [
+      'a status frame with no device',
+      {type: 'device_status', status: 'ONLINE'},
+    ],
     ['a numeric device id', {type: 'device_status', device_id: 7}],
   ])('drops %s', (_label, raw) => {
     expect(parseStatusFrame(raw)).toBeNull();
@@ -419,12 +529,24 @@ describe('alert outcomes (FEAT-004/005, ALERT_006)', () => {
       status: 'RECEIVED' as const,
       created_at: '',
       deliveries: [
-        {device_id: 'd1', status: 'RECEIVED' as const, error_code: null, received_at: ''},
-        {device_id: 'd2', status: 'SUPPRESSED' as const, error_code: 'ALERT_006', received_at: null},
+        {
+          device_id: 'd1',
+          status: 'RECEIVED' as const,
+          error_code: null,
+          received_at: '',
+        },
+        {
+          device_id: 'd2',
+          status: 'SUPPRESSED' as const,
+          error_code: 'ALERT_006',
+          received_at: null,
+        },
       ],
     };
     expect(deliveryFor(alert, 'd1')).toBe('RECEIVED');
     expect(deliveryFor(alert, 'd2')).toBe('SUPPRESSED');
-    expect(deliveryFor({...alert, deliveries: undefined}, 'd2')).toBe('RECEIVED');
+    expect(deliveryFor({...alert, deliveries: undefined}, 'd2')).toBe(
+      'RECEIVED',
+    );
   });
 });

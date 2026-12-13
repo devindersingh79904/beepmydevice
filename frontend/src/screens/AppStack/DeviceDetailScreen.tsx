@@ -1,4 +1,7 @@
-/** Detail view for one device: OS version, last seen, battery, remove action. */
+/**
+ * Detail view for one device: OS version, last seen, battery, and -- for the
+ * network's admin only -- the remove action.
+ */
 
 import React, {useState} from 'react';
 import {useNavigation, useRoute} from '@react-navigation/native';
@@ -20,11 +23,16 @@ import {
   StatusBadge,
   Toast,
 } from '@components/index';
-import {ALERT_HISTORY_STRINGS, ALERT_OUTCOME_TOASTS} from '@/constants/strings';
+import {
+  ALERT_HISTORY_STRINGS,
+  ALERT_OUTCOME_TOASTS,
+  DEVICE_DETAIL_STRINGS as S,
+} from '@/constants/strings';
 import {useAlerts} from '@hooks/useAlerts';
 import {useDeviceAlertHistory} from '@hooks/useDeviceAlertHistory';
 import {useDevices} from '@hooks/useDevices';
 import {useErrors} from '@hooks/useErrors';
+import {useNetworkRecord} from '@hooks/useNetworkRecord';
 import {useRunSafely} from '@hooks/useRunSafely';
 import {useToast} from '@hooks/useToast';
 import type {AppStackParamList} from '@/navigation/AppNavigator';
@@ -39,13 +47,15 @@ import {
 import {BATTERY_FULL} from '@utils/constants';
 import type {AlertLog, DeliveryStatus} from '@/types/device';
 import {
-  canSendAlertTo,
+  alertButtonLabel,
   deliveryFor,
   formatDate,
   formatRelativeTime,
   getBatteryColor,
   getDeviceIcon,
+  getDeviceName,
   getDeviceTypeLabel,
+  isAlertable,
 } from '@utils/helpers';
 import type {Device} from '@/types/device';
 
@@ -58,9 +68,9 @@ function BatteryBlock({device}: {device: Device}): React.JSX.Element {
 
   return (
     <View>
-      <SectionLabel>BATTERY</SectionLabel>
+      <SectionLabel>{S.BATTERY_SECTION}</SectionLabel>
       <Text style={styles.batteryValue}>
-        {level === null ? 'Not reported' : `${level}%`}
+        {level === null ? S.BATTERY_NOT_REPORTED : S.batteryLevel(level)}
       </Text>
       {level === null ? null : (
         <View style={styles.batteryTrack}>
@@ -73,7 +83,7 @@ function BatteryBlock({device}: {device: Device}): React.JSX.Element {
         </View>
       )}
       <Text style={styles.caption}>
-        {level === BATTERY_FULL ? 'Fully charged' : 'Last reported level'}
+        {level === BATTERY_FULL ? S.FULLY_CHARGED : S.LAST_REPORTED}
       </Text>
     </View>
   );
@@ -107,8 +117,32 @@ function AlertHistoryRow({
   );
 }
 
+function AlertHistory({
+  alerts,
+  deviceId,
+}: {
+  alerts: AlertLog[];
+  deviceId: string;
+}): React.JSX.Element {
+  return (
+    <View>
+      <Text style={styles.sectionTitle}>{S.HISTORY_TITLE}</Text>
+      {alerts.length === 0 ? (
+        <Text style={styles.bodyMuted}>{S.NO_HISTORY}</Text>
+      ) : (
+        alerts.map(alert => (
+          <AlertHistoryRow
+            key={alert.alert_id}
+            alert={alert}
+            deviceId={deviceId}
+          />
+        ))
+      )}
+    </View>
+  );
+}
+
 function Identity({device}: {device: Device}): React.JSX.Element {
-  const name = device.device_name ?? getDeviceTypeLabel(device.device_type);
   const icon = getDeviceIcon(device.device_type);
 
   return (
@@ -120,173 +154,266 @@ function Identity({device}: {device: Device}): React.JSX.Element {
         />
       </View>
       <View style={styles.identityText}>
-        <Text style={styles.name}>{name}</Text>
+        <Text style={styles.name}>{getDeviceName(device)}</Text>
         <Text style={styles.bodyMuted}>
           {getDeviceTypeLabel(device.device_type)}
         </Text>
         <Text style={styles.caption}>
-          {device.device_os_version ?? 'OS version unknown'}
+          {device.device_os_version ?? S.OS_UNKNOWN}
         </Text>
       </View>
     </View>
   );
 }
 
-export function DeviceDetailScreen(): React.JSX.Element {
-  const navigation = useNavigation<Navigation>();
-  const {params} = useRoute<Route>();
-  const {devices, networkName, removeDevice} = useDevices();
-  const {errors, clearErrors} = useErrors();
-  const {isSending, sendAlert} = useAlerts();
-  const {alerts, refresh: refreshHistory} = useDeviceAlertHistory(
-    params.deviceId,
+function StatusBlock({
+  device,
+  networkName,
+}: {
+  device: Device;
+  networkName: string | null;
+}): React.JSX.Element {
+  return (
+    <View>
+      <SectionLabel>{S.STATUS_SECTION}</SectionLabel>
+      <View style={styles.badges}>
+        <StatusBadge status={device.status} />
+        <GuestBadge isGuest={device.is_guest} />
+      </View>
+      {device.is_guest ? (
+        <Text style={styles.guestNote}>{S.GUEST_NOTE}</Text>
+      ) : null}
+      <Text style={styles.bodyMuted}>
+        {S.connectedAt(networkName ?? S.UNKNOWN_NETWORK)}
+      </Text>
+      <Text style={styles.bodyMuted}>
+        {S.lastSeen(formatRelativeTime(device.last_heartbeat))}
+      </Text>
+    </View>
   );
-  const {toast, showToast, dismissToast} = useToast();
-  const runSafely = useRunSafely();
+}
 
+function MetaBlock({device}: {device: Device}): React.JSX.Element {
+  return (
+    <View style={styles.meta}>
+      <Text style={styles.caption}>
+        {S.registered(formatDate(device.created_at))}
+      </Text>
+      <Text style={styles.caption}>{S.deviceId(device.device_id)}</Text>
+    </View>
+  );
+}
+
+interface DetailBodyProps {
+  device: Device;
+  networkName: string | null;
+  alerts: AlertLog[];
+  /** Absent unless this account administers the network: only it may remove. */
+  onRemove?: () => void;
+}
+
+/** Everything that scrolls: identity, status, battery, meta and history. */
+function DetailBody({
+  device,
+  networkName,
+  alerts,
+  onRemove,
+}: DetailBodyProps): React.JSX.Element {
+  return (
+    <ScrollView contentContainerStyle={styles.content}>
+      <Identity device={device} />
+      <Rule />
+      <StatusBlock device={device} networkName={networkName} />
+      <Rule />
+      <BatteryBlock device={device} />
+      <Rule />
+      <MetaBlock device={device} />
+      <Rule />
+      <AlertHistory alerts={alerts} deviceId={device.device_id} />
+      {device.is_guest || onRemove === undefined ? null : (
+        <Pressable
+          accessibilityRole="button"
+          onPress={onRemove}
+          style={styles.remove}>
+          <Text style={styles.removeLabel}>{S.REMOVE_DEVICE}</Text>
+        </Pressable>
+      )}
+    </ScrollView>
+  );
+}
+
+interface DetailFooterProps {
+  device: Device;
+  /** Absent unless this account administers the network: only it may remove. */
+  onRemove?: () => void;
+  onAlert: () => void;
+}
+
+/** Send alert, plus Remove guest for a guest (it has no inline remove). */
+function DetailFooter({
+  device,
+  onRemove,
+  onAlert,
+}: DetailFooterProps): React.JSX.Element {
+  return (
+    <View style={styles.footer}>
+      {device.is_guest && onRemove !== undefined ? (
+        <Button
+          label={S.REMOVE_GUEST}
+          variant="outlineAccent"
+          size="dialog"
+          onPress={onRemove}
+          style={styles.footerSecondary}
+        />
+      ) : null}
+      <Button
+        label={alertButtonLabel(device)}
+        disabled={!isAlertable(device)}
+        onPress={onAlert}
+      />
+    </View>
+  );
+}
+
+interface RemoveDeviceDialogProps {
+  isGuest: boolean;
+  visible: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}
+
+function RemoveDeviceDialog({
+  isGuest,
+  visible,
+  onConfirm,
+  onCancel,
+}: RemoveDeviceDialogProps): React.JSX.Element {
+  return (
+    <ConfirmDialog
+      visible={visible}
+      title={isGuest ? S.REMOVE_GUEST_TITLE : S.REMOVE_DEVICE_TITLE}
+      message={isGuest ? S.REMOVE_GUEST_MESSAGE : S.REMOVE_DEVICE_MESSAGE}
+      confirmLabel={S.REMOVE_CONFIRM}
+      onConfirm={onConfirm}
+      onCancel={onCancel}
+    />
+  );
+}
+
+function MissingDevice({onBack}: {onBack: () => void}): React.JSX.Element {
+  return (
+    <Screen>
+      <ScreenHeader title={S.FALLBACK_TITLE} onBack={onBack} />
+      <Text style={styles.missing}>{S.MISSING}</Text>
+    </Screen>
+  );
+}
+
+interface DetailActions {
+  isAlertOpen: boolean;
+  setAlertOpen: (open: boolean) => void;
+  isRemoveOpen: boolean;
+  setRemoveOpen: (open: boolean) => void;
+  onRemove: () => Promise<void>;
+  onConfirmAlert: () => Promise<void>;
+}
+
+/** The two dialogs' state and what confirming each does. */
+function useDetailActions(
+  deviceId: string,
+  goBack: () => void,
+  refreshHistory: () => Promise<void>,
+  showToast: ReturnType<typeof useToast>['showToast'],
+): DetailActions {
+  const {removeDevice} = useDevices();
+  const {sendAlert} = useAlerts();
   const [isAlertOpen, setAlertOpen] = useState(false);
   const [isRemoveOpen, setRemoveOpen] = useState(false);
-
-  const device = devices.find(item => item.device_id === params.deviceId);
-
-  if (device === undefined) {
-    return (
-      <Screen>
-        <ScreenHeader title="Device" onBack={navigation.goBack} />
-        <Text style={styles.missing}>
-          This device is no longer on the network.
-        </Text>
-      </Screen>
-    );
-  }
-
-  const name = device.device_name ?? getDeviceTypeLabel(device.device_type);
-  const canAlert = canSendAlertTo(device);
 
   const onRemove = async (): Promise<void> => {
     setRemoveOpen(false);
     // A refusal stays here, with the banner saying why.
-    if (await removeDevice(device.device_id)) {
-      navigation.goBack();
+    if (await removeDevice(deviceId)) {
+      goBack();
     }
   };
 
   // The same outcome toast as the dashboard (FE-013).
   const onConfirmAlert = async (): Promise<void> => {
     // SUPPRESSED says notifications are off on that device (ALERT_006).
-    const outcome = ALERT_OUTCOME_TOASTS[await sendAlert([device.device_id])];
+    const outcome = ALERT_OUTCOME_TOASTS[await sendAlert([deviceId])];
     setAlertOpen(false);
     showToast(outcome.tone, outcome.text);
     await refreshHistory();
   };
 
+  return {
+    isAlertOpen,
+    setAlertOpen,
+    isRemoveOpen,
+    setRemoveOpen,
+    onRemove,
+    onConfirmAlert,
+  };
+}
+
+export function DeviceDetailScreen(): React.JSX.Element {
+  const navigation = useNavigation<Navigation>();
+  const {params} = useRoute<Route>();
+  const {devices, networkName} = useDevices();
+  const {errors, clearErrors} = useErrors();
+  const {isSending} = useAlerts();
+  const {alerts, refresh} = useDeviceAlertHistory(params.deviceId);
+  const {toast, showToast, dismissToast} = useToast();
+  const runSafely = useRunSafely();
+  // Remove is admin-only (the API's rule); hidden until the record says so.
+  const {isAdmin} = useNetworkRecord();
+  const actions = useDetailActions(
+    params.deviceId,
+    navigation.goBack,
+    refresh,
+    showToast,
+  );
+
+  const device = devices.find(item => item.device_id === params.deviceId);
+  if (device === undefined) {
+    return <MissingDevice onBack={navigation.goBack} />;
+  }
+  const openRemove = isAdmin
+    ? (): void => actions.setRemoveOpen(true)
+    : undefined;
+
   return (
     <Screen>
-      <ScreenHeader title={name} onBack={navigation.goBack} />
+      <ScreenHeader title={getDeviceName(device)} onBack={navigation.goBack} />
       <View style={styles.body}>
         <ErrorAlert errors={errors} onDismiss={clearErrors} />
-        <ScrollView contentContainerStyle={styles.content}>
-          <Identity device={device} />
-
-          <Rule />
-
-          <View>
-            <SectionLabel>STATUS</SectionLabel>
-            <View style={styles.badges}>
-              <StatusBadge status={device.status} />
-              <GuestBadge isGuest={device.is_guest} />
-            </View>
-            {device.is_guest ? (
-              <Text style={styles.guestNote}>
-                Guest device — it receives alerts but cannot send them.
-              </Text>
-            ) : null}
-            <Text style={styles.bodyMuted}>
-              {`Connected at: ${networkName ?? 'Unknown network'}`}
-            </Text>
-            <Text style={styles.bodyMuted}>
-              {`Last seen: ${formatRelativeTime(device.last_heartbeat)}`}
-            </Text>
-          </View>
-
-          <Rule />
-          <BatteryBlock device={device} />
-          <Rule />
-
-          <View style={styles.meta}>
-            <Text style={styles.caption}>
-              {`Registered: ${formatDate(device.created_at)}`}
-            </Text>
-            <Text style={styles.caption}>
-              {`Device ID: ${device.device_id}`}
-            </Text>
-          </View>
-
-          <Rule />
-
-          <View>
-            <Text style={styles.sectionTitle}>Alert history</Text>
-            {alerts.length === 0 ? (
-              <Text style={styles.bodyMuted}>No alerts sent yet</Text>
-            ) : (
-              alerts.map(alert => (
-                <AlertHistoryRow
-                  key={alert.alert_id}
-                  alert={alert}
-                  deviceId={device.device_id}
-                />
-              ))
-            )}
-          </View>
-
-          {device.is_guest ? null : (
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => setRemoveOpen(true)}
-              style={styles.remove}>
-              <Text style={styles.removeLabel}>Remove device</Text>
-            </Pressable>
-          )}
-        </ScrollView>
+        <DetailBody
+          device={device}
+          networkName={networkName}
+          alerts={alerts}
+          onRemove={openRemove}
+        />
         <Toast toast={toast} onDismiss={dismissToast} />
       </View>
-
-      <View style={styles.footer}>
-        {device.is_guest ? (
-          <Button
-            label="Remove guest"
-            variant="outlineAccent"
-            size="dialog"
-            onPress={() => setRemoveOpen(true)}
-            style={styles.footerSecondary}
-          />
-        ) : null}
-        <Button
-          label={canAlert ? 'Send alert' : 'Device is on another network'}
-          disabled={!canAlert}
-          onPress={() => setAlertOpen(true)}
-        />
-      </View>
-
+      <DetailFooter
+        device={device}
+        onRemove={openRemove}
+        onAlert={() => actions.setAlertOpen(true)}
+      />
       <AlertModal
         device={device}
-        visible={isAlertOpen}
+        visible={actions.isAlertOpen}
         isSending={isSending}
         networkName={networkName ?? undefined}
-        onConfirm={() => runSafely(onConfirmAlert)}
-        onCancel={() => setAlertOpen(false)}
+        onConfirm={() => runSafely(actions.onConfirmAlert)}
+        onCancel={() => actions.setAlertOpen(false)}
       />
-      <ConfirmDialog
-        visible={isRemoveOpen}
-        title={device.is_guest ? 'Remove guest?' : 'Remove device?'}
-        message={
-          device.is_guest
-            ? 'This guest will no longer receive alerts.'
-            : 'This device will no longer appear on your network.'
-        }
-        confirmLabel="Remove"
-        onConfirm={() => runSafely(onRemove)}
-        onCancel={() => setRemoveOpen(false)}
+      <RemoveDeviceDialog
+        isGuest={device.is_guest}
+        visible={actions.isRemoveOpen}
+        onConfirm={() => runSafely(actions.onRemove)}
+        onCancel={() => actions.setRemoveOpen(false)}
       />
     </Screen>
   );

@@ -1,38 +1,25 @@
-"""Device registration, heartbeat processing and status tracking."""
+"""The device registry: listing, access checks, heartbeats, the offline sweep, removal."""
 
 import uuid
-from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any
 
-import jwt
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
-from src.config import settings
 from src.models.device import Device
-from src.models.wifi_network import WiFiNetwork
-from src.services.auth_service import require_current_terms, stamp_current_terms
-from src.services.device_identity import DeviceIdentity
-from src.services.invite_service import InviteRequiredError, InviteService
+from src.services.device_registration import record_presence
 from src.services.membership_service import MembershipService
-from src.services.network_service import (
-    NetworkService,
-    dashboard_network_id,
-    is_admin_or_member,
-    network_has_bssid,
-)
-from src.services.session_service import TokenExpiredError, TokenInvalidError
+from src.services.network_service import dashboard_network_id, is_admin_or_member
 from src.utils.constants import (
-    GUEST_TOKEN_EXPIRE_DAYS,
     MSG_NO_NETWORK,
+    MSG_NOT_NETWORK_ADMIN_DEVICE,
     MSG_NOT_NETWORK_MEMBER,
     OFFLINE_THRESHOLD_SECONDS,
     DeviceStatus,
 )
 from src.utils.logger import get_logger
-from src.utils.validators import blank_to_none, normalize_mac_address
+from src.utils.validators import normalize_mac_address
 
 logger = get_logger("device_service")
 
@@ -65,7 +52,7 @@ def is_alertable(device: Device) -> bool:
 
     About the target only: who may send is a separate check, membership of the
     target's network (D12), and ownership of the target is never required.
-    Mirrored in web device.service.ts and frontend helpers.ts.
+    Mirrored in web/src/utils/devices.ts and frontend/src/utils/helpers.ts.
     """
     return effective_status(device) != DeviceStatus.UNKNOWN.value
 
@@ -80,238 +67,16 @@ def in_network_now(wifi_id: uuid.UUID) -> ColumnElement[bool]:
     return (Device.wifi_id == wifi_id) & (Device.status != DeviceStatus.UNKNOWN.value)
 
 
-@dataclass(frozen=True)
-class Registration:
-    """What a registration did, for the caller and for the dashboards watching.
+class DeviceService:
+    """Owns the device registry: who may see or manage a device, its liveness, its removal.
 
-    Attributes:
-        device: The phone's row, kept or freshly written.
-        device_token: A guest's heartbeat credential; None for an owned device.
-        vacated: Other networks this phone's rows left (moved or replaced), so
-            their dashboards can drop them (BE-012).
+    Registration lives in ``DeviceRegistrar``; guest tokens in ``device_tokens``.
     """
 
-    device: Device
-    device_token: str | None
-    vacated: frozenset[uuid.UUID]
-
-
-class DeviceService:
-    """Owns the device registry, its liveness state, and guest device tokens."""
-
-    def __init__(self, db: Session) -> None:
-        """Store the injected request-scoped session."""
+    def __init__(self, db: Session, members: MembershipService) -> None:
+        """Store the injected request-scoped session and membership service."""
         self._db = db
-        self._networks = NetworkService(db)
-        self._identity = DeviceIdentity(db)
-        self._members = MembershipService(db)
-        self._invites = InviteService(db, self._members)
-
-    # -- registration -------------------------------------------------------
-
-    def register_device(
-        self,
-        user_id: uuid.UUID | None,
-        device_info: dict[str, Any],
-        guest_device_id: uuid.UUID | None = None,
-    ) -> Registration:
-        """Register a device, idempotently: one install is one row (B2).
-
-        A guest needs an invite, or its own device token for a row that still
-        exists. A signed-in user's device stays in the network it belongs to
-        (D10): only an invite, or ``new_network``, moves it to another. The
-        phone's earlier row is kept when the caller is the party it belongs to,
-        and otherwise replaced; see ``device_identity``.
-
-        Args:
-            user_id: Owner of the device, or None to register a guest.
-            device_info: Keys device_name, device_type, push_token, wifi_mac
-                and optionally device_os_version, install_id, network_name,
-                invite_code, new_network, terms_version (required of a guest).
-            guest_device_id: From a presented device token; the only thing that
-                lets a guest keep its row.
-
-        Returns:
-            The device, a device token for a guest (None when owned), and the
-            networks it vacated.
-
-        Raises:
-            TermsNotAcceptedError: If a guest did not accept the current terms;
-                checked before anything else, so a refused guest leaves no trace.
-            InviteRequiredError: If a guest has neither an invite nor a row.
-            InvalidInviteError: If the invite code cannot be redeemed.
-        """
-        mac_address = normalize_mac_address(device_info["wifi_mac"])
-        if user_id is None:
-            require_current_terms(device_info.get("terms_version"))
-        self._identity.lock(device_info)
-        found = self._identity.find(user_id, device_info, guest_device_id)
-        if user_id is None:
-            network = self._place_guest(found, mac_address, device_info, guest_device_id)
-        else:
-            network = self._place_owned(user_id, found, mac_address, device_info)
-
-        kept = found if self._identity.continues(found, user_id, guest_device_id) else None
-        vacated = self._identity.retire(kept, found, device_info) | self._network_of(kept)
-        device = self._write(kept, user_id, device_info)
-        self._settle(device, network, mac_address)
-        vacated |= self._insert_if_new(device, kept)
-        self._db.flush()
-        logger.info(
-            f"{'Re-registered' if kept is not None else 'Registered'} "
-            f"{'guest' if user_id is None else 'owned'} device {device.device_id} "
-            f"on network {network.wifi_id}"
-        )
-        vacated.discard(network.wifi_id)
-        return Registration(device, self._issue_token_if_guest(device), frozenset(vacated))
-
-    def _insert_if_new(self, device: Device, kept: Device | None) -> set[uuid.UUID]:
-        """Insert a fresh row and retire its look-alikes; a kept row is already tracked."""
-        if kept is not None:
-            return set()
-        self._db.add(device)
-        self._db.flush()
-        return self._identity.retire_lookalikes(device)
-
-    @staticmethod
-    def _network_of(device: Device | None) -> set[uuid.UUID]:
-        """The network a row is on now, before registration may move it."""
-        return {device.wifi_id} if device is not None and device.wifi_id is not None else set()
-
-    def _write(
-        self, kept: Device | None, user_id: uuid.UUID | None, device_info: dict[str, Any]
-    ) -> Device:
-        """Fill in the kept row, or a fresh one for a new party, from the registration."""
-        device = kept if kept is not None else Device(user_id=user_id)
-        self._apply_device_info(device, device_info)
-        if device.is_guest:
-            stamp_current_terms(device)
-        return device
-
-    def _place_guest(
-        self,
-        found: Device | None,
-        mac_address: str,
-        device_info: dict[str, Any],
-        guest_device_id: uuid.UUID | None,
-    ) -> WiFiNetwork:
-        """Resolve a guest's network: the invite's, else that of the row its token proves.
-
-        An install id or push token alone never admits a guest anywhere: they
-        are client claims, so without an invite only a device token counts.
-        """
-        invite_code = device_info.get("invite_code")
-        if invite_code:
-            return self._invites.redeem(invite_code)
-        if found is None or not self._identity.continues(found, None, guest_device_id):
-            # No BSSID: a refused registration must leave no trace of where it came from.
-            logger.warning("Guest registration without an invite rejected")
-            raise InviteRequiredError("A guest needs an invite to join a network")
-        network = found.wifi_network
-        self._networks.adopt_bssid(network, mac_address, device_info.get("network_name"))
-        return network
-
-    def _place_owned(
-        self,
-        user_id: uuid.UUID,
-        found: Device | None,
-        mac_address: str,
-        device_info: dict[str, Any],
-    ) -> WiFiNetwork:
-        """Resolve a signed-in user's network.
-
-        The phone's current network counts only if this user may be in it, so
-        a phone taken over from another account leaves that account's network.
-        """
-        network_name = device_info.get("network_name")
-        invite_code = device_info.get("invite_code")
-        if invite_code:
-            return self._invites.join_as_user(user_id, invite_code)
-        if device_info.get("new_network"):
-            # "Use this WiFi as my network": the only way to a further network.
-            return self._networks.create_network(
-                user_id, mac_address, network_name, auto_created=False
-            )
-        current = found.wifi_network if found is not None else None
-        return self._networks.resolve_for_user(user_id, mac_address, network_name, current)
-
-    def _settle(self, device: Device, network: WiFiNetwork, mac_address: str) -> None:
-        """Put a device in its network: ONLINE if it is on one of its radios, else UNKNOWN.
-
-        An invite admits a phone wherever it is; it reads UNKNOWN until it is home.
-        """
-        if device.wifi_id is not None and device.wifi_id != network.wifi_id:
-            logger.info(f"Device {device.device_id} moved to network {network.wifi_id}")
-        device.wifi_id = network.wifi_id
-        device.wifi_network = network
-        self._record_presence(device, mac_address)
-
-    def _record_presence(self, device: Device, mac_address: str) -> bool:
-        """Note where a device was just seen and whether that is home; returns the latter."""
-        present = network_has_bssid(self._db, device.wifi_id, mac_address)
-        device.status = DeviceStatus.ONLINE.value if present else DeviceStatus.UNKNOWN.value
-        device.last_heartbeat = datetime.now(timezone.utc)
-        device.last_bssid = normalize_mac_address(mac_address)
-        return present
-
-    @staticmethod
-    def _apply_device_info(device: Device, device_info: dict[str, Any]) -> None:
-        """Copy the mutable registration fields onto a device row."""
-        device.device_name = device_info.get("device_name")
-        device.device_type = device_info["device_type"]
-        device.device_os_version = device_info.get("device_os_version")
-        device.push_token = blank_to_none(device_info.get("push_token"))
-        # An older client omits it; keep the stored one rather than erase it.
-        install_id = blank_to_none(device_info.get("install_id"))
-        if install_id is not None:
-            device.install_id = install_id
-
-    def _issue_token_if_guest(self, device: Device) -> str | None:
-        """Return a device token for a guest, or None for an owned device."""
-        if not device.is_guest:
-            return None
-        return self.create_device_token(device.device_id)
-
-    # -- device tokens ------------------------------------------------------
-
-    @staticmethod
-    def create_device_token(device_id: uuid.UUID) -> str:
-        """Sign a token authorising only this device's own heartbeat.
-
-        The ``device`` type claim keeps a guest from listing or alerting.
-        """
-        issued_at = datetime.now(timezone.utc)
-        claims = {
-            "sub": str(device_id),
-            "type": "device",
-            "iat": issued_at,
-            "exp": issued_at + timedelta(days=GUEST_TOKEN_EXPIRE_DAYS),
-        }
-        token: str = jwt.encode(claims, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
-        return token
-
-    @staticmethod
-    def verify_device_token(token: str) -> uuid.UUID:
-        """Decode a device token and return the device it is scoped to.
-
-        Raises:
-            PermissionError: If the token is expired, malformed, or is not a
-                device token.
-        """
-        try:
-            claims = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
-        except jwt.ExpiredSignatureError as exc:
-            raise TokenExpiredError("Device token has expired") from exc
-        except jwt.InvalidTokenError as exc:
-            raise TokenInvalidError("Invalid device token") from exc
-
-        if claims.get("type") != "device":
-            raise TokenInvalidError("Token is not a device token")
-
-        try:
-            return uuid.UUID(claims.get("sub", ""))
-        except ValueError as exc:
-            raise TokenInvalidError("Token subject is not a device ID") from exc
+        self._members = members
 
     # -- queries ------------------------------------------------------------
 
@@ -384,7 +149,7 @@ class DeviceService:
         device = self.get_device(device_id)
         if device.wifi_network.user_id != user_id:
             logger.warning(f"User {user_id} touched device {device_id} on another network")
-            raise PermissionError("Only the network admin may manage this device")
+            raise PermissionError(MSG_NOT_NETWORK_ADMIN_DEVICE)
         return device
 
     def get_dashboard_wifi_id(self, user_id: uuid.UUID) -> uuid.UUID:
@@ -414,7 +179,7 @@ class DeviceService:
         """
         device = self.get_device(device_id)
         # Never moves the device: a heartbeat from elsewhere only marks it away.
-        on_registered_network = self._record_presence(device, wifi_mac)
+        on_registered_network = record_presence(self._db, device, wifi_mac)
         if battery_level is not None:
             device.battery_level = battery_level
         self._db.flush()
@@ -433,23 +198,7 @@ class DeviceService:
         what lets the transition be pushed to dashboards once (BE-012). The next
         heartbeat sets the device ONLINE again. UNKNOWN is left alone.
         """
-        # One conditional UPDATE (BE-029): a heartbeat committed between a
-        # SELECT and a write would otherwise be overwritten with OFFLINE.
-        quiet_ids = list(
-            self._db.execute(
-                update(Device)
-                .where(
-                    Device.status == DeviceStatus.ONLINE.value,
-                    or_(
-                        Device.last_heartbeat.is_(None),
-                        Device.last_heartbeat < heartbeat_cutoff(),
-                    ),
-                )
-                .values(status=DeviceStatus.OFFLINE.value)
-                .returning(Device.device_id)
-                .execution_options(synchronize_session=False)
-            ).scalars()
-        )
+        quiet_ids = self._mark_quiet_offline()
         if not quiet_ids:
             return []
         logger.info(f"Marked {len(quiet_ids)} quiet device(s) offline")
@@ -458,6 +207,23 @@ class DeviceService:
                 select(Device)
                 .where(Device.device_id.in_(quiet_ids))
                 .execution_options(populate_existing=True)
+            ).scalars()
+        )
+
+    def _mark_quiet_offline(self) -> list[uuid.UUID]:
+        """Set OFFLINE on every quiet ONLINE device; their IDs.
+
+        One conditional UPDATE (BE-029): a heartbeat committed between a
+        SELECT and a write would otherwise be overwritten with OFFLINE.
+        """
+        quiet = or_(Device.last_heartbeat.is_(None), Device.last_heartbeat < heartbeat_cutoff())
+        return list(
+            self._db.execute(
+                update(Device)
+                .where(Device.status == DeviceStatus.ONLINE.value, quiet)
+                .values(status=DeviceStatus.OFFLINE.value)
+                .returning(Device.device_id)
+                .execution_options(synchronize_session=False)
             ).scalars()
         )
 

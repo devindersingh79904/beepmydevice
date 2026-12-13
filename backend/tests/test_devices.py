@@ -27,6 +27,7 @@ from tests.conftest import (
     VALID_MAC,
     create_invite,
     device_payload,
+    receive_frame,
     register_device,
     register_guest,
     register_user,
@@ -649,13 +650,13 @@ class TestHeartbeat:
 
         with client.websocket_connect("/ws/status") as socket:
             socket.send_text(auth_headers["Authorization"].removeprefix("Bearer "))
-            assert socket.receive_json()["type"] == WsEvent.SUBSCRIBED.value
+            assert receive_frame(socket)["type"] == WsEvent.SUBSCRIBED.value
             client.put(
                 f"/devices/{device['device_id']}/heartbeat",
                 json={"battery_level": 77, "wifi_mac": VALID_MAC},
                 headers=auth_headers,
             )
-            frame = socket.receive_json()
+            frame = receive_frame(socket)
 
         assert frame["type"] == WsEvent.DEVICE_STATUS.value
         assert frame["device_id"] == device["device_id"]

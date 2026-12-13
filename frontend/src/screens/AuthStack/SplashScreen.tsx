@@ -4,6 +4,7 @@ import React from 'react';
 import {ActivityIndicator, StyleSheet, Text, View} from 'react-native';
 
 import {Logo, Screen} from '@components/index';
+import {SPLASH_STRINGS as T} from '@/constants/strings';
 import {colors, spacing, typography} from '@styles/theme';
 
 export function SplashScreen(): React.JSX.Element {
@@ -11,8 +12,8 @@ export function SplashScreen(): React.JSX.Element {
     <Screen accent>
       <View style={styles.container}>
         <Logo variant="splash" />
-        <Text style={styles.title}>BeepMyDevice</Text>
-        <Text style={styles.tagline}>Find any device on your WiFi</Text>
+        <Text style={styles.title}>{T.TITLE}</Text>
+        <Text style={styles.tagline}>{T.TAGLINE}</Text>
         <ActivityIndicator
           size="small"
           color={colors.textInverse}

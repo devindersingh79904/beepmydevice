@@ -7,19 +7,23 @@ production constants, not test doubles.
 
 import asyncio
 import logging
+import threading
+import time
 import uuid
 from collections.abc import Generator
 from typing import Any
 
 import pytest
-from fastapi import BackgroundTasks
 from fastapi.testclient import TestClient
+from sqlalchemy import event, text
 from sqlalchemy.orm import Session
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from src.middleware.rate_limit import limiter, rate_limit_key
 from src.routes import auth as auth_routes
 from src.schemas.user import ForgotPasswordRequest
+from src.services.factories import auth_service, password_service
+from src.utils.concurrency import DetachedWork, detached_work
 from src.utils.constants import (
     ALERT_RECEIPT_IP_LIMIT,
     DEVICE_REGISTER_IP_LIMIT,
@@ -115,8 +119,7 @@ class TestRateLimiter:
 
         assert limiter_.retry_after(self.RULE, "k") == 0
 
-    def test_expired_keys_are_pruned(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("src.utils.rate_limit.RATE_LIMIT_PRUNE_THRESHOLD", 1)
+    def test_expired_keys_are_dropped_without_a_threshold(self) -> None:
         clock = FakeClock()
         limiter_ = RateLimiter(clock)
         limiter_.record(self.RULE, "old-1")
@@ -125,7 +128,68 @@ class TestRateLimiter:
 
         limiter_.record(self.RULE, "new")
 
-        assert set(limiter_._expiries) == {"unit:new"}  # pylint: disable=protected-access
+        assert limiter_.tracked_keys(self.RULE) == ["new"]
+
+    def test_a_live_key_shields_none_behind_it_from_expiry_order(self) -> None:
+        """Order is by last event, so a key counted again moves to the back."""
+        clock = FakeClock()
+        limiter_ = RateLimiter(clock)
+        limiter_.record(self.RULE, "a")
+        clock.now += 10
+        limiter_.record(self.RULE, "b")
+        clock.now += 20
+        limiter_.record(self.RULE, "a")
+        clock.now += 41  # b's only event has expired; a's second has not
+
+        limiter_.record(self.RULE, "c")
+
+        assert limiter_.tracked_keys(self.RULE) == ["a", "c"]
+
+    def test_the_table_is_capped_by_evicting_the_least_recent(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """SEC-020: a flood of fresh keys costs memory up to the cap, never more."""
+        monkeypatch.setattr("src.utils.rate_limit.RATE_LIMIT_MAX_KEYS_PER_LIMIT", 3)
+        limiter_ = RateLimiter(FakeClock())
+
+        for key in ("k1", "k2", "k3", "k4", "k5"):
+            limiter_.record(self.RULE, key)
+
+        assert limiter_.tracked_keys(self.RULE) == ["k3", "k4", "k5"]
+
+    def test_limits_are_capped_separately(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("src.utils.rate_limit.RATE_LIMIT_MAX_KEYS_PER_LIMIT", 1)
+        other_rule = RateLimit("other", 2, 60)
+        limiter_ = RateLimiter(FakeClock())
+
+        limiter_.record(self.RULE, "k")
+        limiter_.record(other_rule, "j")
+
+        assert limiter_.tracked_keys(self.RULE) == ["k"]
+        assert limiter_.tracked_keys(other_rule) == ["j"]
+
+    def test_recording_does_not_scan_live_keys(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Each record touches the front only: a large live table costs no more per call."""
+        clock = FakeClock()
+        limiter_ = RateLimiter(clock)
+        for index in range(5_000):
+            limiter_.record(self.RULE, f"live-{index}")
+        reads = 0
+        original = limiter_._drop_expired  # pylint: disable=protected-access
+
+        def counting(table: Any) -> None:
+            nonlocal reads
+            reads += 1
+            original(table)
+
+        monkeypatch.setattr(limiter_, "_drop_expired", counting)
+        started = time.perf_counter()
+        for index in range(1_000):
+            limiter_.record(self.RULE, f"more-{index}")
+
+        assert reads == 1_000
+        assert time.perf_counter() - started < 1.0
+        assert len(limiter_.tracked_keys(self.RULE)) == 6_000
 
 
 class TestAuthLimits:
@@ -342,26 +406,79 @@ class TestEnumeration:
             (answers[0]["status_code"], answers[0]["message"], answers[0]["data"])
         ] * 2
 
-    async def test_the_reset_email_is_sent_after_the_response(
+    async def test_the_reset_email_is_detached_from_the_request(
         self, db: Session, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """No SMTP round trip on the request path, so timing tells nothing."""
+        """SEC-007: the response, and the next request on the connection, never wait for SMTP."""
+        release = threading.Event()
         sent: list[str] = []
-        monkeypatch.setattr(auth_routes, "send_password_reset", lambda to, _url: sent.append(to))
+
+        def slow_send(recipient: str, _url: str) -> bool:
+            release.wait(timeout=10)
+            sent.append(recipient)
+            return True
+
+        monkeypatch.setattr(auth_routes, "send_password_reset", slow_send)
         email = f"timing-{uuid.uuid4().hex[:8]}@example.com"
-        from src.services.auth_service import (  # pylint: disable=import-outside-toplevel
-            AuthService,
-        )
+        await asyncio.to_thread(auth_service(db).register, email, PASSWORD, TERMS_VERSION)
 
-        await asyncio.to_thread(AuthService(db).register, email, PASSWORD, TERMS_VERSION)
-        background = BackgroundTasks()
+        response = await auth_routes.forgot_password(ForgotPasswordRequest(email=email), db)
 
-        await auth_routes.forgot_password(ForgotPasswordRequest(email=email), background, db)
+        assert response["success"] is True
+        assert (sent, detached_work.pending) == ([], 1)
+        release.set()
+        await detached_work.drain(10)
+        assert (sent, detached_work.pending) == ([email], 0)
 
-        assert not sent
-        assert len(background.tasks) == 1
-        await background()
-        assert sent == [email]
+    def test_known_and_unknown_addresses_cost_the_same_queries(
+        self, client: TestClient, db: Session
+    ) -> None:
+        """SEC-007: one UPDATE and a commit either way, so the database work tells nothing."""
+        known = f"known-{uuid.uuid4().hex[:8]}@example.com"
+        register_user(client, known)
+
+        def statements_for(email: str) -> list[str]:
+            seen: list[str] = []
+
+            def record(*args: Any) -> None:
+                seen.append(str(args[2]).split(None, 1)[0].upper())
+
+            connection = db.connection()
+            event.listen(connection, "before_cursor_execute", record)
+            try:
+                response = client.post("/auth/forgot-password", json={"email": email})
+            finally:
+                event.remove(connection, "before_cursor_execute", record)
+            assert response.status_code == 200, response.text
+            return seen
+
+        seen = statements_for(known)
+        assert seen == statements_for("nobody-here@example.com")
+        # The commit follows (a RELEASE here, inside the test's outer transaction).
+        assert seen[:2] == ["SET", "UPDATE"]
+
+    @pytest.mark.parametrize("known", [True, False])
+    def test_neither_path_waits_on_a_wal_flush(
+        self, client: TestClient, db: Session, known: bool
+    ) -> None:
+        """SEC-007: only a matching row writes WAL, so a synchronous commit would tell."""
+        email = f"flush-{uuid.uuid4().hex[:8]}@example.com"
+        if known:
+            register_user(client, email)
+
+        password_service(db).begin_password_reset(email)
+
+        assert db.execute(text("SHOW synchronous_commit")).scalar_one() == "off"
+
+    async def test_a_failing_detached_job_is_logged_not_raised(self) -> None:
+        def boom() -> None:
+            raise RuntimeError("smtp down")
+
+        work = DetachedWork()
+        work.start("boom", boom)
+        await work.drain(5)
+
+        assert work.pending == 0
 
 
 class _Collector(logging.Handler):

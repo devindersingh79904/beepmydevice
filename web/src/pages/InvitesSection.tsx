@@ -1,6 +1,8 @@
 /**
  * Settings → Invites. Joining a network you do not administer takes a code
- * from its admin; being on the same WiFi admits nobody.
+ * from its admin; being on the same WiFi admits nobody. Issuing codes is the
+ * admin's alone, as the API allows: a member sees only Join, gated on the
+ * network record's `is_admin`, as Rename and guest Remove are.
  */
 
 import {useState} from 'react';
@@ -9,12 +11,14 @@ import type {FormEvent, ReactElement} from 'react';
 import {Dialog} from '@/components/Dialog';
 import {Button, ErrorBanner, Field} from '@/components/primitives';
 import {INVITE_STRINGS as T} from '@/constants/strings';
+import {useNetwork} from '@/contexts/NetworkContext';
 import {useApiErrors} from '@/hooks/useApiErrors';
 import {useInvites} from '@/hooks/useInvites';
-import * as networkService from '@/services/network.service';
-import type {InviteCreated, JoinedNetwork} from '@/types/models';
+import {useJoinNetwork} from '@/hooks/useJoinNetwork';
+import type {InviteCreated} from '@/types/models';
 import {INVITE_CODE_LENGTH} from '@/utils/constants';
 import {clockTime} from '@/utils/format';
+import {normalizeInviteCode} from '@/utils/invites';
 import {getLogger} from '@/utils/logger';
 
 const logger = getLogger('invites');
@@ -109,20 +113,44 @@ function ConfirmJoin({
   );
 }
 
+function CodeField({
+  code,
+  error,
+  onChange,
+}: {
+  code: string;
+  error: string | undefined;
+  onChange: (value: string) => void;
+}): ReactElement {
+  return (
+    <Field label={T.CODE_LABEL} htmlFor="join-code" error={error}>
+      <input
+        id="join-code"
+        className={error !== undefined ? 'input input-invalid' : 'input'}
+        value={code}
+        placeholder={T.CODE_PLACEHOLDER}
+        autoComplete="off"
+        aria-invalid={error !== undefined}
+        onChange={event => onChange(event.target.value)}
+      />
+    </Field>
+  );
+}
+
+/** The code field and its submit; redeeming waits for the confirmation. */
 function JoinNetwork(): ReactElement {
   // `code` is the request field; INVITE_001 is not VAL_*, so it is a banner.
   const errors = useApiErrors({fields: ['code']});
+  const {busy, joined, join, reset} = useJoinNetwork(errors.capture);
   const [code, setCode] = useState('');
   const [lengthError, setLengthError] = useState<string>();
   const [confirming, setConfirming] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [joined, setJoined] = useState<JoinedNetwork | null>(null);
 
   const submit = (event: FormEvent): void => {
     event.preventDefault();
     errors.clear();
-    setJoined(null);
-    if (networkService.normalizeInviteCode(code).length !== INVITE_CODE_LENGTH) {
+    reset();
+    if (normalizeInviteCode(code).length !== INVITE_CODE_LENGTH) {
       setLengthError(T.CODE_LENGTH_ERROR);
       return;
     }
@@ -130,16 +158,10 @@ function JoinNetwork(): ReactElement {
   };
 
   const redeem = async (): Promise<void> => {
-    setBusy(true);
-    try {
-      setJoined(await networkService.joinNetwork(code));
+    if (await join(code)) {
       setCode('');
-    } catch (error) {
-      errors.capture(error);
-    } finally {
-      setBusy(false);
-      setConfirming(false);
     }
+    setConfirming(false);
   };
 
   const fieldError = lengthError ?? errors.fields.code;
@@ -150,20 +172,14 @@ function JoinNetwork(): ReactElement {
         <h3>{T.JOIN_HEADING}</h3>
         <p className="setting-note">{T.JOIN_NOTE}</p>
         <ErrorBanner errors={errors.banner} onDismiss={errors.dismissBanner} />
-        <Field label={T.CODE_LABEL} htmlFor="join-code" error={fieldError}>
-          <input
-            id="join-code"
-            className={fieldError !== undefined ? 'input input-invalid' : 'input'}
-            value={code}
-            placeholder={T.CODE_PLACEHOLDER}
-            autoComplete="off"
-            aria-invalid={fieldError !== undefined}
-            onChange={event => {
-              setCode(event.target.value);
-              setLengthError(undefined);
-            }}
-          />
-        </Field>
+        <CodeField
+          code={code}
+          error={fieldError}
+          onChange={value => {
+            setCode(value);
+            setLengthError(undefined);
+          }}
+        />
         <Button type="submit" disabled={busy}>
           {T.JOIN_BUTTON}
         </Button>
@@ -174,22 +190,23 @@ function JoinNetwork(): ReactElement {
         )}
       </form>
       {confirming && (
-        <ConfirmJoin
-          busy={busy}
-          onConfirm={() => void redeem()}
-          onClose={() => setConfirming(false)}
-        />
+        <ConfirmJoin busy={busy} onConfirm={() => void redeem()} onClose={() => setConfirming(false)} />
       )}
     </>
   );
 }
 
 export function InvitesSection(): ReactElement {
+  const isAdmin = useNetwork().network?.is_admin === true;
   return (
     <section className="panel settings-section">
       <h2 className="panel-title">{T.SECTION_TITLE}</h2>
-      <CreateInvites />
-      <div className="hr" style={{margin: 'var(--space-3) 0'}} />
+      {isAdmin && (
+        <>
+          <CreateInvites />
+          <div className="hr hr-tight" />
+        </>
+      )}
       <JoinNetwork />
     </section>
   );

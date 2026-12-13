@@ -3,14 +3,18 @@
 Needs a real PostgreSQL (``UUID`` and ``ARRAY`` have no SQLite equivalent).
 """
 
+import json
 import os
 import uuid
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from typing import Any
 
+import anyio
 import pytest
 from fastapi.testclient import TestClient
+from starlette.testclient import WebSocketTestSession
+from starlette.types import Message
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.orm import Session, sessionmaker
@@ -317,3 +321,32 @@ def register_guest(
     return register_device(
         client, None, invite_code=create_invite(client, admin_headers), **overrides
     )
+
+
+# Longest a test waits for one WebSocket frame (BE-028). Starlette's test
+# socket waits forever, so a regression that stops a frame would hang the run;
+# with this it fails, naming the frame it was waiting for.
+FRAME_TIMEOUT_SECONDS = 10.0
+
+
+def receive_frame(socket: WebSocketTestSession) -> dict[str, Any]:
+    """The next JSON frame, failing the test after FRAME_TIMEOUT_SECONDS.
+
+    Raises:
+        WebSocketDisconnect: If the server closed the socket instead, as
+            ``receive_json`` does.
+    """
+
+    async def receive() -> Message:
+        with anyio.fail_after(FRAME_TIMEOUT_SECONDS):
+            # The stream receive_json reads; the test session offers no timeout.
+            # Private: Starlette is pinned and tests/test_starlette_internals.py guards it.
+            return await socket._send_rx.receive()  # pylint: disable=protected-access
+
+    try:
+        message = socket.portal.call(receive)
+    except TimeoutError:
+        pytest.fail(f"No WebSocket frame within {FRAME_TIMEOUT_SECONDS} s")
+    socket._raise_on_close(message)  # pylint: disable=protected-access
+    frame: dict[str, Any] = json.loads(message["text"])
+    return frame

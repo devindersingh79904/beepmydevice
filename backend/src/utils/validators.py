@@ -20,6 +20,11 @@ def normalize_mac_address(mac_address: str) -> str:
     return mac_address.replace("-", ":").upper()
 
 
+def normalize_email(email: str) -> str:
+    """The form an address is stored, looked up and rate-limited in (QUAL-014)."""
+    return email.strip().lower()
+
+
 def blank_to_none(value: str | None) -> str | None:
     """An empty or whitespace-only identifier means "none" (DB-003)."""
     if value is None or not value.strip():

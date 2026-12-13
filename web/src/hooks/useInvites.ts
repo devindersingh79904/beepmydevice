@@ -1,7 +1,9 @@
-/** The admin's invites: issue, list, revoke. Errors are returned for the caller to render. */
+/** The admin's invites: issue, list, revoke. Errors go to the caller. */
 
-import {useCallback, useEffect, useState} from 'react';
+import {useCallback, useState} from 'react';
 
+import {useAsyncAction} from '@/hooks/useAsyncAction';
+import {useResource} from '@/hooks/useResource';
 import * as networkService from '@/services/network.service';
 import type {Invite, InviteCreated} from '@/types/models';
 
@@ -14,40 +16,36 @@ interface InvitesState {
   revoke: (inviteId: string) => Promise<void>;
 }
 
+const NO_INVITES: Invite[] = [];
+
 /** @param onError - Receives every failure; pass `useApiErrors().capture`. */
 export function useInvites(onError: (error: unknown) => void): InvitesState {
-  const [invites, setInvites] = useState<Invite[]>([]);
+  const {data: invites, setData: setInvites} = useResource(
+    networkService.listInvites,
+    NO_INVITES,
+    onError,
+  );
   const [latest, setLatest] = useState<InviteCreated | null>(null);
-  const [creating, setCreating] = useState(false);
-
-  useEffect(() => {
-    networkService.listInvites().then(setInvites, onError);
-  }, [onError]);
+  const {busy: creating, run} = useAsyncAction(onError);
+  const {run: runRevoke} = useAsyncAction(onError);
 
   const create = useCallback(async (): Promise<void> => {
-    setCreating(true);
-    try {
+    await run(async () => {
       const created = await networkService.createInvite();
       setLatest(created);
       setInvites(current => [created, ...current]);
-    } catch (error) {
-      onError(error);
-    } finally {
-      setCreating(false);
-    }
-  }, [onError]);
+    });
+  }, [run, setInvites]);
 
   const revoke = useCallback(
     async (inviteId: string): Promise<void> => {
-      try {
+      await runRevoke(async () => {
         await networkService.revokeInvite(inviteId);
         setInvites(current => current.filter(invite => invite.invite_id !== inviteId));
         setLatest(current => (current?.invite_id === inviteId ? null : current));
-      } catch (error) {
-        onError(error);
-      }
+      });
     },
-    [onError],
+    [runRevoke, setInvites],
   );
 
   return {invites, latest, creating, create, revoke};
