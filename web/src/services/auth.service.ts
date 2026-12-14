@@ -6,10 +6,11 @@ import type {
   NotificationPreferences,
   NotificationPreferencesUpdate,
   TermsAcceptance,
+  UserProfile,
 } from '@/types/models';
 import type {Session} from '@/types/models';
 import {API_ROUTES, STORAGE_KEYS} from '@/utils/constants';
-import {del, get, post, put} from '@/utils/api-client';
+import {del, get, patch, post, put} from '@/utils/api-client';
 import {clearSessionTokens, saveSessionTokens} from '@/utils/credentials';
 import {getJson, removeItem, setJson} from '@/utils/storage';
 
@@ -116,7 +117,15 @@ export async function getPreferences(): Promise<NotificationPreferences> {
 
 /** Partial: send only what changed. Enforced server-side. */
 export async function updatePreferences(
-  patch: NotificationPreferencesUpdate,
+  updates: NotificationPreferencesUpdate,
 ): Promise<NotificationPreferences> {
-  return put<NotificationPreferences>(API_ROUTES.PREFERENCES, patch);
+  return put<NotificationPreferences>(API_ROUTES.PREFERENCES, updates);
+}
+
+export async function getProfile(): Promise<UserProfile> {
+  return get<UserProfile>(API_ROUTES.PROFILE);
+}
+
+export async function updateProfile(displayName: string | null): Promise<UserProfile> {
+  return patch<UserProfile>(API_ROUTES.PROFILE, {display_name: displayName});
 }

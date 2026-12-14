@@ -22,6 +22,12 @@ export type AlertStatus = 'SENT' | 'RECEIVED' | 'FAILED';
  */
 export type DeliveryStatus = 'PENDING' | 'SENT' | 'RECEIVED' | 'FAILED' | 'SUPPRESSED';
 
+export interface UserProfile {
+  user_id: string;
+  email: string;
+  display_name: string | null;
+}
+
 /** Public view of a device. `status` is derived by the server; do not re-derive it here. */
 export interface Device {
   device_id: string;

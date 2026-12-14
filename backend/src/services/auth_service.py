@@ -244,3 +244,20 @@ class AuthService:
         self._db.flush()
         logger.info(f"Preferences updated for {user_id}")
         return user
+
+
+def get_profile(db: Session, user_id: uuid.UUID) -> User:
+    """Return the user row for profile endpoints."""
+    user = db.get(User, user_id)
+    if user is None:
+        raise LookupError("No such user")
+    return user
+
+
+def update_profile(db: Session, user_id: uuid.UUID, display_name: str | None) -> User:
+    """Update the user's display name."""
+    user = get_profile(db, user_id)
+    user.display_name = display_name
+    db.flush()
+    logger.info(f"Profile updated for {user_id}")
+    return user

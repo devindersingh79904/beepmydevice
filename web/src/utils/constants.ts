@@ -15,6 +15,7 @@ export const API_ROUTES = {
   ACCEPT_TERMS: '/auth/terms',
   ACCOUNT: '/auth/account',
   PREFERENCES: '/auth/preferences',
+  PROFILE: '/auth/profile',
   DEVICE_LIST: '/devices/list',
   DEVICE_DETAIL: (id: string): string => `/devices/${id}`,
   DEVICE_DISCOVERED: '/devices/discovered',

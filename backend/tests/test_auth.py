@@ -256,3 +256,31 @@ class TestLogout:
         assert again["device_id"] == device["device_id"]
         row = db.get(Device, uuid.UUID(device["device_id"]))
         assert row is not None and row.push_token == "second-token"
+
+
+class TestProfile:
+    """GET and PATCH /auth/profile (FEAT-008, BMD-4)."""
+
+    def test_get_and_update_profile_display_name(self, client: TestClient) -> None:
+        headers = register_user(client, "profile@example.com")
+
+        initial = client.get("/auth/profile", headers=headers)
+        assert initial.status_code == 200
+        assert initial.json()["data"]["content"]["display_name"] is None
+
+        updated = client.patch(
+            "/auth/profile",
+            json={"display_name": "  Devinder Singh  "},
+            headers=headers,
+        )
+        assert updated.status_code == 200
+        assert updated.json()["data"]["content"]["display_name"] == "Devinder Singh"
+
+        cleared = client.patch("/auth/profile", json={"display_name": "   "}, headers=headers)
+        assert cleared.status_code == 200
+        assert cleared.json()["data"]["content"]["display_name"] is None
+
+    def test_rejects_overlong_display_name(self, client: TestClient) -> None:
+        headers = register_user(client, "longname@example.com")
+        resp = client.patch("/auth/profile", json={"display_name": "x" * 81}, headers=headers)
+        assert resp.status_code == 422

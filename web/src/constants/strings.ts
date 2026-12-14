@@ -525,6 +525,11 @@ export const SETTINGS_STRINGS = {
   SECTION_ABOUT: 'About',
   // Account
   ACCOUNT_TITLE: 'Account',
+  DISPLAY_NAME_LABEL: 'Display name',
+  DISPLAY_NAME_PLACEHOLDER: 'Your name',
+  SAVE_PROFILE: 'Save profile',
+  SAVING_PROFILE: 'Saving…',
+  PROFILE_SAVED: 'Profile updated.',
   EMAIL_LABEL: 'Email',
   EMAIL_NOTE:
     'This is the address you signed in with, kept locally. The API returns no profile, so it cannot be confirmed or changed here.',
