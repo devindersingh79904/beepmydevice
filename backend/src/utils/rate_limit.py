@@ -9,8 +9,19 @@ import math
 import time
 from collections import OrderedDict, deque
 from collections.abc import Callable
+from typing import Protocol
 
 from src.utils.constants import RATE_LIMIT_MAX_KEYS_PER_LIMIT, RateLimit
+
+
+class RateLimitBackend(Protocol):
+    """Shared counter backend (e.g. Redis) for multi-worker rate limiting."""
+
+    def hit(self, rule_name: str, key: str, limit: int, window_seconds: int) -> int:
+        """Count one hit and return 0 if allowed, else retry-after seconds."""
+
+    def clear(self, rule_name: str, key: str) -> None:
+        """Clear counters for ``rule_name`` and ``key``."""
 
 
 class RateLimiter:
@@ -25,10 +36,14 @@ class RateLimiter:
     in proportion to the cap, not to the flood.
     """
 
-    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
-        """Start empty; ``clock`` is injectable so tests can move time."""
+    def __init__(
+        self,
+        clock: Callable[[], float] = time.monotonic,
+        backend: RateLimitBackend | None = None,
+    ) -> None:
+        """Start empty; ``clock`` and ``backend`` are injectable for tests and Redis."""
         self._clock = clock
-        # Per limit name: key -> the moments its events stop counting, oldest first.
+        self._backend = backend
         self._tables: dict[str, OrderedDict[str, deque[float]]] = {}
 
     def retry_after(self, rule: RateLimit, key: str) -> int:
@@ -40,6 +55,8 @@ class RateLimiter:
 
     def hit(self, rule: RateLimit, key: str) -> int:
         """Count one event if allowed, returning 0; otherwise the seconds to wait."""
+        if self._backend is not None:
+            return self._backend.hit(rule.name, key, rule.limit, rule.window_seconds)
         wait = self.retry_after(rule, key)
         if wait == 0:
             self.record(rule, key)
@@ -57,6 +74,9 @@ class RateLimiter:
 
     def clear(self, rule: RateLimit, key: str) -> None:
         """Forget a key's events under ``rule``, e.g. failures after a good sign-in."""
+        if self._backend is not None:
+            self._backend.clear(rule.name, key)
+            return
         self._tables.get(rule.name, OrderedDict()).pop(key, None)
 
     def reset(self) -> None:

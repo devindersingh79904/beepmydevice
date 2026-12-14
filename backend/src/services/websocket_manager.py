@@ -6,8 +6,9 @@ Starlette (QUAL-008); the route hands it the Starlette socket.
 """
 
 import asyncio
+import json
 import uuid
-from collections.abc import Callable, Collection
+from collections.abc import Awaitable, Callable, Collection
 from datetime import datetime, timezone
 from typing import Any, Protocol
 
@@ -37,6 +38,36 @@ class StatusSocket(Protocol):
 
     async def close(self, code: int = ...) -> None:
         """Close with a WebSocket close code."""
+
+
+class PubSubBus(Protocol):
+    """Minimal async pub/sub interface for cross-worker WebSocket fan-out."""
+
+    def publish(self, channel: str, message: str) -> Awaitable[Any]:
+        """Publish a serialized control/frame message to ``channel``."""
+
+
+WS_PUBSUB_CHANNEL = "bmd:ws"
+
+
+def _encode_send(frame: dict[str, object], audience: Collection[uuid.UUID]) -> str:
+    return json.dumps({"action": "send", "frame": frame, "audience": [str(u) for u in audience]})
+
+
+def _encode_close_user(user_id: uuid.UUID, keep_session: uuid.UUID | None) -> str:
+    return json.dumps(
+        {
+            "action": "close_user",
+            "user_id": str(user_id),
+            "keep_session": str(keep_session) if keep_session else None,
+        }
+    )
+
+
+def _encode_close_sessions(session_ids: Collection[uuid.UUID]) -> str:
+    return json.dumps(
+        {"action": "close_sessions", "session_ids": [str(sid) for sid in session_ids]}
+    )
 
 
 def device_frame(
@@ -73,14 +104,16 @@ class WebSocketManager:
     that session ends (SEC-015).
     """
 
-    def __init__(self) -> None:
+    def __init__(self, bus: PubSubBus | None = None) -> None:
         """Initialise an empty connection registry."""
-        # Insertion-ordered, so a session's oldest socket comes first (BE-030).
         self._connections: dict[str, StatusSocket] = {}
-        # Who per connection, so one home's status never reaches another's dashboard.
         self._principals: dict[str, Principal] = {}
-        # Accepted sockets still waiting for their token.
         self._pending = 0
+        self._bus = bus
+
+    def set_bus(self, bus: PubSubBus | None) -> None:
+        """Attach or clear the cross-worker pub/sub bus."""
+        self._bus = bus
 
     def reserve_pending(self) -> bool:
         """Claim one of the unauthenticated slots; False when all are taken."""
@@ -143,14 +176,14 @@ class WebSocketManager:
         return {principal.session_id for principal in self._principals.values()}
 
     async def send(self, frame: dict[str, object], audience: Collection[uuid.UUID]) -> int:
-        """Send one frame to every connection of these accounts, all at once.
+        """Send one frame to every connection of these accounts, all at once."""
+        if self._bus is not None:
+            await self._bus.publish(WS_PUBSUB_CHANNEL, _encode_send(frame, audience))
+            return len(audience)
+        return await self._send_local(frame, audience)
 
-        Each send is bounded by WS_SEND_TIMEOUT_SECONDS, so one slow client
-        cannot stall the request that announced the change (M9).
-
-        Returns:
-            How many connections received it.
-        """
+    async def _send_local(self, frame: dict[str, object], audience: Collection[uuid.UUID]) -> int:
+        """Deliver ``frame`` to matching local connections."""
         targets = [
             client_id
             for client_id, principal in list(self._principals.items())
@@ -159,22 +192,40 @@ class WebSocketManager:
         results = await asyncio.gather(*(self._deliver(client_id, frame) for client_id in targets))
         return sum(results)
 
-    async def close_user(self, user_id: uuid.UUID, keep_session: uuid.UUID | None = None) -> int:
-        """Close every connection of an account but ``keep_session``'s (PLAY-054, SEC-015).
+    async def handle_bus_message(self, raw: str) -> int:
+        """Apply one pub/sub message received from Redis to local sockets."""
+        data = json.loads(raw)
+        action = data.get("action")
+        if action == "send":
+            return await self._send_local(
+                data["frame"], [uuid.UUID(uid) for uid in data.get("audience", [])]
+            )
+        if action == "close_user":
+            keep = data.get("keep_session")
+            target_uid = uuid.UUID(data["user_id"])
+            keep_sid = uuid.UUID(keep) if keep else None
+            return await self._close_where(
+                lambda who: who.user_id == target_uid and who.session_id != keep_sid
+            )
+        if action == "close_sessions":
+            sids = {uuid.UUID(sid) for sid in data.get("session_ids", [])}
+            return await self._close_where(lambda who: who.session_id in sids)
+        return 0
 
-        Returns:
-            How many connections were closed.
-        """
+    async def close_user(self, user_id: uuid.UUID, keep_session: uuid.UUID | None = None) -> int:
+        """Close every connection of an account but ``keep_session``'s (PLAY-054, SEC-015)."""
+        if self._bus is not None:
+            await self._bus.publish(WS_PUBSUB_CHANNEL, _encode_close_user(user_id, keep_session))
+            return 0
         return await self._close_where(
             lambda who: who.user_id == user_id and who.session_id != keep_session
         )
 
     async def close_sessions(self, session_ids: Collection[uuid.UUID]) -> int:
-        """Close every connection opened by one of these sessions.
-
-        Returns:
-            How many connections were closed.
-        """
+        """Close every connection opened by one of these sessions."""
+        if self._bus is not None:
+            await self._bus.publish(WS_PUBSUB_CHANNEL, _encode_close_sessions(session_ids))
+            return 0
         return await self._close_where(lambda who: who.session_id in session_ids)
 
     async def _close_where(self, chosen: Callable[[Principal], bool]) -> int:

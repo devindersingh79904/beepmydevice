@@ -87,6 +87,7 @@ class Settings(BaseSettings):
     SERVER_HOST: str = "0.0.0.0"
     SERVER_PORT: int = 8000
     DEBUG: bool = False
+    REDIS_URL: str = ""
     # Defaults to production, the safe side: it refuses to boot half-configured
     # (see production_must_be_complete). Development and test set it explicitly;
     # any value outside Environment refuses to start.
