@@ -23,10 +23,20 @@ vi.mock('@/contexts/DeviceContext', () => ({
 
 let record: NetworkRecord | null;
 let renameReply: Reply;
+let profileDisplayName: string | null;
 let requests: Request[];
 
 function serve(): void {
   requests = serveApi((request): Reply => {
+    if (request.url === API_ROUTES.PROFILE) {
+      if (request.method === 'PATCH') {
+        profileDisplayName = (request.body as {display_name: string | null}).display_name;
+      }
+      return {
+        status: 200,
+        content: {user_id: 'user-1', email: 'a@example.com', display_name: profileDisplayName},
+      };
+    }
     if (request.url !== API_ROUTES.NETWORK_CURRENT) {
       return {status: 200, content: []};
     }
@@ -82,15 +92,30 @@ beforeEach(() => {
   });
   record = makeNetwork();
   renameReply = {status: 200, content: {}};
+  profileDisplayName = 'Devinder';
   serve();
 });
 
 describe('SettingsPage account', () => {
-  it('draws no profile name or photo controls', () => {
+  it('loads and updates the profile display name (FEAT-008, BMD-4)', async () => {
+    renderSettings();
+    const input = (await screen.findByLabelText(
+      SETTINGS_STRINGS.DISPLAY_NAME_LABEL,
+    )) as HTMLInputElement;
+    await waitFor(() => expect(input.value).toBe('Devinder'));
+
+    fireEvent.change(input, {target: {value: 'Devinder S.'}});
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', {name: SETTINGS_STRINGS.SAVE_PROFILE}));
+    });
+
+    await waitFor(() => expect(screen.queryByText(SETTINGS_STRINGS.PROFILE_SAVED)).not.toBeNull());
+    expect(profileDisplayName).toBe('Devinder S.');
+  });
+  it('draws no profile photo upload controls', () => {
     renderSettings();
 
     expect(screen.getByRole('heading', {name: SETTINGS_STRINGS.ACCOUNT_TITLE})).toBeInTheDocument();
-    expect(screen.queryByText('Display name')).toBeNull();
     expect(screen.queryByRole('button', {name: /upload photo/i})).toBeNull();
   });
 });

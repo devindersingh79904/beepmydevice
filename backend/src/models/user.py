@@ -10,6 +10,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.database import Base
 from src.utils.constants import (
+    DISPLAY_NAME_MAX_LENGTH,
     EMAIL_MAX_LENGTH,
     PASSWORD_HASH_MAX_LENGTH,
     TERMS_VERSION_MAX_LENGTH,
@@ -34,6 +35,7 @@ class User(Base):
     email: Mapped[str] = mapped_column(
         String(EMAIL_MAX_LENGTH), unique=True, nullable=False, index=True
     )
+    display_name: Mapped[str | None] = mapped_column(String(DISPLAY_NAME_MAX_LENGTH))
     password_hash: Mapped[str] = mapped_column(String(PASSWORD_HASH_MAX_LENGTH), nullable=False)
 
     # Consulted before pushing to this user's devices; guest devices have no owner, so none apply.

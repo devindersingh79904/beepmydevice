@@ -4,8 +4,8 @@
  * The network, with Rename for its admin, is `NetworkSection` (FEAT-009).
  */
 
-import {useState} from 'react';
-import type {ReactElement} from 'react';
+import {useEffect, useState} from 'react';
+import type {FormEvent, ReactElement} from 'react';
 
 import {DeleteAccountDialog} from '@/components/DeleteAccountDialog';
 import {Button, Field} from '@/components/primitives';
@@ -18,6 +18,7 @@ import {
   SETTINGS_STRINGS as T,
 } from '@/constants/strings';
 import {useAuth} from '@/contexts/AuthContext';
+import {getProfile, updateProfile} from '@/services/auth.service';
 import {LEGAL, LEGAL_DOCUMENT_IDS} from '@/legal/documents';
 import {GuestsSection} from '@/pages/GuestsSection';
 import {InvitesSection} from '@/pages/InvitesSection';
@@ -74,6 +75,59 @@ export function SettingsPage(): ReactElement {
 
 /* --- account ------------------------------------------------------------ */
 
+function ProfileNameForm(): ReactElement {
+  const [displayName, setDisplayName] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void getProfile()
+      .then(profile => {
+        if (active) {
+          setDisplayName(profile.display_name ?? '');
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function onSubmit(event: FormEvent): Promise<void> {
+    event.preventDefault();
+    setSaving(true);
+    setSaved(false);
+    try {
+      const updated = await updateProfile(displayName.trim() || null);
+      setDisplayName(updated.display_name ?? '');
+      setSaved(true);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form className="setting-form" onSubmit={e => void onSubmit(e)}>
+      <Field label={T.DISPLAY_NAME_LABEL} htmlFor="profile-display-name">
+        <input
+          id="profile-display-name"
+          className="input"
+          value={displayName}
+          placeholder={T.DISPLAY_NAME_PLACEHOLDER}
+          onChange={e => setDisplayName(e.target.value)}
+        />
+      </Field>
+      <div className="setting-row">
+        <Button type="submit" disabled={saving}>
+          {saving ? T.SAVING_PROFILE : T.SAVE_PROFILE}
+        </Button>
+        {saved && <span className="setting-note">{T.PROFILE_SAVED}</span>}
+      </div>
+    </form>
+  );
+}
+
 function AccountSection(): ReactElement {
   const {session} = useAuth();
   const [deleting, setDeleting] = useState(false);
@@ -81,6 +135,7 @@ function AccountSection(): ReactElement {
   return (
     <section className="panel settings-section">
       <h2 className="panel-title">{T.ACCOUNT_TITLE}</h2>
+      <ProfileNameForm />
       <Field label={T.EMAIL_LABEL} htmlFor="profile-email">
         <input id="profile-email" className="input" value={session?.email ?? ''} disabled />
       </Field>

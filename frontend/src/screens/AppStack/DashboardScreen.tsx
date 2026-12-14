@@ -46,6 +46,7 @@ import {useWebSocket} from '@hooks/useWebSocket';
 import type {AppStackParamList} from '@/navigation/AppNavigator';
 import {colors, sizes, spacing, typography} from '@styles/theme';
 import type {Device} from '@/types/device';
+import {isAlertable} from '@utils/helpers';
 
 const SKELETON_KEYS = ['a', 'b', 'c'] as const;
 
@@ -137,9 +138,11 @@ function ScanFooter({
 
 interface DashboardAlert {
   target: Device | null;
+  alertableIds: string[];
   open: (deviceId: string) => void;
   close: () => void;
   confirm: () => Promise<void>;
+  alertAll: () => Promise<void>;
 }
 
 /** The device being confirmed for an alert, and sending it. */
@@ -149,6 +152,9 @@ function useDashboardAlert(
 ): DashboardAlert {
   const {sendAlert} = useAlerts();
   const [target, setTarget] = useState<Device | null>(null);
+  const alertableIds = devices
+    .filter(isAlertable)
+    .map(device => device.device_id);
 
   const open = (deviceId: string): void => {
     const device = devices.find(item => item.device_id === deviceId);
@@ -166,7 +172,26 @@ function useDashboardAlert(
     showToast(outcome.tone, outcome.text);
   };
 
-  return {target, open, close: () => setTarget(null), confirm};
+  const alertAll = async (): Promise<void> => {
+    if (alertableIds.length === 0) {
+      return;
+    }
+    const result = await sendAlert(alertableIds);
+    const outcome =
+      result === 'sent'
+        ? {tone: 'success' as const, text: DASHBOARD_STRINGS.ALERT_ALL_SENT}
+        : ALERT_OUTCOME_TOASTS[result];
+    showToast(outcome.tone, outcome.text);
+  };
+
+  return {
+    target,
+    alertableIds,
+    open,
+    close: () => setTarget(null),
+    confirm,
+    alertAll,
+  };
 }
 
 function DashboardHeader({
@@ -204,12 +229,14 @@ function DashboardHeader({
 interface DeviceListProps {
   navigation: Navigation;
   onSendAlert: (deviceId: string) => void;
+  header: React.ReactElement | undefined;
   footer: React.ReactElement | undefined;
 }
 
 function DeviceList({
   navigation,
   onSendAlert,
+  header,
   footer,
 }: DeviceListProps): React.JSX.Element {
   const {devices, isLoading, isRefreshing, refresh} = useDevices();
@@ -255,6 +282,7 @@ function DeviceList({
           onSendAlert={onSendAlert}
         />
       )}
+      ListHeaderComponent={header}
       ListFooterComponent={footer}
     />
   );
@@ -281,6 +309,16 @@ export function DashboardScreen(): React.JSX.Element {
         <DeviceList
           navigation={navigation}
           onSendAlert={alert.open}
+          header={
+            devices.length === 0 ? undefined : (
+              <Button
+                label={DASHBOARD_STRINGS.ALERT_ALL}
+                variant="primary"
+                disabled={isSending || alert.alertableIds.length === 0}
+                onPress={() => runSafely(alert.alertAll)}
+              />
+            )
+          }
           footer={
             isNetworkAdmin === false ? undefined : (
               <ScanFooter

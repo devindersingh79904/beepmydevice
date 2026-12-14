@@ -28,6 +28,8 @@ from src.schemas.user import (
     ForgotPasswordRequest,
     LogoutRequest,
     NotificationPreferences,
+    ProfileResponse,
+    ProfileUpdateRequest,
     RefreshRequest,
     ResetPasswordRequest,
     TermsAcceptanceRequest,
@@ -35,7 +37,12 @@ from src.schemas.user import (
     UserLoginRequest,
     UserRegisterRequest,
 )
-from src.services.auth_service import EmailTakenError, TermsNotAcceptedError
+from src.services.auth_service import (
+    EmailTakenError,
+    TermsNotAcceptedError,
+    get_profile as fetch_profile,
+    update_profile as save_profile,
+)
 from src.services.factories import auth_service, password_service
 from src.services.session_service import IssuedTokens, Principal, TokenExpiredError
 from src.utils.email import send_password_reset
@@ -55,6 +62,8 @@ from src.utils.constants import (
     MSG_PASSWORD_RESET,
     MSG_PREFERENCES_RETRIEVED,
     MSG_PREFERENCES_UPDATED,
+    MSG_PROFILE_RETRIEVED,
+    MSG_PROFILE_UPDATED,
     MSG_REGISTERED,
     MSG_RESET_LINK_SENT,
     MSG_SESSION_REFRESHED,
@@ -386,4 +395,31 @@ async def update_preferences(
     return success_response(
         NotificationPreferences.model_validate(user).model_dump(mode="json"),
         message=MSG_PREFERENCES_UPDATED,
+    )
+
+
+@router.get("/profile")
+async def get_profile(
+    user_id: uuid.UUID = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return the caller's profile."""
+    user = await run_blocking(fetch_profile, db, user_id)
+    return success_response(
+        ProfileResponse.model_validate(user).model_dump(mode="json"),
+        message=MSG_PROFILE_RETRIEVED,
+    )
+
+
+@router.patch("/profile")
+async def update_profile(
+    payload: ProfileUpdateRequest,
+    user_id: uuid.UUID = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Update the caller's display name."""
+    user = await run_blocking(save_profile, db, user_id, payload.display_name)
+    return success_response(
+        ProfileResponse.model_validate(user).model_dump(mode="json"),
+        message=MSG_PROFILE_UPDATED,
     )

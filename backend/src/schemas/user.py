@@ -3,14 +3,16 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 
 from src.utils.constants import (
+    DISPLAY_NAME_MAX_LENGTH,
     MAX_PASSWORD_LENGTH,
     MIN_PASSWORD_LENGTH,
     PASSWORD_RESET_TOKEN_MAX_LENGTH,
     REFRESH_TOKEN_MAX_LENGTH,
 )
+from src.utils.validators import blank_to_none
 
 
 class UserRegisterRequest(BaseModel):
@@ -119,3 +121,26 @@ class NotificationPreferences(BaseModel):
     sound_enabled: bool | None = None
     vibration_enabled: bool | None = None
     alert_on_silent: bool | None = None
+
+
+class ProfileUpdateRequest(BaseModel):
+    """Body of PATCH /auth/profile."""
+
+    display_name: str | None = Field(default=None, max_length=DISPLAY_NAME_MAX_LENGTH)
+
+    @field_validator("display_name")
+    @classmethod
+    def clean_display_name(cls, value: str | None) -> str | None:
+        """Trim whitespace and turn an empty string into None."""
+        cleaned = blank_to_none(value)
+        return cleaned.strip() if cleaned is not None else None
+
+
+class ProfileResponse(BaseModel):
+    """Profile view returned by GET and PATCH /auth/profile."""
+
+    model_config = {"from_attributes": True}
+
+    user_id: uuid.UUID
+    email: EmailStr
+    display_name: str | None = None

@@ -51,6 +51,8 @@ MSG_RESET_LINK_EXPIRED: Final[str] = "This reset link has expired"
 MSG_EMAIL_TAKEN: Final[str] = "That email address is already registered"
 MSG_PREFERENCES_RETRIEVED: Final[str] = "Preferences retrieved"
 MSG_PREFERENCES_UPDATED: Final[str] = "Preferences updated"
+MSG_PROFILE_RETRIEVED: Final[str] = "Profile retrieved"
+MSG_PROFILE_UPDATED: Final[str] = "Profile updated"
 # Longest shutdown waits for reset emails still being sent (SEC-007); within
 # the container's stop grace period (backend/docker/docker-compose.yml).
 DETACHED_WORK_DRAIN_SECONDS: Final[int] = 10
@@ -97,6 +99,7 @@ TOKEN_HASH_LENGTH: Final[int] = 64
 # ---------------------------------------------------------------------------
 TERMS_VERSION: Final[str] = "2026-12-13"
 TERMS_VERSION_MAX_LENGTH: Final[int] = 32
+DISPLAY_NAME_MAX_LENGTH: Final[int] = 80
 MSG_TERMS_ACCEPTED: Final[str] = "Terms accepted"
 MSG_LOGGED_OUT: Final[str] = "Logged out"
 

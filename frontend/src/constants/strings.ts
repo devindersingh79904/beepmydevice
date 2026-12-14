@@ -267,6 +267,8 @@ export const DASHBOARD_STRINGS = {
   RECONNECTING: 'Reconnecting…',
   SCAN_FAILED: 'Could not scan this network',
   ALERT_SENT: 'Device alert sent!',
+  ALERT_ALL: 'Alert All',
+  ALERT_ALL_SENT: 'Alert sent to all devices!',
   ALERT_FAILED: 'Failed to send alert',
   /** SUPPRESSED (ALERT_006): nothing was sent, and that is not a failure. */
   ALERT_SUPPRESSED:
