@@ -390,6 +390,69 @@ describe('DashboardScreen', () => {
     expect(screen.getByText('MacBook Pro')).toBeTruthy();
   });
 
+  it('sends Alert All to all alertable devices and excludes UNKNOWN (BMD-3)', async () => {
+    const alertService = require('../src/services/alert');
+    alertService.sendAlert = jest.fn().mockResolvedValue({
+      alert_id: 'a1',
+      status: 'SENT',
+      deliveries: [],
+    });
+    deviceService.listDevices.mockResolvedValue({
+      items: [
+        buildDevice({device_id: 'd1', device_name: 'Pixel 8', status: 'ONLINE'}),
+        buildDevice({device_id: 'd2', device_name: 'iPad', status: 'OFFLINE'}),
+        buildDevice({device_id: 'd3', device_name: 'Away Phone', status: 'UNKNOWN'}),
+      ],
+      pagination: {
+        current_page: 1,
+        total_pages: 1,
+        total_count: 3,
+        page_size: 20,
+        has_next: false,
+        has_prev: false,
+      },
+    });
+
+    render(
+      <Providers>
+        <DashboardScreen />
+      </Providers>,
+    );
+
+    const alertAllBtn = await screen.findByText('Alert All');
+    await act(async () => {
+      fireEvent.press(alertAllBtn);
+    });
+    expect(alertService.sendAlert).toHaveBeenCalledWith({
+      device_ids: ['d1', 'd2'],
+    });
+  });
+
+  it('disables Alert All when no alertable devices exist (BMD-3)', async () => {
+    deviceService.listDevices.mockResolvedValue({
+      items: [
+        buildDevice({device_id: 'd3', device_name: 'Away Phone', status: 'UNKNOWN'}),
+      ],
+      pagination: {
+        current_page: 1,
+        total_pages: 1,
+        total_count: 1,
+        page_size: 20,
+        has_next: false,
+        has_prev: false,
+      },
+    });
+
+    render(
+      <Providers>
+        <DashboardScreen />
+      </Providers>,
+    );
+
+    const alertAllBtn = await screen.findByRole('button', {name: 'Alert All'});
+    expect(alertAllBtn.props.accessibilityState?.disabled).toBe(true);
+  });
+
   it.each([
     [true, true],
     [null, true],
