@@ -196,7 +196,11 @@ git mv .github/workflows.disabled .github/workflows
 
 | Guide | Purpose |
 |---|---|
-| [docs/README.md](docs/README.md) | Documentation index — start here |
+| [docs/INDEX.md](docs/INDEX.md) | **Master index (token-efficient) — start here** |
+| [docs/architecture.md](docs/architecture.md) | Compact system diagram, stack, data flow, env vars |
+| [docs/spec.md](docs/spec.md) | Implemented vs. planned features, contracts, edge cases |
+| [docs/plan.md](docs/plan.md) | Ordered roadmap & Jira ticket plan |
+| [docs/README.md](docs/README.md) | Legacy documentation index |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | High- and low-level design |
 | [docs/API.md](docs/API.md) | Endpoint reference, response envelope, error codes |
 | [docs/FEATURES.md](docs/FEATURES.md) | Feature list by phase |

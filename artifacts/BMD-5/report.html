@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>BMD-5 Verification Report</title>
+<style>body{font-family:system-ui,sans-serif;margin:2rem;color:#111}table{border-collapse:collapse;width:100%}th,td{border:1px solid #ddd;padding:.5rem;text-align:left}th{background:#f5f5f5}.pass{color:#0a7f2e;font-weight:600}</style>
+</head>
+<body>
+<h1>BMD-5: Back WebSocketManager and rate limiter with Redis pub/sub</h1>
+<p><strong>Branch:</strong> <code>feature/BMD-5-redis-pubsub</code> | <strong>Review:</strong> PASS (Iteration 1)</p>
+<table>
+<thead><tr><th>Case ID</th><th>Stage</th><th>Scenario &amp; Input</th><th>Expected vs Actual</th><th>Status</th></tr></thead>
+<tbody>
+<tr><td>DEV-01</td><td>Dev</td><td><code>WebSocketManager(bus=...)</code> publish &amp; <code>handle_bus_message</code></td><td>Publishes <code>send</code>/<code>close_sessions</code> and delivers/closes local sockets</td><td class="pass">PASS</td></tr>
+<tr><td>DEV-02</td><td>Dev</td><td><code>RateLimiter(backend=...)</code> &amp; in-memory fallback</td><td>Delegates to shared backend when set; falls back cleanly when None</td><td class="pass">PASS</td></tr>
+<tr><td>DEV-03</td><td>Dev</td><td><code>test_code_size.py</code>, <code>black --check</code>, <code>mypy</code></td><td>72/72 passed, 0 lint/type issues</td><td class="pass">PASS</td></tr>
+</tbody>
+</table>
+</body>
+</html>

@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>BMD-3 Verification Report</title>
+<style>body{font-family:system-ui,sans-serif;margin:2rem;color:#111}table{border-collapse:collapse;width:100%}th,td{border:1px solid #ddd;padding:.5rem;text-align:left}th{background:#f5f5f5}.pass{color:#0a7f2e;font-weight:600}</style>
+</head>
+<body>
+<h1>BMD-3: Add Alert All action on mobile dashboard (FEAT-015)</h1>
+<p><strong>Branch:</strong> <code>feature/BMD-3-mobile-alert-all</code> | <strong>Review:</strong> PASS (Iteration 1)</p>
+<table>
+<thead><tr><th>Case ID</th><th>Stage</th><th>Scenario &amp; Input</th><th>Expected vs Actual</th><th>Status</th></tr></thead>
+<tbody>
+<tr><td>DEV-01</td><td>Dev</td><td>Tap "Alert All" with ONLINE, OFFLINE, and UNKNOWN devices</td><td>Calls <code>sendAlert({device_ids: ['d1', 'd2']})</code> excluding UNKNOWN</td><td class="pass">PASS</td></tr>
+<tr><td>DEV-02</td><td>Dev</td><td>All devices UNKNOWN</td><td>"Alert All" button is disabled</td><td class="pass">PASS</td></tr>
+<tr><td>DEV-03</td><td>Dev</td><td><code>screens.test.tsx</code> (24/24), <code>tsc --noEmit</code>, <code>eslint</code></td><td>0 errors, 0 warnings</td><td class="pass">PASS</td></tr>
+</tbody>
+</table>
+</body>
+</html>

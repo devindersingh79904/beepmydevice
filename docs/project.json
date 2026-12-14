@@ -1,0 +1,14 @@
+{
+  "projectKey": "BMD",
+  "projectName": "BeepMyDevice",
+  "boardColumns": [
+    "Planning",
+    "To Do",
+    "In Progress",
+    "Strict Review",
+    "QA",
+    "Merged to Dev",
+    "Done"
+  ],
+  "createdAt": "2026-12-14T11:28:49+05:30"
+}
