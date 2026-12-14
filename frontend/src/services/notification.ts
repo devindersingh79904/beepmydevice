@@ -10,11 +10,13 @@ import DeviceInfo from 'react-native-device-info';
 import {
   AuthorizationStatus,
   deleteToken,
+  getAPNSToken,
   getMessaging,
   getToken,
   hasPermission,
   onMessage,
   onTokenRefresh as onFcmTokenRefresh,
+  registerDeviceForRemoteMessages,
   requestPermission,
   setBackgroundMessageHandler,
 } from '@react-native-firebase/messaging';
@@ -161,8 +163,13 @@ export async function openNotificationSettings(): Promise<void> {
 /** Null when it cannot be had: the device still registers but cannot ring. */
 export async function getPushToken(): Promise<string | null> {
   try {
-    // An FCM token on iOS too; Firebase forwards through APNs.
-    return await getToken(getMessaging());
+    const messaging = getMessaging();
+    if (Platform.OS === 'ios') {
+      // Backend pushes to APNs directly, so iOS must send the APNs hex token.
+      await registerDeviceForRemoteMessages(messaging);
+      return await getAPNSToken(messaging);
+    }
+    return await getToken(messaging);
   } catch (error) {
     logger.error('Could not obtain a push token', error);
     return null;

@@ -180,9 +180,17 @@ describe('device service', () => {
 });
 
 describe('notification service', () => {
-  it('returns the push token', async () => {
+  it('returns the FCM push token on Android', async () => {
+    Platform.OS = 'android';
     await expect(notificationService.getPushToken()).resolves.toBe(
       'push-token',
+    );
+  });
+
+  it('registers for remote messages and returns the APNs token on iOS', async () => {
+    Platform.OS = 'ios';
+    await expect(notificationService.getPushToken()).resolves.toBe(
+      'apns-token',
     );
   });
 
