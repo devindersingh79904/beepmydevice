@@ -84,6 +84,8 @@ services:
       # reach the API, so every request that names a client came through a
       # proxy of ours. Never "*": uvicorn would then take a spoofable hop.
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-172.28.0.0/24}
+      # Never inherit dev localhost origins in production compose (DEP-010).
+      CORS_ORIGINS: ${CORS_ORIGINS:-["https://app.beepmydevice.com"]}
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
