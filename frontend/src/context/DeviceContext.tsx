@@ -83,16 +83,16 @@ type Report = (error: unknown) => void;
 
 /** API failures to the banner; anything else is a bug and rethrown. */
 function useReport(): Report {
-  const errorContext = useContext(ErrorContext);
+  const showErrors = useContext(ErrorContext)?.showErrors;
   return useCallback(
     (error: unknown): void => {
       if (isApiErrorArray(error)) {
-        errorContext?.showErrors(error);
+        showErrors?.(error);
         return;
       }
       throw error;
     },
-    [errorContext],
+    [showErrors],
   );
 }
 

@@ -111,16 +111,16 @@ type Attempt = (action: () => Promise<void>) => Promise<void>;
  * and resolves; anything else is a bug and rejects (QUAL-019).
  */
 function useAttempt(): Attempt {
-  const errorContext = useContext(ErrorContext);
+  const showErrors = useContext(ErrorContext)?.showErrors;
   const report = useCallback(
     (error: unknown): void => {
       if (isApiErrorArray(error)) {
-        errorContext?.showErrors(error);
+        showErrors?.(error);
         return;
       }
       throw error;
     },
-    [errorContext],
+    [showErrors],
   );
   const {run} = useAsyncAction(report);
   return useCallback(
