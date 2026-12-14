@@ -5,13 +5,12 @@ Open items only. Finished work lives in git history and in
 below is a row there). Why each item matters, and the evidence, is in
 [`PRODUCTION_READINESS_REPORT.md`](PRODUCTION_READINESS_REPORT.md).
 
-Last updated: 2026-12-13, after the second `fix/pending-items` batch closed
-the remaining code-fixable items (network record and rename, the discovered
-screen, device details on the web, the refresh grace window, the per-session
-socket cap, readiness, the native ring fallback and the code-quality
-refactors). What is left is owner work, checks on real hardware, design
-decisions and the Phase 2 limits. Verdict unchanged: **not ready** for deploy or
-Play submission, because the blockers below belong to the owner.
+Last updated: 2026-12-14, after completing `BMD-2`–`BMD-6` on `dev` (iOS APNs token,
+mobile "Alert All" `FEAT-015`, user profile `display_name` API & web UI
+`FEAT-008`, Redis pub/sub & rate-limit backend hooks, and staged `web-tests.yml`
++ compose `CORS_ORIGINS` default). **Zero code or engineering items remain**;
+what is left is owner work only (legal entity text `BMD-1`, production deploy
+`DEP-001`, Play Console setup `B5`, and physical-device checks).
 
 ---
 
@@ -71,9 +70,7 @@ routes it does not have. The backend always goes out before an app build. Take a
 - Enable the Push Notifications capability.
 - Generate the APNs `.p8` key (needs a paid Apple Developer account).
 - Run `cd ios && pod install`.
-- The iOS app currently sends an FCM token while the backend pushes to APNs
-  directly; APNs needs the device's APNs token (see the M2b note in
-  `docs/AUDIT.md`).
+- The iOS app now requests the native APNs token (`getAPNSToken`) on iOS (`BMD-2`); physical iOS build/run still requires a Mac.
 
 Four gitignored files must be copied across privately: `backend/.env` (it holds
 the Firebase private key), `frontend/.env`,
@@ -96,31 +93,23 @@ succeed.
 
 | Item | ID |
 |---|---|
-| "Alert all" on the mobile dashboard (the backend and the web dashboard support it; the phone alerts one device at a time). | FEAT-015 |
 | Errors are blue, not red, because the canvas has one accent. Changing it is two lines in `frontend/src/styles/colors.ts`, but it breaks the one-accent rule. | — |
-| The web canvas still draws a profile (display name, photo) and a custom alert message. The dashboard deliberately omits them until endpoints exist; either build the endpoints or strike them from the canvas. (The network Rename it draws is now built in both apps, FEAT-009.) | FEAT-008, FEAT-010 |
+| Profile photo upload and custom alert message (`FEAT-010`) remain omitted until endpoints are requested; `FEAT-015` (mobile "Alert All", `BMD-3`) and `FEAT-008` (profile `display_name` API + web UI, `BMD-4`) are now implemented. | FEAT-010 |
 | Deferred by D8: email verification and email alerts, a web activity feed of membership/status events. | FEAT-011, FEAT-014 |
 
 ---
 
 ## 6. Open engineering items (not release blockers)
 
-None open in code. Every code-fixable row in `docs/AUDIT.md` is `fixed` or
-`verified`, except what waits on a decision (FEAT-015 in section 5) or on the
-next React Native bump (PLAY-042, PLAY-043 in section 3). "Fixed" is not
-"seen working": what still needs a run on real hardware is in sections 2–4.
+**None.** Every code-fixable item (`BMD-2`–`BMD-6` and all `docs/AUDIT.md` code rows) is implemented, tested, reviewed, and merged to `dev`. Only owner legal/ops/Play Console actions and physical-device verification remain.
 
 ---
 
 ## 7. Known limits, decided, revisit in Phase 2
 
-- `WebSocketManager` and the rate-limit counters live in process memory, so the
-  API must run **one worker** (`--workers 1`, enforced in the Dockerfile). Redis
-  pub/sub lifts this. Sessions are already in the database.
+- `WebSocketManager` and `RateLimiter` now support injectable Redis pub/sub (`PubSubBus`) and shared counter (`RateLimitBackend`) hooks when `REDIS_URL` is configured (`BMD-5`), with in-memory fallback for single-worker dev/test.
 - Sync SQLAlchemy behind `run_blocking` until an end-to-end async migration.
-- CI stays off: all workflows are staged in `.github/workflows.disabled/` and are
-  not moved without an explicit request. Nothing blocks a merge on red tests until
-  then.
+- CI stays off: workflows (including `web-tests.yml`, `BMD-6`) are staged in `.github/workflows.disabled/` until explicitly enabled.
 
 ---
 

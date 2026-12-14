@@ -5,6 +5,17 @@ Scope: `backend/`, `frontend/` (React Native, Android), `web/`, and the working 
 Every finding has an ID in [`docs/AUDIT.md`](docs/AUDIT.md), the single findings
 register; open items are listed in [`PENDING.md`](PENDING.md).
 
+> **Status update, 2026-12-14 (branch `dev`, Jira `BMD-2`–`BMD-6` `Done`).**
+> All remaining code-fixable items (`BMD-2` iOS APNs token, `BMD-3` mobile
+> "Alert All" `FEAT-015`, `BMD-4` profile `display_name` API + web UI `FEAT-008`
+> + migration `0018`, `BMD-5` Redis pub/sub & rate-limit backend hooks, and
+> `BMD-6` staged `web-tests.yml` + compose `CORS_ORIGINS` default) are now
+> implemented, tested, strict-reviewed, QA-verified (including live Playwright
+> E2 on `BMD-4`), and merged into `dev`. **Zero engineering items remain.**
+> Only owner-only release blockers (**B1** deploy `dev`/HEAD with migrations
+> through `0018`, **B2**/`BMD-1` legal placeholders in `web/legal/documents.json`,
+> **B5** Play Console signing & listing) prevent immediate store submission.
+>
 > **Status update, 2026-12-13 (end of day, branch `fix/pending-items`,
 > uncommitted).** The sections below are the review as written. Since then, in
 > the working tree: blockers **B3** (R-002), **B4** (R-004) and the code half of
