@@ -32,8 +32,8 @@ of findings.
 What is left is in [`PENDING.md`](PENDING.md), which lists open items only, and
 the release verdict is in
 [`PRODUCTION_READINESS_REPORT.md`](PRODUCTION_READINESS_REPORT.md). Production
-does **not** run HEAD (DEP-001): deploy the backend before any app build
-reaches a user.
+runs `97f3168` since 2026-12-22 (DEP-001 closed). EasyPanel deploys only when
+Deploy is clicked, so later commits are not live until then: backend first.
 
 Android has been run on real hardware. The app registers, heartbeats, and
 receives an alert sent from the web dashboard against the live API; Firebase is

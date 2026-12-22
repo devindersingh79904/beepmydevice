@@ -9,8 +9,7 @@ Last updated: 2026-12-22, after the end-to-end run (`BE-031`, `FE-020`) and `BMD
 mobile "Alert All" `FEAT-015`, user profile `display_name` API & web UI
 `FEAT-008`, Redis pub/sub & rate-limit backend hooks, and staged `web-tests.yml`
 + compose `CORS_ORIGINS` default). **Zero code or engineering items remain**;
-what is left is owner work only (legal entity text `BMD-1`, production deploy
-`DEP-001`, Play Console setup `B5`, and physical-device checks).
+what is left is owner work only (legal entity text `BMD-1`, Play Console setup `B5`, and physical-device checks).
 
 ---
 
@@ -21,7 +20,6 @@ In this order.
 | # | Item | ID |
 |---|---|---|
 | 1 | The live legal pages show `[CONTACT EMAIL]`, `[OPERATOR LEGAL NAME]`, `[OPERATOR POSTAL ADDRESS]`, `[COUNTRY OR STATE WHOSE LAW GOVERNS]` and `[NUMBER]`. Fill `web/legal/documents.json` after legal review, then run `npm run legal:check` in `web/` and `npm run legal:sync` in `frontend/`. Until then every release build of the dashboard (`npm run build:release`, the Docker image, the compose stack) refuses to build. Confirm the 90-day alert-history period (`ALERT_LOG_RETENTION_DAYS`) in the same review. | R-003, R-011 |
-| 2 | Production API is behind HEAD: `/auth/refresh`, `DELETE /auth/account`, `/auth/terms`, `/networks/*` (including `/networks/current`) and `/alerts/{id}/received` return 404 live, `HEAD /health` 405, and `/health/ready` does not exist there. Deploy backend and web at HEAD (`docs/DEPLOYMENT.md`, migrations through `0018`) before any app build reaches anyone. | DEP-001 |
 | 3 | No upload key and no Play App Signing. No listing assets (opaque 512 px icon, 1024×500 feature graphic, 2–8 screenshots), no Data safety form, no content rating, no reviewer account. Step by step: `docs/RELEASE_READINESS.md`, "Manual Play Console / Ops checklist". | M-P0-1…3, REL-021 |
 
 **Deploy order matters.** The app sends fields an older API drops, and calls

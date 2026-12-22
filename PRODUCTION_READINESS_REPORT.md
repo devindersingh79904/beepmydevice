@@ -48,7 +48,9 @@ register; open items are listed in [`PENDING.md`](PENDING.md).
 > was saved) and FE-020 (dashboard actions off screen on phones and tablets).
 > Web invite, guest join, web alert, ring and "Received" all worked, also with
 > the app closed. Suites: backend 697, mobile 581, web 300; Alembic head `0018`.
-> Still **NO-GO** for the same owner items, B1, B2 and B5.
+> B1 closed the same day: production runs `97f3168`, with the legal
+> placeholders showing and no SMTP (DEP-021). Still **NO-GO** for the Play
+> release until B2 and B5 are done.
 
 How each claim was established:
 
