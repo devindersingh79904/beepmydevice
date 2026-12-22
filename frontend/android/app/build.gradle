@@ -236,6 +236,17 @@ gradle.taskGraph.whenReady { graph ->
     }
 }
 
+/**
+ * React Native's bundle task watches only .js/.jsx/.ts/.tsx. The legal documents
+ * and package.json are bundled as JSON, so without this a build after
+ * `npm run legal:sync` is "up to date" and ships the old text (REL-028).
+ */
+tasks.withType(com.facebook.react.tasks.BundleHermesCTask).configureEach {
+    inputs.files(fileTree("../../src") { include "**/*.json" }, file("../../package.json"))
+        .withPropertyName("bundledJson")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
 dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
