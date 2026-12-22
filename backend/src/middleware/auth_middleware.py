@@ -42,7 +42,7 @@ def _forbidden(code: ErrorCode) -> HTTPException:
 
 async def get_current_principal(
     request: Request,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> Principal:
     """Resolve the authenticated user, and their session, from the Authorization header.
 
@@ -65,7 +65,7 @@ async def get_current_principal(
 
 async def get_current_user_id(
     request: Request,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> uuid.UUID:
     """Resolve the authenticated user; raises as :func:`get_current_principal`."""
     return (await get_current_principal(request, db)).user_id
@@ -81,7 +81,7 @@ class Registrant:
 
 async def get_registrant(
     request: Request,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> Registrant:
     """Resolve the caller of device registration.
 
@@ -105,7 +105,7 @@ async def get_registrant(
 async def require_device_access(
     device_id: uuid.UUID,
     request: Request,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> None:
     """Authorise the owning user's JWT or this device's own device token.
 
@@ -181,7 +181,7 @@ class DeviceCaller:
 
 async def get_device_caller(
     request: Request,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> DeviceCaller:
     """Resolve a device token (guest) or a user token; whether it speaks for a
     given device is the service's question.
@@ -204,7 +204,7 @@ async def get_device_caller(
 
 async def get_sending_user_id(
     request: Request,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> uuid.UUID:
     """Resolve the user permitted to send alerts.
 

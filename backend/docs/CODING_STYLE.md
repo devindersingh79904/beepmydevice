@@ -29,7 +29,7 @@ Concretely, a route handler should be short enough to read at a glance:
 
 ```python
 @router.post("/send")
-async def send_alert(payload, user_id=Depends(get_current_user_id), db=Depends(get_db)):
+async def send_alert(payload, user_id=Depends(get_current_user_id), db=Depends(get_db, scope="function")):
     service = AlertService(db)
     alert_id = await run_blocking(service.send_alert, user_id, payload.device_ids)
     return success_response({"alert_id": alert_id}, message="Alert sent")

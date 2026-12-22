@@ -134,7 +134,7 @@ async def _commit(db: Session) -> None:
 )
 async def register(
     payload: UserRegisterRequest,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Create an account that accepts the current terms, and sign it in.
 
@@ -166,7 +166,7 @@ async def register(
 async def login(
     request: Request,
     payload: UserLoginRequest,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Exchange credentials for an access token and a refresh token.
 
@@ -191,7 +191,7 @@ async def login(
 @router.post("/refresh", dependencies=[Depends(limit_by_ip(REFRESH_IP_LIMIT))])
 async def refresh(
     payload: RefreshRequest,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Trade a refresh token for new access and refresh tokens (FEAT-003).
 
@@ -219,7 +219,7 @@ async def refresh(
 async def logout(
     request: Request,
     payload: LogoutRequest | None = Body(default=None),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """End the caller's session; idempotent, so no token is not an error.
 
@@ -241,7 +241,7 @@ async def logout(
 @router.post("/logout-all")
 async def logout_all(
     user_id: uuid.UUID = Depends(get_current_user_id),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """End every session of the caller's account, this one included."""
     await run_blocking(auth_service(db).logout_everywhere, user_id)
@@ -254,7 +254,7 @@ async def logout_all(
 async def accept_terms(
     payload: TermsAcceptanceRequest,
     user_id: uuid.UUID = Depends(get_current_user_id),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Record that the caller accepted the current Terms of Service and Privacy Policy."""
     try:
@@ -274,7 +274,7 @@ async def accept_terms(
 async def delete_account(
     payload: DeleteAccountRequest,
     user_id: uuid.UUID = Depends(get_current_user_id),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Delete the caller's account and all its data; every token of it stops working."""
     try:
@@ -293,7 +293,7 @@ async def delete_account(
 async def change_password(
     payload: ChangePasswordRequest,
     principal: Principal = Depends(get_current_principal),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Replace the caller's password, which requires the current one.
 
@@ -321,7 +321,7 @@ async def change_password(
 @router.post("/forgot-password", dependencies=[Depends(limit_by_ip(FORGOT_PASSWORD_IP_LIMIT))])
 async def forgot_password(
     payload: ForgotPasswordRequest,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Email a single-use reset link; always the same answer, to prevent enumeration.
 
@@ -346,7 +346,7 @@ async def forgot_password(
 @router.post("/reset-password", dependencies=[Depends(limit_by_ip(RESET_PASSWORD_IP_LIMIT))])
 async def reset_password(
     payload: ResetPasswordRequest,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Consume a reset token, set a new password and end every session of the account."""
     try:
@@ -367,7 +367,7 @@ async def reset_password(
 @router.get("/preferences")
 async def get_preferences(
     user_id: uuid.UUID = Depends(get_current_user_id),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Return the caller's notification preferences."""
     user = await run_blocking(auth_service(db).get_preferences, user_id)
@@ -381,7 +381,7 @@ async def get_preferences(
 async def update_preferences(
     payload: NotificationPreferences,
     user_id: uuid.UUID = Depends(get_current_user_id),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Update only the notification preferences present in the body."""
     user = await run_blocking(
@@ -401,7 +401,7 @@ async def update_preferences(
 @router.get("/profile")
 async def get_profile(
     user_id: uuid.UUID = Depends(get_current_user_id),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Return the caller's profile."""
     user = await run_blocking(fetch_profile, db, user_id)
@@ -415,7 +415,7 @@ async def get_profile(
 async def update_profile(
     payload: ProfileUpdateRequest,
     user_id: uuid.UUID = Depends(get_current_user_id),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Update the caller's display name."""
     user = await run_blocking(save_profile, db, user_id, payload.display_name)

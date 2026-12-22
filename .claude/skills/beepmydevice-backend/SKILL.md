@@ -113,6 +113,8 @@ cannot send".
 
 **Services flush, they never commit.** `get_db` owns the transaction boundary,
 so a later failure in the same request still rolls back everything before it.
+Depend on it only as `Depends(get_db, scope="function")`, or the commit runs
+after the response has been sent (BE-031).
 
 **Wrap every blocking call.** Routes are `async def`; `run_blocking` for
 SQLAlchemy, bcrypt and push SDK calls, `gather_with_limit` for push fan-out.

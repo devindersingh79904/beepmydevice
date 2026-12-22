@@ -69,7 +69,7 @@ def _alert_error(
 async def send_alert(
     payload: SendAlertRequest,
     user_id: uuid.UUID = Depends(get_sending_user_id),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Beep the target devices; authorization is all-or-nothing, delivery per-device.
 
@@ -135,7 +135,7 @@ async def acknowledge_alert(
     alert_id: uuid.UUID,
     payload: AlertReceiptRequest,
     caller: DeviceCaller = Depends(get_device_caller),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Record that the target device received an alert push (FEAT-004).
 
@@ -179,7 +179,7 @@ async def get_alert_logs(
     page: int = Query(default=MIN_PAGE_NUMBER, ge=MIN_PAGE_NUMBER),
     limit: int = Query(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
     user_id: uuid.UUID = Depends(get_current_user_id),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """List the caller past alerts, newest first."""
     service = AlertHistoryService(db)
@@ -198,7 +198,7 @@ async def get_device_alert_logs(
     page: int = Query(default=MIN_PAGE_NUMBER, ge=MIN_PAGE_NUMBER),
     limit: int = Query(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
     user_id: uuid.UUID = Depends(get_current_user_id),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """List the alerts that targeted one device; scoped by network membership, so guests work."""
     service = AlertHistoryService(db)

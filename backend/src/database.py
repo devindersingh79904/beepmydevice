@@ -60,6 +60,10 @@ def session_scope(expected: tuple[type[Exception], ...] = ()) -> Iterator[Sessio
 def get_db() -> Generator[Session, None, None]:
     """Yield a request-scoped session: commit on success, roll back on error.
 
+    Always depend on it as ``Depends(get_db, scope="function")``: the commit then
+    runs before the response is sent. FastAPI's default commits afterwards, so a
+    client could read before its own write, or be told a failed one worked (BE-031).
+
     A refused request (an ``HTTPException`` or a ``RequestValidationError``) is
     an answer, not a fault: a 4xx logs nothing here (the request log already
     has its status), a deliberate 5xx one ERROR line, never with a traceback,

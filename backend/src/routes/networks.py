@@ -89,7 +89,7 @@ def _network_body(record: NetworkRecord) -> dict[str, Any]:
 @router.get("/current")
 async def get_current_network(
     user_id: uuid.UUID = Depends(get_current_user_id),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """The network the caller's device list shows: name, SSID, BSSIDs, membership."""
     try:
@@ -103,7 +103,7 @@ async def get_current_network(
 async def rename_current_network(
     payload: RenameNetworkRequest,
     user_id: uuid.UUID = Depends(get_current_user_id),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Name the caller's network; its admin only. The SSID is left as the phones report it."""
     try:
@@ -122,7 +122,7 @@ async def rename_current_network(
 @router.post("/invites", status_code=status.HTTP_201_CREATED)
 async def create_invite(
     user_id: uuid.UUID = Depends(get_current_user_id),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Issue a single-use invite to the caller's network. The code is shown only here."""
     try:
@@ -149,7 +149,7 @@ async def create_invite(
 @router.get("/invites")
 async def list_invites(
     user_id: uuid.UUID = Depends(get_current_user_id),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """List the open invites on the caller's network, without their codes."""
     try:
@@ -166,7 +166,7 @@ async def list_invites(
 async def revoke_invite(
     invite_id: uuid.UUID,
     user_id: uuid.UUID = Depends(get_current_user_id),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Revoke an open invite so its code admits nobody."""
     try:
@@ -180,7 +180,7 @@ async def revoke_invite(
 async def join_network(
     payload: JoinNetworkRequest,
     user_id: uuid.UUID = Depends(get_current_user_id),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Redeem an invite as a signed-in user; their devices then join that network."""
     try:
@@ -198,7 +198,7 @@ async def join_network(
 @router.get("/members")
 async def list_members(
     user_id: uuid.UUID = Depends(get_current_user_id),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """List the members of the caller's network; empty if they administer none."""
     members = await run_blocking(MembershipService(db).list_members, user_id)
@@ -212,7 +212,7 @@ async def list_members(
 async def remove_member(
     member_user_id: uuid.UUID,
     user_id: uuid.UUID = Depends(get_current_user_id),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Remove a member and their devices from the caller's network; rejoining takes an invite.
 
@@ -231,7 +231,7 @@ async def remove_member(
 @router.get("/memberships")
 async def list_memberships(
     user_id: uuid.UUID = Depends(get_current_user_id),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """List the networks the caller was invited into, newest first."""
     memberships = await run_blocking(MembershipService(db).list_memberships, user_id)
@@ -245,7 +245,7 @@ async def list_memberships(
 async def leave_network(
     wifi_id: uuid.UUID,
     user_id: uuid.UUID = Depends(get_current_user_id),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Leave a network the caller was invited into; their devices there are removed."""
     try:

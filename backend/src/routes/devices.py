@@ -147,7 +147,7 @@ async def register_device(
     request: Request,
     payload: DeviceRegisterRequest,
     registrant: Registrant = Depends(get_registrant),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Register the calling device on its WiFi network.
 
@@ -172,7 +172,7 @@ async def list_devices(
     page: int = Query(default=MIN_PAGE_NUMBER, ge=MIN_PAGE_NUMBER),
     limit: int = Query(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
     user_id: uuid.UUID = Depends(get_current_user_id),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """List the devices that belong to the caller's network now, guests included.
 
@@ -201,7 +201,7 @@ async def list_devices(
 async def submit_scan(
     payload: ScanSubmission,
     user_id: uuid.UUID = Depends(get_current_user_id),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Record what a phone saw on its WiFi; the server cannot scan the home itself."""
     service = DiscoveryService(db)
@@ -218,7 +218,7 @@ async def submit_scan(
 @router.get("/discovered")
 async def list_discovered(
     user_id: uuid.UUID = Depends(get_current_user_id),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """List what has been seen, but not registered, on the caller's network."""
     wifi_id = await run_blocking(current_network_id, db, user_id)
@@ -241,7 +241,7 @@ async def list_discovered(
 async def ignore_discovered(
     discovered_id: uuid.UUID,
     user_id: uuid.UUID = Depends(get_current_user_id),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Drop one observation. It reappears if a later scan sees it again."""
     service = DiscoveryService(db)
@@ -257,7 +257,7 @@ async def ignore_discovered(
 async def get_device(
     device_id: uuid.UUID,
     user_id: uuid.UUID = Depends(get_current_user_id),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Return one device's details to anyone who belongs to its network (D12)."""
     try:
@@ -276,7 +276,7 @@ async def heartbeat(
     device_id: uuid.UUID,
     payload: HeartbeatRequest,
     _: None = Depends(require_device_access),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Record a heartbeat and push the status to everyone on the device's network.
 
@@ -303,7 +303,7 @@ async def heartbeat(
 async def remove_device(
     device_id: uuid.UUID,
     user_id: uuid.UUID = Depends(get_current_user_id),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Unregister a device. The network admin may remove any device on it, guests included.
 
