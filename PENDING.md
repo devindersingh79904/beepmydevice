@@ -5,7 +5,7 @@ Open items only. Finished work lives in git history and in
 below is a row there). Why each item matters, and the evidence, is in
 [`PRODUCTION_READINESS_REPORT.md`](PRODUCTION_READINESS_REPORT.md).
 
-Last updated: 2026-12-14, after completing `BMD-2`–`BMD-6` on `dev` (iOS APNs token,
+Last updated: 2026-12-22, after the end-to-end run (`BE-031`, `FE-020`) and `BMD-2`–`BMD-6` (iOS APNs token,
 mobile "Alert All" `FEAT-015`, user profile `display_name` API & web UI
 `FEAT-008`, Redis pub/sub & rate-limit backend hooks, and staged `web-tests.yml`
 + compose `CORS_ORIGINS` default). **Zero code or engineering items remain**;

@@ -20,19 +20,36 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build image
+      - name: Build API image
         run: docker build -f backend/Dockerfile -t beepmydevice-backend:${{ github.sha }} backend/
 
-      # Configure a registry and a deploy target before enabling the steps
-      # below. Left explicit rather than guessed at.
-      - name: Push image
-        run: echo "TODO: configure container registry credentials"
+      # Fails while web/legal/documents.json still has placeholders (R-003).
+      - name: Build dashboard image
+        run: docker build -t beepmydevice-web:${{ github.sha }} web/
 
-      - name: Deploy
-        run: echo "TODO: configure deploy target"
+      # Configure a registry and a deploy target before enabling the steps
+      # below. Left explicit rather than guessed at: each one fails until it is
+      # written, so a run can never look like a deploy that did not happen.
+      - name: Push images
+        run: |
+          echo "TODO: configure container registry credentials"
+          exit 1
+
+      # The order matters (docs/DEPLOYMENT.md): dump, migrate, then start the API.
+      - name: Back up the database
+        run: |
+          echo "TODO: pg_dump of the deploy target"
+          exit 1
 
       - name: Run migrations
-        run: echo "TODO: alembic upgrade head against the deploy target"
+        run: |
+          echo "TODO: alembic upgrade head against the deploy target"
+          exit 1
+
+      - name: Deploy
+        run: |
+          echo "TODO: configure deploy target (API first, then the dashboard)"
+          exit 1
 
       - name: Smoke test
-        run: echo "TODO: curl https://beepmydevice.com/health"
+        run: curl --fail --retry 10 --retry-delay 5 --retry-all-errors https://api.beepmydevice.com/health/ready

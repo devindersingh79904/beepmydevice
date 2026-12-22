@@ -25,8 +25,8 @@ built or installed for this pass beyond re-running the three test suites.
 | **superseded** | Promised by a planning doc that a working doc has since overruled. Listed so it is not forgotten, but not owed |
 
 "Done" means the code exists and its tests passed when the suites were last run
-(2026-12-13, after batch 2 of `fix/pending-items`: backend 656, mobile 578,
-web 299). It does **not** mean the feature
+(2026-12-22: backend 697, mobile 581,
+web 300). It does **not** mean the feature
 was exercised on a phone. Android has run on one real phone (S24 Ultra, per
 `PENDING.md`, not re-checked here). iOS has never been built.
 
@@ -286,7 +286,7 @@ suggestion of Sentry monitoring, which is FEAT-020.
 | Correlation ID per session, bound per request | CLAUDE, DOCS | done | `backend/src/middleware/logging_middleware.py:18`; `frontend/src/utils/api-client.ts` |
 | Blocking calls off the event loop | CLAUDE | done | push fan-out on `PushTarget` snapshots (R-005, BE-013); admin checks under `run_blocking` (R-010, BE-014) |
 | Error-code vocabulary shared by both apps | CLAUDE | done | D4 rule identical in both `types/api.ts`; `ALERT_ERROR_CODES` covers ALERT_001–008: FE-012 |
-| Migrations match the models | DEVELOPMENT | done | 17 revisions, head `0017`; `downgrade base` / `upgrade head` / `check` clean on PG17 through `tests/test_migrations.py` (2026-12-13, batch 2) |
+| Migrations match the models | DEVELOPMENT | done | 18 revisions, head `0018`; `downgrade base` / `upgrade head` / `check` clean on PG17 through `tests/test_migrations.py` (2026-12-13, batch 2) |
 | Docker compose: API + PostgreSQL + dashboard | DEPLOY | done | `backend/docker/docker-compose.yml`; required password, loopback ports (SEC-010) |
 | Android release build Play accepts (API 36, signing, AAB, 16 KB) | DEPLOY | partial | targetSdk 36, release signing from BMD_UPLOAD_* (refuses debug/unsigned), `bundle:android` AAB, R8, 16 KB alignment all in place; the only AAB built so far is signed with a throwaway key: the owner's upload key is still missing. REL-001, REL-002, REL-008, REL-019 |
 | iOS build | SPEC, DOCS, README | partial | never built: PEND item 2, FEAT-017 |

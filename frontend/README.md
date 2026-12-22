@@ -45,7 +45,7 @@ renders as designed.
 ```bash
 npm run typecheck    # tsc --noEmit
 npm run lint         # 0 errors, 0 warnings (max-lines-per-function 60 is a warning)
-npm test             # 578 tests in 20 suites
+npm test             # 581 tests in 20 suites
 npm run test:coverage
 ```
 

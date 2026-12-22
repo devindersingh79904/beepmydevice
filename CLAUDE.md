@@ -21,7 +21,7 @@ Last run on 2026-12-22 (Windows, Python 3.12, Node, PostgreSQL 17), all green:
 
 | Suite | Result |
 |---|---|
-| Backend | 660 passed · coverage 94% · `mypy` clean (69 files) · `pylint` 10.00 · `black --check` clean · `alembic upgrade head` / `check` / `downgrade base` / `upgrade head` clean |
+| Backend | 697 passed · coverage 95% · `mypy` clean (69 files) · `pylint` 10.00 · `black --check` clean · `alembic upgrade head` / `check` / `downgrade base` / `upgrade head` clean |
 | Frontend | 581 passed (20 suites) · coverage 91.5% statements, thresholds met · `tsc` clean · `eslint` 0 errors, 0 warnings |
 | Web | 300 passed (40 files) · `tsc` clean · `eslint --max-warnings 0` clean · `npm run build` clean |
 
@@ -73,7 +73,7 @@ backend/
   src/utils/             constants (+ ErrorCode, MSG_*), responses, errors (api_error), concurrency,
                          validators, logger, email, rate_limit
   migrations/versions/   eighteen Alembic revisions, 0001–0018, head 0018
-  tests/                 conftest.py + 23 test_*.py files (test_code_size.py enforces the size rules)
+  tests/                 conftest.py + 25 test_*.py files (test_code_size.py enforces the size rules)
   docker/                docker-compose.yml (db + api + web), entrypoint.sh
   Dockerfile, scripts/   image; init_db.py (create_all), seed_data.py (one admin + network + devices, random password); dev/test only
 frontend/
@@ -155,7 +155,7 @@ Things about the test setup that are easy to miss:
   it creates itself. Migrations are only exercised by running `alembic`.
 - **If PostgreSQL is unreachable the whole suite is skipped, not failed**
   (`conftest.py`, `pytest.skip(..., allow_module_level=True)`). "No failures"
-  is not "passed" — check the count says 660 passed.
+  is not "passed" — check the count says 697 passed.
 - Every test has a `pytest-timeout` limit (120 s, `pyproject.toml`), and
   WebSocket frames are read through `conftest.receive_frame`, which fails after
   10 s: a missing frame is a failure, not a hung run (BE-028). Install from
@@ -169,8 +169,8 @@ Things about the test setup that are easy to miss:
 - The session dependency (`src/database.py`) rolls back an expected 4xx without
   logging it; ERROR with a traceback there means a real fault.
 
-**CI is deliberately off.** All three workflows (`backend-tests.yml`,
-`frontend-tests.yml`, `deploy.yml` — there is no workflow for `web/`) are staged in
+**CI is deliberately off.** All four workflows (`backend-tests.yml`,
+`frontend-tests.yml`, `web-tests.yml`, `deploy.yml`) are staged in
 `.github/workflows.disabled/`, which GitHub ignores. They are kept current --
 `backend-tests.yml` has its PostgreSQL service and an `alembic upgrade head`
 step -- but they do not run. **Do not move them into `.github/workflows/`
@@ -294,6 +294,11 @@ sessions, bcrypt and the push SDKs all block, and one blocking call stalls every
 concurrent request — with every device heartbeating every 30 seconds, that is
 not hypothetical. Wrap them in `src.utils.concurrency.run_blocking`; use
 `gather_with_limit` for push fan-out.
+
+**Commit before the response.** Depend on the session only as
+`Depends(get_db, scope="function")`. FastAPI's default scope commits after the
+response is sent, so a client can read before its own write, or be told a failed
+one worked (BE-031). `tests/test_commit_before_response.py` checks every route.
 
 **One response envelope.** Build every response via
 `src.utils.responses.success_response` / `error_response`. `errors` is always an

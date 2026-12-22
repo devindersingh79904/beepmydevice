@@ -186,7 +186,7 @@ rejected input, so no secret reaches the deploy log (DEP-020).
 
 Both paths run `python -m alembic upgrade head` through `migrations/env.py`, so
 both translate an old revision id. Migration ids were renumbered to `0001` …
-`0010` (new ones continue the sequence; head is `0017`); a database still recording one of the old hash ids (production, until
+`0010` (new ones continue the sequence; head is `0018`); a database still recording one of the old hash ids (production, until
 its next migration) has that row rewritten to the matching number before
 Alembic reads it, in the same transaction. **No `alembic stamp` or other manual
 step is needed** — `alembic current` simply reports the number afterwards.
@@ -212,14 +212,15 @@ show "Not recorded" per device. From this release the API also returns
 `POST /devices/register`; raise it only once the matching app build is live on
 Play, or every installed phone is told to update to a build it cannot get.
 
-Migrations `0014`-`0017` (this release): `0014` adds
+Migrations `0014`-`0018` (this release): `0014` adds
 `wifi_networks.display_name`, the admin's name for the network
 (`PATCH /networks/current`, FEAT-009); `0015` adds
 `auth_sessions.previous_token_hash` and `rotated_at` for the refresh grace
 window (FEAT-003); `0016` names every device with no name `Unknown device` and
 makes `devices.device_name` NOT NULL (DB-014); `0017` replaces the single
 `alert_logs.sender_user_id` index with one on `(sender_user_id, created_at
-DESC)`, which serves the history page directly (DB-010). All four are
+DESC)`, which serves the history page directly (DB-010); `0018` adds
+the optional `users.display_name` (FEAT-008). All five are
 reversible with `downgrade`; `0016`'s downgrade keeps the backfilled names. Sessions opened
 before `0015` work as before and gain the grace window at their next refresh.
 

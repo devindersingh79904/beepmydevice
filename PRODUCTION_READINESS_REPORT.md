@@ -42,6 +42,13 @@ register; open items are listed in [`PENDING.md`](PENDING.md).
 > **B5** (signing and Play Console) are owner work and still stand, so the
 > verdict is still **NO-GO**. `PENDING.md` lists what is open and
 > `docs/AUDIT.md` is current.
+>
+> **Update 2026-12-22.** An end-to-end run on two emulators, the local API and
+> the web dashboard found and closed BE-031 (a success was answered before it
+> was saved) and FE-020 (dashboard actions off screen on phones and tablets).
+> Web invite, guest join, web alert, ring and "Received" all worked, also with
+> the app closed. Suites: backend 697, mobile 581, web 300; Alembic head `0018`.
+> Still **NO-GO** for the same owner items, B1, B2 and B5.
 
 How each claim was established:
 
@@ -258,7 +265,7 @@ can break a core flow:
 - **Gap:** no test for a MAC with a trailing newline or whitespace, and none for
   placeholders on the scan path (R-002).
 - **E2E:** none automated. This session's emulator run is the only E2E evidence.
-- **CI/CD: none running, by design.** All three workflows are staged in
+- **CI/CD: none running, by design.** All four workflows are staged in
   `.github/workflows.disabled/` (CLAUDE.md says not to enable them unless asked).
   So nothing blocks a merge on red tests, and there is no pipeline for signed
   builds. Release builds are manual (`npm run bundle:android` with `BMD_UPLOAD_*`

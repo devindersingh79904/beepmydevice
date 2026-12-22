@@ -135,7 +135,7 @@ python -m alembic upgrade head
 ```
 
 Revision ids are sequential: the id is the four-digit number the file name
-starts with (`0001` … `0017`; head `0017`). `migrations/env.py` assigns the
+starts with (`0001` … `0018`; head `0018`). `migrations/env.py` assigns the
 next number itself (`process_revision_directives` in
 `migrations/revision_ids.py`); `--rev-id NNNN` still overrides it. Because
 `alembic.ini` sets `revision_environment = true`, even a plain
