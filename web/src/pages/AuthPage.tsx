@@ -48,15 +48,8 @@ export function AuthPage(): ReactElement {
         )}
 
         <ModeLinks mode={form.mode} switchTo={form.switchTo} />
-        <p className="auth-terms">
-          <a href={LEGAL_PATHS.TERMS} className="consent-link">
-            {LEGAL.documents.terms.title}
-          </a>
-          {LEGAL_STRINGS.SEPARATOR}
-          <a href={LEGAL_PATHS.PRIVACY} className="consent-link">
-            {LEGAL.documents.privacy.title}
-          </a>
-        </p>
+        {/* Sign-up already links both documents beside its checkbox. */}
+        {form.mode !== 'register' && <LegalFooter />}
       </form>
     </div>
   );
@@ -138,5 +131,19 @@ function ModeLinks({mode, switchTo}: Pick<AuthForm, 'mode' | 'switchTo'>): React
         </button>
       )}
     </div>
+  );
+}
+
+function LegalFooter(): ReactElement {
+  return (
+    <p className="auth-terms">
+      <a href={LEGAL_PATHS.TERMS} className="consent-link">
+        {LEGAL.documents.terms.title}
+      </a>
+      {LEGAL_STRINGS.SEPARATOR}
+      <a href={LEGAL_PATHS.PRIVACY} className="consent-link">
+        {LEGAL.documents.privacy.title}
+      </a>
+    </p>
   );
 }

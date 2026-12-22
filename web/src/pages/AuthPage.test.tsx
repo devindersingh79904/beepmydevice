@@ -51,13 +51,15 @@ describe('AuthPage sign-up', () => {
 
     expect(consent()).toHaveAttribute('aria-checked', 'false');
     expect(submit()).toBeDisabled();
-    expect(screen.getAllByRole('link', {name: new RegExp(LEGAL.documents.terms.title)})[0]).toHaveAttribute(
+    // getByRole fails on a second match: each document is linked once, not again in a footer.
+    expect(screen.getByRole('link', {name: new RegExp(LEGAL.documents.terms.title)})).toHaveAttribute(
       'href',
       '/terms',
     );
-    expect(
-      screen.getAllByRole('link', {name: new RegExp(LEGAL.documents.privacy.title)})[0],
-    ).toHaveAttribute('href', '/privacy');
+    expect(screen.getByRole('link', {name: new RegExp(LEGAL.documents.privacy.title)})).toHaveAttribute(
+      'href',
+      '/privacy',
+    );
 
     fireEvent.click(consent());
     expect(submit()).toBeEnabled();
