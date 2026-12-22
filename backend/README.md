@@ -47,7 +47,7 @@ healthcheck, so migrations never run against a cold database.
 ## Tests
 
 ```bash
-pytest                                   # 697 tests; each capped at 120 s by pytest-timeout
+pytest                                   # 698 tests; each capped at 120 s by pytest-timeout
 pytest --cov=src --cov-report=term-missing
 pytest tests/test_alerts.py::TestAlertAuthorization   # the security cases
 ```

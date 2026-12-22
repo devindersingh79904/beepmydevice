@@ -70,9 +70,12 @@ class Settings(BaseSettings):
     APPLE_USE_SANDBOX: bool = True
 
     # --- Transactional email (password reset) ------------------------------
-    # Required in production. Elsewhere, with no host no reset email is sent
-    # (and the link is never logged).
+    # Required in production unless ALLOW_MISSING_SMTP. With no host no reset
+    # email is sent (and the link is never logged).
     SMTP_HOST: str = ""
+    # Lets production start before a mail provider is chosen. Until SMTP is set,
+    # nobody who forgets a password can get back in (DEP-021).
+    ALLOW_MISSING_SMTP: bool = False
     SMTP_PORT: int = 587
     SMTP_USERNAME: str = ""
     SMTP_PASSWORD: str = ""
@@ -221,7 +224,10 @@ def _service_checks(config: Settings) -> tuple[tuple[bool, str], ...]:
             not config.firebase_enabled,
             "Firebase is not configured (FIREBASE_PROJECT_ID, FIREBASE_PRIVATE_KEY)",
         ),
-        (not config.smtp_enabled, "SMTP is not configured (SMTP_HOST, SMTP_FROM_ADDRESS)"),
+        (
+            not config.smtp_enabled and not config.ALLOW_MISSING_SMTP,
+            "SMTP is not configured (SMTP_HOST, SMTP_FROM_ADDRESS)",
+        ),
         # A reset link is a working credential; it must not cross the wire in clear.
         (not config.SMTP_USE_TLS, "SMTP_USE_TLS is false; reset links would travel unencrypted"),
     )

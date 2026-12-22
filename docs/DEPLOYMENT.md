@@ -181,7 +181,11 @@ Before either, the entrypoint validates the configuration once with
 example production without SMTP, with `SMTP_USE_TLS=False`, or `localhost` in
 `CORS_ORIGINS`) stop the container at once with
 `[entrypoint] configuration invalid; not retrying` and one line per problem;
-the migration retry is left for a database that is not ready yet. Neither that message nor the app's own startup error repeats the
+the migration retry is left for a database that is not ready yet.
+`ALLOW_MISSING_SMTP=true` lets production start before a mail provider is set
+up; password reset sends nothing until then, so remove it once SMTP is set.
+EasyPanel builds `master` when Deploy is clicked on each service; auto deploy
+is off, so a push alone changes nothing live. Neither that message nor the app's own startup error repeats the
 rejected input, so no secret reaches the deploy log (DEP-020).
 
 Both paths run `python -m alembic upgrade head` through `migrations/env.py`, so

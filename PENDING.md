@@ -50,6 +50,7 @@ routes it does not have. The backend always goes out before an app build. Take a
 | Run discovery on a real home network (mDNS browses one service type at a time) and check the "Devices on your WiFi" screen lists what it found. | R-006, FEAT-007 |
 | Confirm the API access log shows real client addresses behind the TLS edge (both hops in `FORWARDED_ALLOW_IPS`). | R-012 |
 | Production `CORS_ORIGINS` still allows the development origins; set it to the dashboard only. | DEP-010 |
+| Configure SMTP in EasyPanel and remove `ALLOW_MISSING_SMTP`; password reset sends no email until then. Fill the legal details and remove `ALLOW_LEGAL_PLACEHOLDERS` (R-003). | DEP-021 |
 | HSTS at the API's TLS edge (the dashboard already sends it). | DEP-011 |
 | Database TLS (`sslmode=require` unless on a private network) and `max_connections` against the pool. | DEP-014 |
 | Legacy bridge modules on RN 0.88; AGP 9 opt-outs; compileSdk 37 at the next RN bump. | PLAY-042, PLAY-043 |

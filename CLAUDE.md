@@ -21,7 +21,7 @@ Last run on 2026-12-22 (Windows, Python 3.12, Node, PostgreSQL 17), all green:
 
 | Suite | Result |
 |---|---|
-| Backend | 697 passed · coverage 95% · `mypy` clean (69 files) · `pylint` 10.00 · `black --check` clean · `alembic upgrade head` / `check` / `downgrade base` / `upgrade head` clean |
+| Backend | 698 passed · coverage 95% · `mypy` clean (69 files) · `pylint` 10.00 · `black --check` clean · `alembic upgrade head` / `check` / `downgrade base` / `upgrade head` clean |
 | Frontend | 581 passed (20 suites) · coverage 91.5% statements, thresholds met · `tsc` clean · `eslint` 0 errors, 0 warnings |
 | Web | 300 passed (40 files) · `tsc` clean · `eslint --max-warnings 0` clean · `npm run build` clean |
 
@@ -155,7 +155,7 @@ Things about the test setup that are easy to miss:
   it creates itself. Migrations are only exercised by running `alembic`.
 - **If PostgreSQL is unreachable the whole suite is skipped, not failed**
   (`conftest.py`, `pytest.skip(..., allow_module_level=True)`). "No failures"
-  is not "passed" — check the count says 697 passed.
+  is not "passed" — check the count says 698 passed.
 - Every test has a `pytest-timeout` limit (120 s, `pyproject.toml`), and
   WebSocket frames are read through `conftest.receive_frame`, which fails after
   10 s: a missing frame is a failure, not a hung run (BE-028). Install from

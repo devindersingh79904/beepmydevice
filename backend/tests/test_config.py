@@ -69,6 +69,12 @@ class TestProductionBootChecks:
     def test_refuses_without_smtp(self) -> None:
         assert "SMTP is not configured" in _refusal(SMTP_HOST="")
 
+    def test_missing_smtp_can_be_allowed_on_its_own(self) -> None:
+        """DEP-021: the switch excuses the missing host and nothing else."""
+        assert not _settings(SMTP_HOST="", ALLOW_MISSING_SMTP=True).smtp_enabled
+        assert "SMTP_USE_TLS is false" in _refusal(ALLOW_MISSING_SMTP=True, SMTP_USE_TLS=False)
+        assert "Firebase" in _refusal(ALLOW_MISSING_SMTP=True, FIREBASE_PROJECT_ID="")
+
     def test_refuses_smtp_without_tls(self) -> None:
         """R-004: a reset link sent in clear text is a working credential on the wire."""
         assert "SMTP_USE_TLS is false" in _refusal(SMTP_USE_TLS=False)
