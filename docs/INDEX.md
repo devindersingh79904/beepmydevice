@@ -15,7 +15,7 @@ WiFi-scoped cross-account device alert system: groups devices by **admin + route
 ## Entry Points & Key Modules
 | Area | Entry Point | Key Modules |
 |---|---|---|
-| Backend API | `backend/src/main.py` | `routes/{auth,devices,alerts,networks,websocket}.py`, `services/`, `models/`, `schemas/`, `middleware/`, `utils/constants.py`, `migrations/versions/` (0001–0017) |
+| Backend API | `backend/src/main.py` | `routes/{auth,devices,alerts,networks,websocket}.py`, `services/`, `models/`, `schemas/`, `middleware/`, `utils/constants.py`, `migrations/versions/` (0001–0018) |
 | Mobile App | `frontend/src/App.tsx` | `navigation/`, `screens/{AuthStack,AppStack,Consent}/`, `hooks/`, `context/`, `services/{discovery,api,...}`, `utils/{api-client,constants}.ts`, `styles/colors.ts` |
 | Web Dashboard | `web/src/App.tsx` | `pages/`, `contexts/`, `hooks/`, `services/`, `utils/{api-client,devices,alerts,refresh-lock}.ts`, `legal/documents.json`, `styles/tokens.css`, `templates/default.conf.template` |
 | Infra / CI | `backend/docker/docker-compose.yml` | `backend/Dockerfile`, `web/Dockerfile`, `.github/workflows.disabled/` (CI intentionally off) |

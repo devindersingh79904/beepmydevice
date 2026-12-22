@@ -38,7 +38,7 @@ origin also works -- see **Dashboard** below.
 - A server with Docker and Docker Compose
 - DNS A records for `api.beepmydevice.com` and `app.beepmydevice.com` pointing at it
 - PostgreSQL 12+, either containerised or managed. **17 is what the suite
-  is run against** (all tests on 2026-12-13, every migration through `0017`) and what compose and CI
+  is run against** (all tests on 2026-12-22, every migration through `0018`) and what compose and CI
   pin; anything from 12 up should work, but 17 is the verified one
 - Firebase service-account credentials
 - An APNs `.p8` key, its key ID and your team ID (iOS only, which has not shipped;

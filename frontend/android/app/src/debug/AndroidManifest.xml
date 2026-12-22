@@ -2,6 +2,13 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- React Native's dev support merges in "draw over other apps" for its
+         performance overlay. Banking apps treat a sideloaded app holding it as
+         a screen-overlay risk and refuse to open, so test builds drop it. -->
+    <uses-permission
+        android:name="android.permission.SYSTEM_ALERT_WINDOW"
+        tools:node="remove" />
+
     <application
         android:usesCleartextTraffic="true"
         tools:targetApi="28"

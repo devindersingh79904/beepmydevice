@@ -17,7 +17,7 @@ flowchart LR
 ## Tech Stack
 | Layer | Stack |
 |---|---|
-| Backend | Python 3.11/3.12, FastAPI 0.165, Starlette 1.10, SQLAlchemy 2.0 (sync via `run_blocking`), Alembic (0001–0017), PostgreSQL 17, PyJWT, bcrypt, `firebase-admin`, `httpx[http2]`, `pytest` |
+| Backend | Python 3.11/3.12, FastAPI 0.165, Starlette 1.10, SQLAlchemy 2.0 (sync via `run_blocking`), Alembic (0001–0018), PostgreSQL 17, PyJWT, bcrypt, `firebase-admin`, `httpx[http2]`, `pytest` |
 | Mobile | React Native 0.88.1 (New Arch, Hermes), TypeScript strict, React Navigation 7, axios, `@react-native-firebase/messaging`, `react-native-keychain`, `react-native-zeroconf`, `@react-native-community/netinfo`, native `AlertAlarm.kt`, Jest |
 | Web | React 18, Vite 5, `react-router-dom` 7, axios, nginx (reverse proxy strips `/api/v1`), Vitest + Testing Library |
 

@@ -92,7 +92,7 @@ class TestReadiness:
         assert response.json()["checks"] == {"database": "failed", "schema": "failed"}
 
     def test_the_code_head_is_the_newest_migration(self) -> None:
-        assert code_head() == "0017"
+        assert code_head() == "0018"
 
     def test_a_hung_database_answers_not_ready_in_time(
         self, monkeypatch: pytest.MonkeyPatch

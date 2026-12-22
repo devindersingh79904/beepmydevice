@@ -17,13 +17,13 @@ configured. What remains is owner work (legal text, deploy, Play Console),
 checks on physical devices, design decisions and the Phase 2 limits, all listed
 in `PENDING.md`; no code-fixable audit row is open.
 
-Last run on 2026-12-13 (Windows, Python 3.12, Node, PostgreSQL 17), all green:
+Last run on 2026-12-22 (Windows, Python 3.12, Node, PostgreSQL 17), all green:
 
 | Suite | Result |
 |---|---|
-| Backend | 656 passed · coverage 94.6% · `mypy` clean (69 files) · `pylint` 10.00 · `black --check` clean · `alembic upgrade head` / `check` / `downgrade base` / `upgrade head` clean |
-| Frontend | 578 passed (20 suites) · coverage 91.4% statements, thresholds met · `tsc` clean · `eslint` 0 errors, 0 warnings |
-| Web | 299 passed (40 files) · `tsc` clean · `eslint --max-warnings 0` clean · `npm run build` clean |
+| Backend | 660 passed · coverage 94% · `mypy` clean (69 files) · `pylint` 10.00 · `black --check` clean · `alembic upgrade head` / `check` / `downgrade base` / `upgrade head` clean |
+| Frontend | 581 passed (20 suites) · coverage 91.5% statements, thresholds met · `tsc` clean · `eslint` 0 errors, 0 warnings |
+| Web | 300 passed (40 files) · `tsc` clean · `eslint --max-warnings 0` clean · `npm run build` clean |
 
 [`docs/FEATURES.md`](docs/FEATURES.md) lists every feature as done / partial /
 missing with evidence; [`docs/AUDIT.md`](docs/AUDIT.md) is the single register
@@ -72,7 +72,7 @@ backend/
                          rate_limit.py
   src/utils/             constants (+ ErrorCode, MSG_*), responses, errors (api_error), concurrency,
                          validators, logger, email, rate_limit
-  migrations/versions/   seventeen Alembic revisions, 0001–0017, head 0017
+  migrations/versions/   eighteen Alembic revisions, 0001–0018, head 0018
   tests/                 conftest.py + 23 test_*.py files (test_code_size.py enforces the size rules)
   docker/                docker-compose.yml (db + api + web), entrypoint.sh
   Dockerfile, scripts/   image; init_db.py (create_all), seed_data.py (one admin + network + devices, random password); dev/test only
@@ -155,7 +155,7 @@ Things about the test setup that are easy to miss:
   it creates itself. Migrations are only exercised by running `alembic`.
 - **If PostgreSQL is unreachable the whole suite is skipped, not failed**
   (`conftest.py`, `pytest.skip(..., allow_module_level=True)`). "No failures"
-  is not "passed" — check the count says 656 passed.
+  is not "passed" — check the count says 660 passed.
 - Every test has a `pytest-timeout` limit (120 s, `pyproject.toml`), and
   WebSocket frames are read through `conftest.receive_frame`, which fails after
   10 s: a missing frame is a failure, not a hung run (BE-028). Install from
