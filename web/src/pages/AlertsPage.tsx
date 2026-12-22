@@ -161,14 +161,14 @@ function AlertTable({
           <tbody>
             {alerts.map(alert => (
               <tr key={alert.alert_id}>
-                <td>{timestamp(alert.created_at)}</td>
-                <td>{T.SENT_BY_YOU}</td>
-                <td>{targetNames(alert, devices).join(', ')}</td>
-                <td>{ALERT_KIND_LABEL[targetKind(alert)]}</td>
-                <td>
+                <td data-label={T.COLUMN_TIMESTAMP}>{timestamp(alert.created_at)}</td>
+                <td data-label={T.COLUMN_SENT_BY}>{T.SENT_BY_YOU}</td>
+                <td data-label={T.COLUMN_DEVICES}>{targetNames(alert, devices).join(', ')}</td>
+                <td data-label={T.COLUMN_TYPE}>{ALERT_KIND_LABEL[targetKind(alert)]}</td>
+                <td data-label={T.COLUMN_STATUS}>
                   <AlertStatusTag status={alert.status} />
                 </td>
-                <td>
+                <td data-label={T.COLUMN_ACTION}>
                   <Button small onClick={() => onView(alert)}>
                     {T.VIEW}
                   </Button>

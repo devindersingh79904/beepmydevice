@@ -36,7 +36,7 @@ h1, h2 {
 }
 h1 { font-size: 28px; margin-top: var(--space-1); }
 
-a { color: var(--color-accent-700); }
+a { color: var(--color-accent-700); overflow-wrap: anywhere; }
 a:hover { color: var(--color-accent); }
 :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 

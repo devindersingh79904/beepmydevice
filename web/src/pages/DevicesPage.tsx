@@ -167,18 +167,18 @@ function DeviceRow({
   const label = deviceLabel(device);
   return (
     <tr>
-      <td>
+      <td data-label={T.COLUMN_NAME}>
         <DeviceCell device={device} />
       </td>
-      <td>{deviceTypeLabel(device.device_type)}</td>
-      <td>
+      <td data-label={T.COLUMN_TYPE}>{deviceTypeLabel(device.device_type)}</td>
+      <td data-label={T.COLUMN_STATUS}>
         <StatusTag status={device.status} />
       </td>
-      <td>
+      <td data-label={T.COLUMN_BATTERY}>
         <Battery level={device.battery_level} />
       </td>
-      <td>{relativeTime(device.last_heartbeat)}</td>
-      <td>
+      <td data-label={T.COLUMN_HEARTBEAT}>{relativeTime(device.last_heartbeat)}</td>
+      <td data-label={T.COLUMN_ACTIONS}>
         <div className="button-row">
           <Button
             variant="primary"

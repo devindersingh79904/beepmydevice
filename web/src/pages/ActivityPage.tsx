@@ -128,9 +128,9 @@ function RecentActivity({
             <tbody>
               {recent.map(alert => (
                 <tr key={alert.alert_id}>
-                  <td>{timestamp(alert.created_at)}</td>
-                  <td>{targetNames(alert, devices).join(', ')}</td>
-                  <td>
+                  <td data-label={T.COLUMN_TIMESTAMP}>{timestamp(alert.created_at)}</td>
+                  <td data-label={T.COLUMN_DEVICES}>{targetNames(alert, devices).join(', ')}</td>
+                  <td data-label={T.COLUMN_STATUS}>
                     <AlertStatusTag status={alert.status} />
                   </td>
                 </tr>

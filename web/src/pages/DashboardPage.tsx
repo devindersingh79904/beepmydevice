@@ -159,18 +159,18 @@ function DeviceRow({device, onOpen}: {device: Device; onOpen: (opened: Opened) =
   const alertable = isAlertable(device);
   return (
     <tr>
-      <td>
+      <td data-label={T.COLUMN_DEVICE}>
         <DeviceCell device={device} />
       </td>
-      <td>{deviceTypeLabel(device.device_type)}</td>
-      <td>
+      <td data-label={T.COLUMN_TYPE}>{deviceTypeLabel(device.device_type)}</td>
+      <td data-label={T.COLUMN_STATUS}>
         <StatusTag status={device.status} />
       </td>
-      <td>
+      <td data-label={T.COLUMN_BATTERY}>
         <Battery level={device.battery_level} />
       </td>
-      <td>{relativeTime(device.last_heartbeat)}</td>
-      <td>
+      <td data-label={T.COLUMN_LAST_SEEN}>{relativeTime(device.last_heartbeat)}</td>
+      <td data-label={T.COLUMN_ACTIONS}>
         <div className="button-row">
           <Button
             variant="primary"
@@ -229,11 +229,11 @@ function WifiPanel(): ReactElement {
             <tbody>
               {discovered.map(item => (
                 <tr key={item.discovered_id}>
-                  <td>{item.device_name ?? T.UNNAMED_DEVICE}</td>
-                  <td>{item.device_type ?? T.UNKNOWN_TYPE}</td>
-                  <td>{item.ip_address}</td>
-                  <td>{relativeTime(item.last_seen)}</td>
-                  <td>
+                  <td data-label={T.COLUMN_DEVICE}>{item.device_name ?? T.UNNAMED_DEVICE}</td>
+                  <td data-label={T.COLUMN_TYPE}>{item.device_type ?? T.UNKNOWN_TYPE}</td>
+                  <td data-label={T.COLUMN_ADDRESS}>{item.ip_address}</td>
+                  <td data-label={T.COLUMN_LAST_SEEN}>{relativeTime(item.last_seen)}</td>
+                  <td data-label={T.COLUMN_ACTIONS}>
                     <Button variant="ghost" small onClick={() => void ignore(item.discovered_id)}>
                       {T.IGNORE}
                     </Button>
