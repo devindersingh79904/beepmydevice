@@ -39,6 +39,21 @@ def _refusal(**overrides: Any) -> str:
     return str(caught.value)
 
 
+class TestDatabaseUrl:
+    """DEP-022: a hosting panel's URL works exactly as pasted."""
+
+    def test_the_postgres_alias_becomes_a_loadable_scheme(self) -> None:
+        url = _settings(DATABASE_URL="postgres://u:p@db:5433/app?sslmode=disable").DATABASE_URL
+
+        assert url == "postgresql://u:p@db:5433/app?sslmode=disable"
+
+    @pytest.mark.parametrize(
+        "url", ["postgresql://u:postgres://@db/app", "postgresql+psycopg2://u:p@db/app"]
+    )
+    def test_any_other_url_is_unchanged(self, url: str) -> None:
+        assert _settings(DATABASE_URL=url).DATABASE_URL == url
+
+
 class TestProductionBootChecks:
     """ENVIRONMENT=production refuses to start without what a release needs."""
 

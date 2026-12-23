@@ -65,12 +65,12 @@ APPLE_USE_SANDBOX=False
 
 `ENVIRONMENT=production` disables `/docs` and `/redoc` automatically.
 
-**The scheme must be `postgresql://`, not `postgres://`.** Managed-database
-panels (EasyPanel, Heroku, Render) hand you a URL beginning `postgres://`.
-SQLAlchemy 2.0 removed that alias, so pasting it verbatim fails at import with
-`Can't load plugin: sqlalchemy.dialects:postgres` — before the app logs
-anything of its own. Rewrite the scheme; the rest of the URL, `?sslmode=`
-included, is passed through to psycopg2 unchanged.
+**A `postgres://` URL can be pasted as is.** Managed-database panels
+(EasyPanel, Heroku, Render) hand you one, and SQLAlchemy 2.0 loads only
+`postgresql://`, so `src/config.py` rewrites the scheme (DEP-022); the rest of
+the URL, `?sslmode=` included, reaches psycopg2 unchanged. Images built before
+that change still need `postgresql://`: they fail at import with
+`Can't load plugin: sqlalchemy.dialects:postgres`.
 
 On a platform where you set variables in a form rather than a file, the same
 values apply, and two are easy to miss: `LOG_FILE_PATH=` (empty, see below) and

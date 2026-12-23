@@ -26,7 +26,7 @@ WiFi-scoped cross-account device alert system: groups devices by **admin + route
 docker compose -f docker/docker-compose.yml up -d db
 python -m alembic upgrade head
 uvicorn src.main:app --reload --workers 1   # --workers 1 required (in-memory WS & rate limits)
-pytest                                       # 698 tests; skips if PostgreSQL unreachable
+pytest                                       # 701 tests; skips if PostgreSQL unreachable
 black src/ && pylint src/ && mypy src/
 ```
 

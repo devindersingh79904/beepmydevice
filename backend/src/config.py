@@ -26,6 +26,10 @@ BASE_DIR: Path = Path(__file__).resolve().parent.parent
 # uvicorn also accepts a unix socket literal in FORWARDED_ALLOW_IPS.
 UNIX_SOCKET_PREFIX = "unix:"
 
+# Hosting panels hand out the first; SQLAlchemy 2.0 loads only the second.
+POSTGRES_ALIAS_SCHEME = "postgres://"
+POSTGRES_SCHEME = "postgresql://"
+
 
 class Settings(BaseSettings):
     """Validated application settings sourced from the environment / .env file."""
@@ -116,6 +120,14 @@ class Settings(BaseSettings):
     # it believes, as addresses or CIDRs, comma separated. Declared here only
     # so a value uvicorn would misread, or "*" in production, refuses to boot.
     FORWARDED_ALLOW_IPS: str = "127.0.0.1"
+
+    @field_validator("DATABASE_URL")
+    @classmethod
+    def database_url_scheme_must_load(cls, value: str) -> str:
+        """Accept a panel's ``postgres://`` URL as ``postgresql://`` (DEP-022)."""
+        if value.startswith(POSTGRES_ALIAS_SCHEME):
+            return POSTGRES_SCHEME + value.removeprefix(POSTGRES_ALIAS_SCHEME)
+        return value
 
     @field_validator("MIN_APP_VERSION")
     @classmethod
