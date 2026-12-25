@@ -389,10 +389,8 @@ docker run -p 8080:80 \
 ### Legal pages: the release gate (R-003)
 
 `/privacy`, `/terms` and `/delete-account` are rendered at build time from
-`web/legal/documents.json`, whose `operator` block still holds the drafts'
-placeholders (`[CONTACT EMAIL]`, `[OPERATOR LEGAL NAME]`,
-`[OPERATOR POSTAL ADDRESS]`, `[COUNTRY OR STATE WHOSE LAW GOVERNS]`,
-`[NUMBER]`). A release must not publish them, so:
+`web/legal/documents.json`, whose `operator` block was
+filled on 2026-12-25. A release must not publish a placeholder, so:
 
 - `npm run legal:check` (from `web/`) exits 1 and lists every `[UPPER CASE]`
   placeholder with its JSON path while any remains; keys beginning `_` are

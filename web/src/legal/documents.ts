@@ -35,7 +35,6 @@ export interface LegalSource {
     name: string;
     contact_email: string;
     postal_address: string;
-    governing_law: string;
     log_retention: string;
   };
   documents: Record<LegalDocumentId, LegalDocument>;

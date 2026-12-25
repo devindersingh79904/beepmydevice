@@ -1,14 +1,13 @@
 {
-  "_review_notice": "DRAFT - AI-drafted text that requires legal review before publication. Before release: replace every value under \"operator\" (each is a clearly marked [PLACEHOLDER]), have a lawyer review all three documents, and bump \"version\" (and TERMS_VERSION in backend/src/utils/constants.py) whenever the Terms or the Privacy Policy change, so both apps ask everyone to accept again. This note is source-only and is never rendered. Keep every statement true to what the code collects, sends and keeps (docs/RELEASE_READINESS.md, Data safety inventory).",
-  "version": "2026-12-22",
-  "last_updated": "2026-12-22",
+  "_review_notice": "DRAFT - AI-drafted text that requires legal review before publication. Before release: have a lawyer review all three documents, and bump \"version\" (and TERMS_VERSION in backend/src/utils/constants.py) whenever the Terms or the Privacy Policy change, so both apps ask everyone to accept again. This note is source-only and is never rendered. Keep every statement true to what the code collects, sends and keeps (docs/RELEASE_READINESS.md, Data safety inventory).",
+  "version": "2026-12-25",
+  "last_updated": "2026-12-25",
   "minimum_age": 13,
   "operator": {
-    "name": "[OPERATOR LEGAL NAME]",
-    "contact_email": "[CONTACT EMAIL]",
-    "postal_address": "[OPERATOR POSTAL ADDRESS]",
-    "governing_law": "[COUNTRY OR STATE WHOSE LAW GOVERNS]",
-    "log_retention": "[NUMBER] days"
+    "name": "Devinder Singh Panesar",
+    "contact_email": "beepmydevice@gmail.com",
+    "postal_address": "#402, Marathahalli, Bangalore, India",
+    "log_retention": "30 days"
   },
   "documents": {
     "privacy": {
@@ -202,9 +201,9 @@
           ]
         },
         {
-          "heading": "Changes and governing law",
+          "heading": "Changes",
           "body": [
-            "When these Terms change, the version date above changes and both apps ask you to accept the new version before you continue. These Terms are governed by the law of {{governing_law}}. Questions: {{contact_email}}."
+            "When these Terms change, the version date above changes and both apps ask you to accept the new version before you continue. Questions: {{contact_email}}."
           ]
         }
       ]

@@ -19,7 +19,7 @@ In this order.
 
 | # | Item | ID |
 |---|---|---|
-| 1 | The live legal pages show `[CONTACT EMAIL]`, `[OPERATOR LEGAL NAME]`, `[OPERATOR POSTAL ADDRESS]`, `[COUNTRY OR STATE WHOSE LAW GOVERNS]` and `[NUMBER]`. Fill `web/legal/documents.json` after legal review, then run `npm run legal:check` in `web/` and `npm run legal:sync` in `frontend/`. Until then every release build of the dashboard (`npm run build:release`, the Docker image, the compose stack) refuses to build. Confirm the 90-day alert-history period (`ALERT_LOG_RETENTION_DAYS`) in the same review. | R-003, R-011 |
+| 1 | The legal details are filled in the code (version 2026-12-25), but the live pages still show placeholders. Have the three documents legally reviewed, make sure server logs really are deleted after 30 days as the policy now says, deploy backend then web, and remove `ALLOW_LEGAL_PLACEHOLDERS`. | R-003, R-011 |
 | 3 | No upload key and no Play App Signing. No listing assets (opaque 512 px icon, 1024×500 feature graphic, 2–8 screenshots), no Data safety form, no content rating, no reviewer account. Step by step: `docs/RELEASE_READINESS.md`, "Manual Play Console / Ops checklist". | M-P0-1…3, REL-021 |
 
 **Deploy order matters.** The app sends fields an older API drops, and calls
@@ -47,7 +47,7 @@ routes it does not have. The backend always goes out before an app build. Take a
 |---|---|
 | Run discovery on a real home network (mDNS browses one service type at a time) and check the "Devices on your WiFi" screen lists what it found. | R-006, FEAT-007 |
 | Confirm the API access log shows real client addresses behind the TLS edge (both hops in `FORWARDED_ALLOW_IPS`). | R-012 |
-| Configure SMTP in EasyPanel and remove `ALLOW_MISSING_SMTP`; password reset sends no email until then. Fill the legal details and remove `ALLOW_LEGAL_PLACEHOLDERS` (R-003). | DEP-021 |
+| Configure SMTP in EasyPanel and remove `ALLOW_MISSING_SMTP`; password reset sends no email until then. Remove `ALLOW_LEGAL_PLACEHOLDERS` when the filled legal pages are deployed (R-003). | DEP-021 |
 | HSTS at the API's TLS edge (the dashboard already sends it). | DEP-011 |
 | Database exposure: the production PostgreSQL accepts connections from the public internet with TLS off, and the app signs in as a superuser. Close the public port (the API uses the internal network), rotate the password, and use a role without superuser. `max_connections` (100) is fine for the pool. | DEP-014 |
 | Legacy bridge modules on RN 0.88; AGP 9 opt-outs; compileSdk 37 at the next RN bump. | PLAY-042, PLAY-043 |

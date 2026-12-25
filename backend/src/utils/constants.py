@@ -97,7 +97,7 @@ TOKEN_HASH_LENGTH: Final[int] = 64
 # web/legal/documents.json, the single source of the legal text;
 # tests/test_terms.py fails if the two drift.
 # ---------------------------------------------------------------------------
-TERMS_VERSION: Final[str] = "2026-12-22"
+TERMS_VERSION: Final[str] = "2026-12-25"
 TERMS_VERSION_MAX_LENGTH: Final[int] = 32
 DISPLAY_NAME_MAX_LENGTH: Final[int] = 80
 MSG_TERMS_ACCEPTED: Final[str] = "Terms accepted"

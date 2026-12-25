@@ -35,7 +35,6 @@ const TOKENS: Record<string, string> = {
   operator_name: source.operator.name,
   contact_email: source.operator.contact_email,
   postal_address: source.operator.postal_address,
-  governing_law: source.operator.governing_law,
   log_retention: source.operator.log_retention,
   minimum_age: String(source.minimum_age),
 };

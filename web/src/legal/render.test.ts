@@ -30,15 +30,14 @@ describe('substitute', () => {
     const source = withOperator({
       name: 'Acme Ltd',
       postal_address: '1 Road, Town',
-      governing_law: 'England and Wales',
       log_retention: '30 days',
     });
     const html = substitute(
-      '{{operator_name}} / {{postal_address}} / {{governing_law}} / {{log_retention}} / {{minimum_age}}',
+      '{{operator_name}} / {{postal_address}} / {{log_retention}} / {{minimum_age}}',
       source,
     );
 
-    expect(html).toBe(`Acme Ltd / 1 Road, Town / England and Wales / 30 days / ${LEGAL.minimum_age}`);
+    expect(html).toBe(`Acme Ltd / 1 Road, Town / 30 days / ${LEGAL.minimum_age}`);
   });
 
   it('escapes the text and every substituted value', () => {

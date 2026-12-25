@@ -67,7 +67,6 @@ export function substitute(text: string, source: LegalSource = LEGAL): string {
       ? link(`mailto:${email}`, email)
       : email,
     postal_address: escapeHtml(operator.postal_address),
-    governing_law: escapeHtml(operator.governing_law),
     log_retention: escapeHtml(operator.log_retention),
     minimum_age: String(source.minimum_age),
   };
